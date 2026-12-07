@@ -12,12 +12,12 @@ A milestone is **done** when its test in `tests/pending/` passes and is moved to
 | — | `switch` → `EVALUATE` | ✅ | `10_switch` |
 | 4b | Structs (packed, unions, nested, arrays of, by value) | ✅ | `12_structs_malloc`, `13_structs_local`, `14_structs_edge` |
 | 5 | Function pointers, callbacks, vtables | ✅ | `15_funcptr`, `16_callbacks` |
-| 7 | **Floats** | ⬜ next | `pending/23_float` |
-| 8 | Defining variadic functions | ⬜ | `pending/24_varargs` |
+| 7 | Floats: IEEE 754 softfloat in COBOL, bit-exact vs x86 | ✅ | `17_float`, `18_float_exact` |
+| 8 | **Defining variadic functions** | ⬜ next | `pending/24_varargs` |
 | 6 | **Real libc via wasi-libc** (the punchline) | ⬜ | `pending/30_wasi_hello` |
 | 9 | Stretch: Lua or a tiny Forth running on COBOL | ⬜ | — |
 
-(Numbers follow the original plan. Order of work: 7 → 8 → 6 → 9, because wasi-libc needs
+(Numbers follow the original plan. Order of work: 8 → 6 → 9, because wasi-libc needs
 structs, function pointers, floats in printf, and va_arg.)
 
 ---
@@ -53,21 +53,29 @@ structs, function pointers, floats in printf, and va_arg.)
   can call through a pointer while the dispatcher is still active.
 - `GnuCOBOL PROGRAM-POINTER` was rejected: those are real 64-bit machine addresses and can't live in `CC-MEM`.
 
-## 7. Floats
+## 7. Floats ✅ (done, notes for posterity)
 
-**What fails:** `fadd`, `fmul`, `sitofp`, double constants like `0x400921FB54442D11`.
+The plan was FLOAT-LONG and REDEFINES. Measurement killed it: GnuCOBOL does float arithmetic through
+decimals, so `0.1 + 0.2` is 2 ULP away from IEEE, `π * 4` is 1 ULP off, and `1e300 * 1e300` is a SIZE
+ERROR instead of infinity. So it became **softfloat in COBOL** (`runtime/softfloat.cob`):
 
-**Plan:**
-- Values: keep `V(n)` integer-only, and add a parallel `F(n)` table of `FLOAT-LONG` (COMP-2) in
-  LOCAL-STORAGE for float/double SSA values. Alternatively, store raw bits in `V(n)` and
-  pun through REDEFINES each time, which is simpler to plumb and slower. **Recommended: store IEEE bits in `V(n)`.**
-  Memory, arguments and returns then work unchanged, and punning happens at each float op.
-- Punning: `01 TF64 USAGE FLOAT-LONG. 01 TF64B REDEFINES TF64 PIC X(8).` plus the same for `FLOAT-SHORT`.
-  Bits ↔ float: move the integer into `T64`, `T64B` into `TF64B`, and read `TF64`.
-- Constants: LLVM prints doubles as hex bit patterns. Convert the hex to an integer and you have the bits for free.
-- `fptosi` truncates toward zero (`FUNCTION INTEGER-PART`). NaN, infinity and -0.0 behavior in GnuCOBOL is
-  "compiler-dependent". Test it and document what breaks.
-- printf `%f`: add it to `libcobolc` (or wait for wasi-libc's printf).
+- Floats are carried as raw IEEE bits in ordinary `V()` slots. Loads, stores, args and returns needed no changes.
+- Each op unpacks to an exact integer significand and a power-of-two exponent, does exact 38-digit `COMP-3`
+  arithmetic, and repacks with round-to-nearest-even (guard/sticky handling, subnormals, overflow
+  to infinity). Covered: add, sub, mul, div, rem (fmod, via modular exponentiation), sqrt (integer
+  Newton), all 16 `fcmp` predicates, si/ui ↔ fp, fpext/fptrunc, fneg/fabs/copysign (sign-bit
+  arithmetic, inline), and `fmuladd` (unfused).
+- Constants: LLVM prints them as *double* hex bits (even for `float`), or as exact decimals. The
+  translator converts both to bits at compile time, exactly (`FCTX` says which width an operand is read as).
+- `printf("%.Nf")` is exact too (`FIX`): `round(|x| * 10^N)` in integers. Past 38 digits it prints a
+  marker instead of a wrong number. `%e`/`%g` aren't implemented in libcobolc (wasi-libc will bring them).
+- **Verified** by `18_float_exact`: about 2,400 random double/float operations, including NaN/inf/subnormal/±0, hashed
+  bit for bit and **identical to native x86-64 SSE**.
+- Gotcha found on the way: `COMPUTE X = 2 ** 125` gives **0** in GnuCOBOL. Big powers of two come
+  from a doubling table (`POW2`). `**` is exact only up to about 2^70.
+- Not done: NaN payload propagation (we return the canonical quiet NaN; C doesn't specify it),
+  `fma` (fused), rounding modes other than nearest, `half`/`fp128`/`x86_fp80`, floor/ceil/round
+  intrinsics, `%e`/`%g`.
 
 ## 8. Defining variadic functions
 

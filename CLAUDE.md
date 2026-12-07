@@ -45,11 +45,12 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
 |---|---|
 | `src/cobolc.cob` | The translator: reads `.ll`, writes `.cob`. One big program, paragraphs grouped by concern. |
 | `runtime/cobolc-abi.cpy` | **The ABI.** EXTERNAL memory and "registers" shared by every program. Change it and rebuild everything. |
+| `runtime/softfloat.cob` | IEEE 754 binary32/64 in COBOL integers (`cobolc_fop`), plus exact `%f`. |
 | `runtime/libcobolc.cob` | libc subset in COBOL: `printf`, `puts`, `putchar`, `malloc`, `mem*`, `str*`, `exit`, plus `cobolc_bitop`. |
 | `bin/c2cob` | Driver script for the whole pipeline. |
 | `tests/`, `tests/pending/` | Passing tests, and future milestones. |
 | `docs/DESIGN.md` | How C semantics are mapped onto COBOL. Read it before changing lowering. |
-| `docs/ROADMAP.md` | Milestones, with a concrete plan for each. Floats (7) are next. |
+| `docs/ROADMAP.md` | Milestones, with a concrete plan for each. Variadic definitions (8) are next. |
 | `docs/LLVM-IR-PRIMER.md` | Just enough LLVM IR and C-toolchain background to work on this. |
 
 ## Architecture in one screen
@@ -69,6 +70,9 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
   `cobolc_dispatch` (an `EVALUATE`, `RECURSIVE`).
 - **Control flow:** basic blocks become paragraphs `BB-<label>`, and `br` becomes `GO TO`. `switch` becomes `EVALUATE`.
   Phi nodes are removed beforehand by `opt -passes=reg2mem`.
+- **Floats:** raw IEEE bits in `V()`. All arithmetic is in `runtime/softfloat.cob` (exact integer softfloat,
+  round-to-nearest-even), called as `CALL "cobolc_fop" USING FOP-BLOCK`. `FCTX` tells `RESOLVE-OPERAND`
+  whether a float literal is `float` or `double`. Set it before resolving any operand that might be a float.
 - **Bitwise ops:** COBOL has none, so `cobolc_bitop` peels bits off with `MOD 2`. i1 logic and `xor x, -1` are inlined.
 
 ## COBOL gotchas already paid for (add to this list)
@@ -97,6 +101,12 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
   run mid-iteration use `SPLIT2`, never `SPLIT-ARGS`.
 - LLVM defines struct types in *use* order, not dependency order (`%struct.rect` before `%struct.point`).
   Struct layout is therefore lazy, with a fixpoint over the table.
+- **Never trust GnuCOBOL with big powers or floats.** `2 ** 125` evaluates to 0 (exact only up to about 2^70),
+  so use the `POW2` doubling table. `FLOAT-LONG` arithmetic is decimal-backed and not IEEE: 0.1+0.2 is off
+  by 2 ULP. That's why softfloat exists. Exact integer `COMP-3` (38 digits) with DIVIDE…REMAINDER is solid.
+- LLVM prints `float` constants as **double** hex bits (`0x4049800000000000` is 59.0f). Convert them exactly.
+- Differential testing beats reasoning: `18_float_exact`'s expected output comes from compiling the same C
+  natively (`gcc -ffp-contract=off`). Do the same for any new numeric feature.
 - An `EVALUATE` whose only branch is `WHEN OTHER` is a syntax error in GnuCOBOL. The dispatcher
   always emits `WHEN 0` (NULL) for this reason. (Every test broke the moment that went missing.)
 - `byval` means the callee owns a copy. Pass the original pointer and a callee that writes to its param

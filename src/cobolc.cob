@@ -186,6 +186,36 @@ WORKING-STORAGE SECTION.
 01 AE-L                  BINARY-LONG.
 01 GEP-FIELD             BINARY-LONG.
 01 PF-DEPTH              BINARY-LONG.
+
+*> ------------------------------------------------------------- floats
+*> Floats travel as raw IEEE bits in ordinary V() slots; all math is in
+*> runtime/softfloat.cob. FCTX is the float type an operand is read as,
+*> because LLVM prints float constants as DOUBLE hex bits.
+01 FCTX                  PIC X(8) VALUE "double".
+01 FW                    BINARY-LONG.
+01 FW2                   BINARY-LONG.
+01 FHALF-TXT             PIC X(32).
+01 FC-U                  PIC S9(38) COMP-3.
+01 FC-MAG                PIC S9(38) COMP-3.
+01 FC-EF                 PIC S9(38) COMP-3.
+01 FC-FR                 PIC S9(38) COMP-3.
+01 FC-F32                PIC S9(38) COMP-3.
+01 FC-M32                PIC S9(38) COMP-3.
+01 FC-S                  BINARY-LONG.
+01 FC-FE                 BINARY-LONG.
+01 FC-I                  BINARY-LONG.
+01 FC-DIG                BINARY-LONG.
+01 FC-STR                PIC X(64).
+01 XF64                  USAGE FLOAT-LONG.
+01 XF64B REDEFINES XF64  PIC X(8).
+01 XI64                  USAGE BINARY-DOUBLE SIGNED.
+01 XI64B REDEFINES XI64  PIC X(8).
+01 FO-OP                 PIC X(3).
+01 FO-PRED               PIC X(3).
+01 FO-A                  PIC X(64).
+01 FO-B                  PIC X(64).
+01 FO-W                  BINARY-LONG.
+01 FO-W2                 BINARY-LONG.
 01 BV-ANY                PIC X.
 01 BV-SAVE               PIC X(64).
 01 BV-POS                BINARY-LONG.
@@ -661,6 +691,7 @@ MAKE-PARA.
 *> Instructions
 *> =====================================================================
 TRANSLATE-INSTR.
+    MOVE "double" TO FCTX
     IF TOK-N >= 2 AND TOK(2) = "="
         MOVE TOK(1) TO DST
         MOVE 3 TO P
@@ -741,11 +772,14 @@ TRANSLATE-INSTR.
                 TO FATAL-MSG
             PERFORM FATAL
         WHEN "fadd" WHEN "fsub" WHEN "fmul" WHEN "fdiv" WHEN "frem"
-        WHEN "fcmp" WHEN "fneg" WHEN "sitofp" WHEN "uitofp"
-        WHEN "fptosi" WHEN "fptoui" WHEN "fpext" WHEN "fptrunc"
-            MOVE "floating point is not supported yet (ROADMAP: floats)"
-                TO FATAL-MSG
-            PERFORM FATAL
+            PERFORM DO-FBINOP
+        WHEN "fneg"
+            PERFORM DO-FNEG
+        WHEN "fcmp"
+            PERFORM DO-FCMP
+        WHEN "sitofp" WHEN "uitofp" WHEN "fptosi" WHEN "fptoui"
+        WHEN "fpext" WHEN "fptrunc"
+            PERFORM DO-FCAST
         WHEN OTHER
             MOVE SPACES TO FATAL-MSG
             STRING "unsupported instruction: " DELIMITED BY SIZE
@@ -979,6 +1013,7 @@ EMIT-BOOL-TAIL.
 *> -------------------------------------------------------------- select
 *> A = i1 c, T a, T b
 DO-SELECT.
+    MOVE A(3) TO FCTX
     MOVE A(2) TO OPND
     PERFORM RESOLVE-OPERAND
     MOVE OPX TO X1
@@ -996,6 +1031,159 @@ DO-SELECT.
            " TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
            " END-IF." DELIMITED BY SIZE INTO E-LINE
     PERFORM EMIT.
+
+*> -------------------------------------------------------------- floats
+*> TY -> FW (32/64) and FHALF-TXT (the sign bit, as a number)
+FTYPE-WIDTH.
+    EVALUATE TY
+        WHEN "float"
+            MOVE 32 TO FW
+            MOVE "2147483648" TO FHALF-TXT
+        WHEN "double"
+            MOVE 64 TO FW
+            MOVE "9223372036854775808" TO FHALF-TXT
+        WHEN OTHER
+            MOVE SPACES TO FATAL-MSG
+            STRING "unsupported floating type: " DELIMITED BY SIZE
+                   TY DELIMITED BY SPACE
+                   " (only float and double)" DELIMITED BY SIZE
+                   INTO FATAL-MSG
+            PERFORM FATAL
+    END-EVALUATE.
+
+*> CALL "cobolc_fop" with FO-OP, FO-PRED, FO-A, FO-B, FO-W, FO-W2; the
+*> result lands in DX. Blank/zero inputs are not set.
+EMIT-FOP.
+    MOVE SPACES TO E-LINE
+    STRING '    MOVE "' DELIMITED BY SIZE FO-OP DELIMITED BY SIZE
+           '" TO FOP-OP.' DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    IF FO-PRED NOT = SPACES
+        MOVE SPACES TO E-LINE
+        STRING '    MOVE "' DELIMITED BY SIZE FO-PRED DELIMITED BY SIZE
+               '" TO FOP-PRED.' DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+    END-IF
+    MOVE SPACES TO E-LINE
+    STRING "    MOVE " DELIMITED BY SIZE FO-A DELIMITED BY SPACE
+           " TO FOP-A." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    IF FO-B NOT = SPACES
+        MOVE SPACES TO E-LINE
+        STRING "    MOVE " DELIMITED BY SIZE FO-B DELIMITED BY SPACE
+               " TO FOP-B." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+    END-IF
+    MOVE FO-W TO NUM-VAL
+    PERFORM ED-NUM
+    MOVE SPACES TO E-LINE
+    STRING "    MOVE " DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+           " TO FOP-W." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    IF FO-W2 NOT = 0
+        MOVE FO-W2 TO NUM-VAL
+        PERFORM ED-NUM
+        MOVE SPACES TO E-LINE
+        STRING "    MOVE " DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+               " TO FOP-W2." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+    END-IF
+    MOVE '    CALL "cobolc_fop" USING FOP-BLOCK.' TO E-LINE
+    PERFORM EMIT
+    MOVE SPACES TO E-LINE
+    STRING "    MOVE FOP-R TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
+           "." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT.
+
+*> fadd/fsub/fmul/fdiv/frem T a, b
+DO-FBINOP.
+    MOVE A(1) TO TY FCTX
+    PERFORM FTYPE-WIDTH
+    MOVE A(2) TO OPND
+    PERFORM RESOLVE-OPERAND
+    MOVE OPX TO FO-A
+    MOVE A(3) TO OPND
+    PERFORM RESOLVE-OPERAND
+    MOVE OPX TO FO-B
+    EVALUATE OP
+        WHEN "fadd" MOVE "ADD" TO FO-OP
+        WHEN "fsub" MOVE "SUB" TO FO-OP
+        WHEN "fmul" MOVE "MUL" TO FO-OP
+        WHEN "fdiv" MOVE "DIV" TO FO-OP
+        WHEN "frem" MOVE "REM" TO FO-OP
+    END-EVALUATE
+    MOVE SPACES TO FO-PRED
+    MOVE FW TO FO-W
+    MOVE 0 TO FO-W2
+    PERFORM EMIT-FOP.
+
+*> fneg flips the sign bit. With canonical signed bits that is +/- 2^(w-1).
+DO-FNEG.
+    MOVE A(1) TO TY FCTX
+    PERFORM FTYPE-WIDTH
+    MOVE A(2) TO OPND
+    PERFORM RESOLVE-OPERAND
+    MOVE SPACES TO E-LINE
+    STRING "    IF " DELIMITED BY SIZE OPE DELIMITED BY SPACE
+           " < 0 COMPUTE " DELIMITED BY SIZE DX DELIMITED BY SPACE
+           " = " DELIMITED BY SIZE OPE DELIMITED BY SPACE
+           " + " DELIMITED BY SIZE FHALF-TXT DELIMITED BY SPACE
+           " ELSE COMPUTE " DELIMITED BY SIZE DX DELIMITED BY SPACE
+           " = " DELIMITED BY SIZE OPE DELIMITED BY SPACE
+           " - " DELIMITED BY SIZE FHALF-TXT DELIMITED BY SPACE
+           " END-IF." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT.
+
+*> fcmp pred T a, b
+DO-FCMP.
+    MOVE A(2) TO TY FCTX
+    PERFORM FTYPE-WIDTH
+    MOVE A(3) TO OPND
+    PERFORM RESOLVE-OPERAND
+    MOVE OPX TO FO-A
+    MOVE A(4) TO OPND
+    PERFORM RESOLVE-OPERAND
+    MOVE OPX TO FO-B
+    MOVE "CMP" TO FO-OP
+    MOVE A(1)(1:3) TO FO-PRED
+    MOVE FW TO FO-W
+    MOVE 0 TO FO-W2
+    PERFORM EMIT-FOP.
+
+*> sitofp/uitofp/fptosi/fptoui/fpext/fptrunc fromT v to toT
+DO-FCAST.
+    MOVE A(1) TO FCTX
+    MOVE A(2) TO OPND
+    PERFORM RESOLVE-OPERAND
+    MOVE OPX TO FO-A
+    MOVE SPACES TO FO-B FO-PRED
+    EVALUATE OP
+        WHEN "sitofp" WHEN "uitofp"
+            IF OP = "sitofp" MOVE "S2F" TO FO-OP ELSE MOVE "U2F" TO FO-OP END-IF
+            MOVE A(4) TO TY
+            PERFORM FTYPE-WIDTH
+            MOVE FW TO FO-W
+            MOVE A(1) TO TY
+            PERFORM TYPE-WIDTH
+            MOVE TW TO FO-W2
+        WHEN "fptosi" WHEN "fptoui"
+            IF OP = "fptosi" MOVE "F2S" TO FO-OP ELSE MOVE "F2U" TO FO-OP END-IF
+            MOVE A(1) TO TY
+            PERFORM FTYPE-WIDTH
+            MOVE FW TO FO-W
+            MOVE A(4) TO TY
+            PERFORM TYPE-WIDTH
+            MOVE TW TO FO-W2
+        WHEN OTHER
+            MOVE "CNV" TO FO-OP
+            MOVE A(1) TO TY
+            PERFORM FTYPE-WIDTH
+            MOVE FW TO FO-W
+            MOVE A(4) TO TY
+            PERFORM FTYPE-WIDTH
+            MOVE FW TO FO-W2
+    END-EVALUATE
+    PERFORM EMIT-FOP.
 
 *> --------------------------------------------------------------- casts
 *> A = fromT v "to" toT
@@ -1116,6 +1304,7 @@ DO-STORE.
     MOVE A(1) TO TS-TY
     PERFORM TYPE-SIZE
     PERFORM SET-PUN-REGS
+    MOVE A(1) TO FCTX
     MOVE A(2) TO OPND
     PERFORM RESOLVE-OPERAND
     MOVE OPX TO X3
@@ -1302,6 +1491,7 @@ EMIT-ARG-MOVES.
         IF BV-REF(SJ) NOT = SPACES
             MOVE BV-REF(SJ) TO OPX
         ELSE
+            MOVE SPLIT-TY(SJ) TO FCTX
             MOVE SPLIT-VAL(SJ) TO OPND
             PERFORM RESOLVE-OPERAND
         END-IF
@@ -1431,6 +1621,78 @@ DO-INTRINSIC.
                    INTO E-LINE
             PERFORM EMIT
             PERFORM EMIT-WRAP-TBIG
+        WHEN CALLEE(1:10) = "llvm.fabs."
+            MOVE SPLIT-TY(1) TO TY FCTX
+            PERFORM FTYPE-WIDTH
+            MOVE SPLIT-VAL(1) TO OPND
+            PERFORM RESOLVE-OPERAND
+            MOVE SPACES TO E-LINE
+            STRING "    IF " DELIMITED BY SIZE OPE DELIMITED BY SPACE
+                   " < 0 COMPUTE " DELIMITED BY SIZE DX DELIMITED BY SPACE
+                   " = " DELIMITED BY SIZE OPE DELIMITED BY SPACE
+                   " + " DELIMITED BY SIZE FHALF-TXT DELIMITED BY SPACE
+                   " ELSE MOVE " DELIMITED BY SIZE OPX DELIMITED BY SPACE
+                   " TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
+                   " END-IF." DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
+        WHEN CALLEE(1:14) = "llvm.copysign."
+            MOVE SPLIT-TY(1) TO TY FCTX
+            PERFORM FTYPE-WIDTH
+            MOVE SPLIT-VAL(2) TO OPND
+            PERFORM RESOLVE-OPERAND
+            MOVE OPE TO X2
+            MOVE SPLIT-VAL(1) TO OPND
+            PERFORM RESOLVE-OPERAND
+            *> |a| into TBIG, then give it b's sign
+            MOVE SPACES TO E-LINE
+            STRING "    IF " DELIMITED BY SIZE OPE DELIMITED BY SPACE
+                   " < 0 COMPUTE TBIG = " DELIMITED BY SIZE
+                   OPE DELIMITED BY SPACE " + " DELIMITED BY SIZE
+                   FHALF-TXT DELIMITED BY SPACE " ELSE MOVE " DELIMITED BY SIZE
+                   OPX DELIMITED BY SPACE " TO TBIG END-IF." DELIMITED BY SIZE
+                   INTO E-LINE
+            PERFORM EMIT
+            MOVE SPACES TO E-LINE
+            STRING "    IF " DELIMITED BY SIZE X2 DELIMITED BY SPACE
+                   " < 0 COMPUTE " DELIMITED BY SIZE DX DELIMITED BY SPACE
+                   " = TBIG - " DELIMITED BY SIZE FHALF-TXT DELIMITED BY SPACE
+                   " ELSE MOVE TBIG TO " DELIMITED BY SIZE
+                   DX DELIMITED BY SPACE " END-IF." DELIMITED BY SIZE
+                   INTO E-LINE
+            PERFORM EMIT
+        WHEN CALLEE(1:10) = "llvm.sqrt."
+            MOVE SPLIT-TY(1) TO TY FCTX
+            PERFORM FTYPE-WIDTH
+            MOVE SPLIT-VAL(1) TO OPND
+            PERFORM RESOLVE-OPERAND
+            MOVE OPX TO FO-A
+            MOVE SPACES TO FO-B FO-PRED
+            MOVE "SQR" TO FO-OP
+            MOVE FW TO FO-W
+            MOVE 0 TO FO-W2
+            PERFORM EMIT-FOP
+        WHEN CALLEE(1:13) = "llvm.fmuladd."
+            *> "may be fused or not": we do not fuse (two roundings)
+            MOVE SPLIT-TY(1) TO TY FCTX
+            PERFORM FTYPE-WIDTH
+            MOVE SPLIT-VAL(1) TO OPND
+            PERFORM RESOLVE-OPERAND
+            MOVE OPX TO FO-A
+            MOVE SPLIT-VAL(2) TO OPND
+            PERFORM RESOLVE-OPERAND
+            MOVE OPX TO FO-B
+            MOVE SPLIT-VAL(3) TO OPND
+            PERFORM RESOLVE-OPERAND
+            MOVE OPX TO X3
+            MOVE "MUL" TO FO-OP
+            MOVE SPACES TO FO-PRED
+            MOVE FW TO FO-W
+            MOVE 0 TO FO-W2
+            PERFORM EMIT-FOP
+            MOVE DX TO FO-A
+            MOVE X3 TO FO-B
+            MOVE "ADD" TO FO-OP
+            PERFORM EMIT-FOP
         WHEN OTHER
             MOVE SPACES TO FATAL-MSG
             STRING "unsupported intrinsic: " DELIMITED BY SIZE
@@ -1545,6 +1807,7 @@ CLOSE-SWITCH.
 
 DO-RET.
     IF A(1) NOT = "void"
+        MOVE A(1) TO FCTX
         MOVE A(2) TO OPND
         PERFORM RESOLVE-OPERAND
         MOVE SPACES TO E-LINE
@@ -1655,6 +1918,7 @@ INIT-ONE.
             MOVE WK-TY1 TO TS-TY
             PERFORM TYPE-SIZE
             MOVE WK-ADDR1 TO G-OFF
+            MOVE WK-TY1 TO FCTX
             MOVE WK-INIT1 TO OPND
             PERFORM INIT-SCALAR
     END-EVALUATE.
@@ -1714,8 +1978,8 @@ INIT-FIELD.
         EVALUATE TY
             WHEN "i1" WHEN "i8"  MOVE 1 TO TS-SIZE
             WHEN "i16"           MOVE 2 TO TS-SIZE
-            WHEN "i32" WHEN "ptr" MOVE 4 TO TS-SIZE
-            WHEN "i64"           MOVE 8 TO TS-SIZE
+            WHEN "i32" WHEN "ptr" WHEN "float" MOVE 4 TO TS-SIZE
+            WHEN "i64" WHEN "double" MOVE 8 TO TS-SIZE
             WHEN OTHER
                 MOVE SPACES TO FATAL-MSG
                 STRING "unsupported initializer element type: "
@@ -1724,6 +1988,7 @@ INIT-FIELD.
                 PERFORM FATAL
         END-EVALUATE
         MOVE WK-FADDR TO G-OFF
+        MOVE TY TO FCTX
         MOVE WK-VAL TO OPND
         PERFORM INIT-SCALAR
     END-IF.
@@ -1909,6 +2174,10 @@ PIECE-FLUSH.
 *> OPND -> OPX (usable in MOVE) and OPE (usable inside an expression)
 RESOLVE-OPERAND.
     MOVE SPACES TO OPX
+    MOVE 0 TO FC-I
+    IF OPND(1:1) NOT = "%" AND OPND(1:1) NOT = "@"
+        INSPECT OPND TALLYING FC-I FOR ALL "e+" ALL "e-"
+    END-IF
     EVALUATE TRUE
         WHEN OPND(1:1) = "%"
             MOVE OPND TO LK-NAME
@@ -1948,6 +2217,14 @@ RESOLVE-OPERAND.
         WHEN OPND = "false" OR OPND = "null" OR OPND = "undef"
           OR OPND = "poison" OR OPND = "zeroinitializer"
             MOVE "0" TO OPX
+        WHEN OPND(1:2) = "0x"
+            PERFORM FLOAT-HEX
+            PERFORM ED-NUM
+            MOVE NUM-TXT TO OPX
+        WHEN FC-I > 0
+            PERFORM FLOAT-DEC
+            PERFORM ED-NUM
+            MOVE NUM-TXT TO OPX
         WHEN FUNCTION TEST-NUMVAL(OPND) = 0
             MOVE FUNCTION TRIM(OPND) TO OPX
         WHEN OTHER
@@ -1963,6 +2240,80 @@ RESOLVE-OPERAND.
     ELSE
         MOVE OPX TO OPE
     END-IF.
+
+*> "0x400921FB54442D18" -> NUM-VAL = the IEEE bits, as FCTX ("float"
+*> constants are printed as the DOUBLE with the same value).
+FLOAT-HEX.
+    IF OPND(3:1) = "K" OR OPND(3:1) = "L" OR OPND(3:1) = "M"
+       OR OPND(3:1) = "H" OR OPND(3:1) = "R"
+        MOVE "half / bfloat / x86_fp80 / fp128 constants are not supported"
+            TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    MOVE 0 TO FC-U
+    MOVE FUNCTION UPPER-CASE(OPND) TO FC-STR
+    PERFORM VARYING FC-I FROM 3 BY 1 UNTIL FC-I > 64
+                                        OR FC-STR(FC-I:1) = SPACE
+        MOVE 0 TO FC-DIG
+        INSPECT HEXDIG TALLYING FC-DIG
+            FOR CHARACTERS BEFORE INITIAL FC-STR(FC-I:1)
+        COMPUTE FC-U = FC-U * 16 + FC-DIG
+    END-PERFORM
+    PERFORM DOUBLE-BITS-OUT.
+
+*> "1.500000e+00" -> NUM-VAL. LLVM only prints the decimal form when it
+*> is exact, so GnuCOBOL's decimal-to-double conversion is safe here.
+FLOAT-DEC.
+    MOVE FUNCTION UPPER-CASE(OPND) TO FC-STR
+    COMPUTE XF64 = FUNCTION NUMVAL-F(FC-STR)
+    MOVE XF64B TO XI64B
+    IF FC-STR(1:1) = "-" AND XI64 = 0
+        *> NUMVAL-F loses the sign of -0.0
+        MOVE -9223372036854775808 TO XI64
+    END-IF
+    COMPUTE FC-U = FUNCTION MOD(XI64, 18446744073709551616)
+    PERFORM DOUBLE-BITS-OUT.
+
+*> FC-U = unsigned double bits -> NUM-VAL, as a double or (exactly) as a
+*> float, in canonical signed form.
+DOUBLE-BITS-OUT.
+    IF FCTX NOT = "float"
+        IF FC-U >= 9223372036854775808
+            COMPUTE NUM-VAL = FC-U - 18446744073709551616
+        ELSE
+            MOVE FC-U TO NUM-VAL
+        END-IF
+        EXIT PARAGRAPH
+    END-IF
+    IF FC-U >= 9223372036854775808
+        MOVE 1 TO FC-S
+        COMPUTE FC-MAG = FC-U - 9223372036854775808
+    ELSE
+        MOVE 0 TO FC-S
+        MOVE FC-U TO FC-MAG
+    END-IF
+    DIVIDE FC-MAG BY 4503599627370496 GIVING FC-EF REMAINDER FC-FR
+    EVALUATE TRUE
+        WHEN FC-EF = 2047
+            DIVIDE FC-FR BY 536870912 GIVING FC-F32
+            IF FC-FR NOT = 0 AND FC-F32 = 0
+                MOVE 4194304 TO FC-F32
+            END-IF
+            COMPUTE FC-M32 = 2139095040 + FC-F32
+        WHEN FC-EF = 0
+            MOVE 0 TO FC-M32
+        WHEN OTHER
+            COMPUTE FC-FE = FC-EF - 1023 + 127
+            IF FC-FE >= 1
+                DIVIDE FC-FR BY 536870912 GIVING FC-F32
+                COMPUTE FC-M32 = FC-FE * 8388608 + FC-F32
+            ELSE
+                *> a float subnormal: shift the full significand down
+                COMPUTE FC-M32 = (FC-FR + 4503599627370496)
+                               / (2 ** (30 - FC-FE))
+            END-IF
+    END-EVALUATE
+    COMPUTE NUM-VAL = FC-M32 - FC-S * 2147483648.
 
 FIND-LOCAL.
     MOVE "N" TO LK-FOUND

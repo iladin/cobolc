@@ -144,6 +144,15 @@ known. A function's address is an ID (`16777216 + n`), and an indirect call goes
 a generated `EVALUATE CC-FN` that `CALL`s the right program. Function pointers in COBOL are a lookup
 table and a switch statement, which is also how most C programmers first meet vtables.
 
+## 6d. Floating point: softfloat, in COBOL
+
+GnuCOBOL's `FLOAT-LONG` arithmetic goes through decimals and isn't IEEE-exact (measured: `0.1 + 0.2` is
+2 ULP off, and overflow is a SIZE ERROR, not infinity). So float values are just their bit patterns, and
+`runtime/softfloat.cob` implements IEEE 754 binary32/binary64 with integer arithmetic. It unpacks to
+`M × 2^E`, computes exactly in 38-digit `COMP-3`, and packs with round-to-nearest-even. The translator
+emits `CALL "cobolc_fop" USING FOP-BLOCK` for every float op. `18_float_exact` checks thousands
+of random operations bit for bit against x86 hardware, and they all match.
+
 ## 7. Output file shape
 
 ```

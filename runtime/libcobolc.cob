@@ -11,8 +11,9 @@
 *>            putchar puts printf exit abort strlen strcmp
 *>            memcpy memmove memset malloc calloc realloc free
 *>
-*> printf is a hand-rolled subset: %d %i %u %x %X %c %s %p %%, with
-*> flags '-' and '0', a width, and l/ll/h/z length modifiers. The
+*> printf is a hand-rolled subset: %d %i %u %x %X %c %s %p %f %%, with
+*> flags '-' and '0', a width, a .precision (for %f), and l/ll/h/z
+*> length modifiers. %f is exact (it uses softfloat.cob's FIX). The
 *> ROADMAP's "real" printf comes from compiling wasi-libc through cobolc.
 *> =====================================================================
 
@@ -221,7 +222,8 @@ COPY "cobolc-abi.cpy".
 01 DIGIT     USAGE BINARY-LONG SIGNED.
 01 BASE      USAGE BINARY-LONG SIGNED.
 01 UPPER     PIC X.
-01 TXT       PIC X(64).
+01 TXT       PIC X(128).
+01 F-PREC    USAGE BINARY-LONG SIGNED.
 01 TXT-LEN   USAGE BINARY-LONG SIGNED.
 01 SP-PTR    USAGE BINARY-DOUBLE SIGNED.
 01 PAD-N     USAGE BINARY-LONG SIGNED.
@@ -261,6 +263,16 @@ DO-SPEC.
                         + FUNCTION ORD(CC-MEM(FP + 1:1)) - FUNCTION ORD("0")
         ADD 1 TO FP
     END-PERFORM
+    MOVE -1 TO F-PREC
+    IF CC-MEM(FP + 1:1) = "."
+        ADD 1 TO FP
+        MOVE 0 TO F-PREC
+        PERFORM UNTIL CC-MEM(FP + 1:1) < "0" OR CC-MEM(FP + 1:1) > "9"
+            COMPUTE F-PREC = F-PREC * 10
+                + FUNCTION ORD(CC-MEM(FP + 1:1)) - FUNCTION ORD("0")
+            ADD 1 TO FP
+        END-PERFORM
+    END-IF
     PERFORM UNTIL CC-MEM(FP + 1:1) NOT = "l" AND CC-MEM(FP + 1:1) NOT = "h"
               AND CC-MEM(FP + 1:1) NOT = "z" AND CC-MEM(FP + 1:1) NOT = "j"
               AND CC-MEM(FP + 1:1) NOT = "t"
@@ -300,6 +312,19 @@ DO-SPEC.
             PERFORM NUM-TO-TXT
             MOVE FUNCTION CONCATENATE("0x", TXT(1:TXT-LEN)) TO TXT
             ADD 2 TO TXT-LEN
+        WHEN "f" WHEN "F"
+            *> exact decimal expansion, courtesy of softfloat.cob
+            MOVE "FIX" TO FOP-OP
+            MOVE CC-ARG(AI) TO FOP-A
+            ADD 1 TO AI
+            IF F-PREC < 0
+                MOVE 6 TO FOP-W2
+            ELSE
+                MOVE F-PREC TO FOP-W2
+            END-IF
+            CALL "cobolc_fop" USING FOP-BLOCK
+            MOVE FOP-TXT TO TXT
+            MOVE FOP-TLEN TO TXT-LEN
         WHEN "c"
             COMPUTE DIGIT = FUNCTION MOD(CC-ARG(AI), 256)
             ADD 1 TO AI

@@ -19,7 +19,7 @@ CLANG="${CLANG:-clang}"
 OPT="${OPT:-opt}"
 COBC="${COBC:-cobc}"
 
-[[ -x "$ROOT/build/cobolc" && -f "$ROOT/build/libcobolc.o" ]] || make -s -C "$ROOT" all
+make -s -C "$ROOT" all >/dev/null
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -38,7 +38,7 @@ base="$(basename "${SRC%.c}")"
 
 # 4. COBOL -> C -> machine code. The ouroboros closes.
 "$COBC" -x -free -fstatic-call -I "$ROOT/runtime" -o "$OUT" \
-    "$WORK/$base.cob" "$ROOT/build/libcobolc.o" 2> "$WORK/cobc.err" || {
+    "$WORK/$base.cob" "$ROOT/build/libcobolc.o" "$ROOT/build/softfloat.o" 2> "$WORK/cobc.err" || {
     grep -v -e '_FORTIFY_SOURCE' -e 'location of the previous definition' "$WORK/cobc.err" >&2
     exit 1
 }

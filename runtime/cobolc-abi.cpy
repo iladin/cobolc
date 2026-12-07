@@ -46,3 +46,6 @@
  01 BOP-B                    USAGE BINARY-DOUBLE SIGNED.
  01 BOP-W                    USAGE BINARY-LONG SIGNED.
  01 BOP-R                    USAGE BINARY-DOUBLE SIGNED.
+*> --- parameter block for cobolc_fop (IEEE softfloat, softfloat.cob) --
+ 01 FOP-BLOCK.
+    COPY "cobolc-fop.cpy".

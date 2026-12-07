@@ -2,14 +2,19 @@
 COBC     ?= cobc
 CFLAGS_C := -free -fstatic-call -I runtime
 
-all: build/cobolc build/libcobolc.o
+all: build/cobolc build/libcobolc.o build/softfloat.o
 
 build/cobolc: src/cobolc.cob
 	@mkdir -p build
 	$(COBC) -x -free -o $@ $< 2>&1 | grep -v -e _FORTIFY_SOURCE -e 'previous definition' || true
 	@test -x $@
 
-build/libcobolc.o: runtime/libcobolc.cob runtime/cobolc-abi.cpy
+build/softfloat.o: runtime/softfloat.cob runtime/cobolc-fop.cpy
+	@mkdir -p build
+	$(COBC) -c $(CFLAGS_C) -o $@ $< 2>&1 | grep -v -e _FORTIFY_SOURCE -e 'previous definition' || true
+	@test -f $@
+
+build/libcobolc.o: runtime/libcobolc.cob runtime/cobolc-abi.cpy runtime/cobolc-fop.cpy
 	@mkdir -p build
 	$(COBC) -c $(CFLAGS_C) -o $@ $< 2>&1 | grep -v -e _FORTIFY_SOURCE -e 'previous definition' || true
 	@test -f $@

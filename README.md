@@ -35,15 +35,17 @@ and exits with 42.
 - `+ - * / %`, shifts (arithmetic shifts floor correctly), and `& | ^ ~`. Bitwise ops are done with arithmetic, because COBOL has no bitwise operators.
 - `if`/loops/`switch` (as `GO TO` and `EVALUATE`), and recursion.
 - Pointers, pointer arithmetic, and local and global arrays (multi-dimensional too).
+- `float` and `double`, **bit-exact IEEE 754**, implemented in COBOL integer arithmetic because COBOL's own floats
+  are decimal approximations. Verified against x86 hardware on thousands of random operations.
 - Function pointers, callbacks and vtables (an indirect call is an `EVALUATE` that `CALL`s the right program).
 - Structs and unions: nested, packed, arrays of structs, passed and returned by value, and statically initialized.
 - Global variables and string literals.
-- A libc subset in COBOL: `printf` (`%d %i %u %x %X %c %s %p %%`, width, `-`, `0`), `puts`, `putchar`,
+- A libc subset in COBOL: `printf` (`%d %i %u %x %X %c %s %p %f %%`, width, precision, `-`, `0`, with exact `%f`), `puts`, `putchar`,
   `malloc`/`calloc`/`realloc`/`free` (free is a no-op), `memcpy`/`memmove`/`memset`, `strlen`, `strcmp` and `exit`.
 
 ## What doesn't (yet): see [docs/ROADMAP.md](docs/ROADMAP.md)
 
-Floats, defining variadic functions, real libc via wasi-libc,
+Defining variadic functions, real libc via wasi-libc,
 and the stretch goal: running Lua on COBOL.
 
 ## Quick start
