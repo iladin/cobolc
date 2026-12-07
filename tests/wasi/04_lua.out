@@ -1,0 +1,14 @@
+closure 3 fib(20) 6765
+3 3.5 -2 1024.0 9223372036854775807 1e+100 0.3
+ 3.14|ab    |ff|0.333333|"hi\
+"
+GO,IF,MOVE,ALTER,COMPUTE,PERFORM
+vec (31,42)
+Identification Division 2
+22 2
+co 1 4 9 done
+pcall false table 7
+pcall2 false attempt to index a nil value (local 't')
+handled
+COBOL 5
+goto 4

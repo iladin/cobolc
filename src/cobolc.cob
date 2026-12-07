@@ -38,8 +38,9 @@ FILE-CONTROL.
         FILE STATUS IS WS-OUT-STAT.
 DATA DIVISION.
 FILE SECTION.
-FD IR-FILE.
-01 IR-REC                PIC X(16384).
+FD IR-FILE
+    RECORD VARYING IN SIZE FROM 0 TO 65536 CHARACTERS DEPENDING ON IR-LEN.
+01 IR-REC                PIC X(65536).
 FD COB-FILE.
 01 COB-REC               PIC X(256).
 
@@ -50,7 +51,8 @@ WORKING-STORAGE SECTION.
 01 WS-IN-STAT            PIC XX.
 01 WS-OUT-STAT           PIC XX.
 01 WS-EOF                PIC X VALUE "N".
-01 LN                    PIC X(16384).
+01 LN                    PIC X(65536).
+01 IR-LEN                BINARY-LONG.
 01 LN-LEN                BINARY-LONG.
 01 LINE-NO               BINARY-LONG VALUE 0.
 01 LINE-NO-ED            PIC Z(8)9.
@@ -60,7 +62,12 @@ WORKING-STORAGE SECTION.
 01 TOK-TABLE.
    05 TOK                PIC X(8192) OCCURS 64.
 01 TOK-N                 BINARY-LONG.
-01 TB                    PIC X(8192).
+*> where each token sits in LN, at full length (TOK() truncates at 8 KB)
+01 TOK-POS-TABLE.
+   05 TOK-POS            BINARY-LONG OCCURS 64.
+   05 TOK-LEN            BINARY-LONG OCCURS 64.
+01 TB-START              BINARY-LONG.
+01 TB                    PIC X(32768).
 01 TB-LEN                BINARY-LONG.
 01 CI                    BINARY-LONG.
 01 DEPTH                 BINARY-LONG.
@@ -72,10 +79,25 @@ WORKING-STORAGE SECTION.
 *> Entries SYM-GN+1..SYM-N are the current function's SSA values
 *> (kind V, value = index into V).
 01 SYM-TABLE.
-   05 SYM-ENTRY OCCURS 8192.
+   05 SYM-ENTRY OCCURS 131072.
       10 SYM-NAME        PIC X(128).
       10 SYM-KIND        PIC X.
       10 SYM-VAL         BINARY-DOUBLE SIGNED.
+      10 SYM-NEXT        BINARY-LONG.
+*> hash chains: locals (stamped with the function number, so "clearing"
+*> them per function is free) and globals (indexed lazily, append-only)
+01 LH-TABLE.
+   05 LH-ENTRY OCCURS 65536.
+      10 LH-HEAD         BINARY-LONG.
+      10 LH-GEN          BINARY-LONG.
+01 GH-TABLE.
+   05 GH-HEAD            BINARY-LONG OCCURS 65536.
+01 GH-BUILT-N            BINARY-LONG VALUE 0.
+01 HN-H                  BINARY-LONG.
+01 HN-ACC                BINARY-DOUBLE SIGNED.
+01 HN-I                  BINARY-LONG.
+01 HN-L                  BINARY-LONG.
+01 HN-SAVE               PIC X(128).
 01 SYM-N                 BINARY-LONG VALUE 0.
 01 SYM-GN                BINARY-LONG VALUE 0.
 01 LK-NAME               PIC X(128).
@@ -87,7 +109,7 @@ WORKING-STORAGE SECTION.
 *> come first in COBOL) depends on how many SSA values it turned out
 *> to have. COBOL: declare everything up front, or else.
 01 BODY-BUF.
-   05 BODY-LINE          PIC X(256) OCCURS 40000.
+   05 BODY-LINE          PIC X(256) OCCURS 150000.
 01 BODY-N                BINARY-LONG VALUE 0.
 01 INIT-BUF.
    05 INIT-LINE          PIC X(256) OCCURS 20000.
@@ -154,14 +176,14 @@ WORKING-STORAGE SECTION.
 01 PP                    BINARY-LONG.
 
 *> ------------------------------------------- call / param arg splitter
-01 PARGS                 PIC X(8192).
+01 PARGS                 PIC X(32768).
 01 PARGS-LEN             BINARY-LONG.
-01 PIECE                 PIC X(8192).
+01 PIECE                 PIC X(32768).
 01 PIECE-LEN             BINARY-LONG.
 01 SPLIT-TABLE.
-   05 SPLIT-VAL          PIC X(256)  OCCURS 128.
-   05 SPLIT-TY           PIC X(256)  OCCURS 128.
-   05 SPLIT-FULL         PIC X(8192) OCCURS 128.
+   05 SPLIT-VAL          PIC X(256)  OCCURS 1024.
+   05 SPLIT-TY           PIC X(256)  OCCURS 1024.
+   05 SPLIT-FULL         PIC X(32768) OCCURS 1024.
 01 SPLIT-N               BINARY-LONG.
 01 SJ                    BINARY-LONG.
 01 PF-K                  BINARY-LONG.
@@ -332,7 +354,7 @@ WORKING-STORAGE SECTION.
 01 CX-B2                 PIC S9(38) COMP-3.
 01 CX-PLACE              PIC S9(38) COMP-3.
 01 CX-I                  BINARY-LONG.
-01 CX-TAIL               PIC X(16384).
+01 CX-TAIL               PIC X(65536).
 01 CX-PTR                BINARY-LONG.
 
 *> --------------------------------------------- constructors, linker
@@ -393,7 +415,7 @@ WORKING-STORAGE SECTION.
 01 S2-PIECE              PIC X(8192).
 01 S2-PL                 BINARY-LONG.
 01 S2-TABLE.
-   05 S2-ITEM            PIC X(8192) OCCURS 128.
+   05 S2-ITEM            PIC X(8192) OCCURS 1024.
 01 S2-N                  BINARY-LONG.
 
 *> --------------------------------------- constant-expression GEP fold
@@ -411,7 +433,7 @@ WORKING-STORAGE SECTION.
 01 LW-L                  BINARY-LONG.
 01 NG-I                  BINARY-LONG.
 01 NG-J                  BINARY-LONG.
-01 NG-TMP                PIC X(16384).
+01 NG-TMP                PIC X(65536).
 01 CL-SI                 BINARY-LONG.
 
 *> ------------------------------------- aggregate initializer work stack
@@ -420,16 +442,16 @@ WORKING-STORAGE SECTION.
 01 WK-STACK.
    05 WK-ENTRY OCCURS 256.
       10 WK-TY           PIC X(256).
-      10 WK-INIT         PIC X(8192).
+      10 WK-INIT         PIC X(32768).
       10 WK-ADDR         BINARY-DOUBLE SIGNED.
 01 WK-N                  BINARY-LONG.
 01 WK-TY1                PIC X(256).
-01 WK-INIT1              PIC X(8192).
+01 WK-INIT1              PIC X(32768).
 01 WK-ADDR1              BINARY-DOUBLE SIGNED.
 01 WK-ETY                PIC X(256).
 01 WK-ESIZE              BINARY-DOUBLE SIGNED.
 01 WK-SIDX               BINARY-LONG.
-01 WK-VAL                PIC X(8192).
+01 WK-VAL                PIC X(32768).
 01 WK-FADDR              BINARY-DOUBLE SIGNED.
 01 PR-CI                 BINARY-LONG.
 01 PR-DEPTH              BINARY-LONG.
@@ -476,7 +498,7 @@ WORKING-STORAGE SECTION.
 
 *> ------------------------------------------------------------ globals
 01 G-TY                  PIC X(256).
-01 G-INIT                PIC X(8192).
+01 G-INIT                PIC X(32768).
 01 G-ADDR                BINARY-DOUBLE SIGNED.
 01 G-SKIP                PIC X.
 01 G-OFF                 BINARY-DOUBLE SIGNED.
@@ -523,6 +545,7 @@ MAIN-LINE.
     OPEN OUTPUT COB-FILE
     PERFORM WRITE-PROLOGUE
     PERFORM UNTIL WS-EOF = "Y"
+        MOVE 0 TO IR-LEN
         READ IR-FILE INTO LN
             AT END
                 MOVE "Y" TO WS-EOF
@@ -544,11 +567,13 @@ MAIN-LINE.
 *> global gets its address, so pass 2 may reference anything anywhere.
 SCAN-FUNCTIONS.
     PERFORM UNTIL WS-EOF = "Y"
+        MOVE 0 TO IR-LEN
         READ IR-FILE INTO LN
             AT END
                 MOVE "Y" TO WS-EOF
             NOT AT END
                 ADD 1 TO LINE-NO
+                MOVE IR-LEN TO LN-LEN
                 PERFORM TRIM-LN
                 EVALUATE TRUE
                     WHEN LN(1:7) = "define " OR LN(1:8) = "declare "
@@ -615,8 +640,8 @@ FIND-FUNC.
         ADD 1 TO AL-HOPS
     END-PERFORM.
 
+*> LN-LEN (an upper bound: the record length) -> without trailing spaces
 TRIM-LN.
-    MOVE 16384 TO LN-LEN
     PERFORM UNTIL LN-LEN = 0
         IF LN(LN-LEN:1) NOT = SPACE
             EXIT PERFORM
@@ -625,6 +650,7 @@ TRIM-LN.
     END-PERFORM.
 
 PROCESS-LINE.
+    MOVE IR-LEN TO LN-LEN
     PERFORM TRIM-LN
     IF LN-LEN = 0
         EXIT PARAGRAPH
@@ -982,12 +1008,14 @@ CX-SPLICE.
     IF CX-RP < LN-LEN
         MOVE LN(CX-RP + 1:LN-LEN - CX-RP) TO CX-TAIL
     END-IF
+    COMPUTE CX-I = LN-LEN - CX-RP
     MOVE CX-START TO CX-PTR
-    MOVE SPACES TO LN(CX-START:)
-    STRING NUM-TXT DELIMITED BY SPACE
-           CX-TAIL DELIMITED BY SIZE
-           INTO LN WITH POINTER CX-PTR
-    PERFORM TRIM-LN.
+    MOVE SPACES TO LN(CX-START:LN-LEN - CX-START + 1)
+    STRING NUM-TXT DELIMITED BY SPACE INTO LN WITH POINTER CX-PTR
+    IF CX-I > 0
+        MOVE CX-TAIL(1:CX-I) TO LN(CX-PTR:CX-I)
+    END-IF
+    COMPUTE LN-LEN = CX-PTR - 1 + CX-I.
 
 *> Split LN into TOK(1..TOK-N) on spaces and commas, but not inside
 *> (), [], {}, <> or "". Everything after a top-level ';' is a comment.
@@ -1024,7 +1052,10 @@ TOKENIZE.
     PERFORM TB-FLUSH.
 
 TB-APPEND.
-    IF TB-LEN < 8192
+    IF TB-LEN = 0
+        MOVE CI TO TB-START
+    END-IF
+    IF TB-LEN < 32768
         ADD 1 TO TB-LEN
         MOVE CHR TO TB(TB-LEN:1)
     END-IF.
@@ -1034,6 +1065,8 @@ TB-FLUSH.
         IF TOK-N < 64
             ADD 1 TO TOK-N
             MOVE TB(1:TB-LEN) TO TOK(TOK-N)
+            MOVE TB-START TO TOK-POS(TOK-N)
+            MOVE TB-LEN TO TOK-LEN(TOK-N)
         END-IF
         MOVE 0 TO TB-LEN
     END-IF.
@@ -2936,6 +2969,27 @@ DO-INTRINSIC.
                    DX DELIMITED BY SPACE " END-IF." DELIMITED BY SIZE
                    INTO E-LINE
             PERFORM EMIT
+        WHEN CALLEE(1:11) = "llvm.floor." OR CALLEE(1:10) = "llvm.ceil."
+          OR CALLEE(1:11) = "llvm.trunc." OR CALLEE(1:11) = "llvm.round."
+          OR CALLEE(1:10) = "llvm.rint." OR CALLEE(1:15) = "llvm.nearbyint."
+          OR CALLEE(1:15) = "llvm.roundeven."
+            MOVE SPLIT-TY(1) TO TY FCTX
+            PERFORM FTYPE-WIDTH
+            MOVE SPLIT-VAL(1) TO OPND
+            PERFORM RESOLVE-OPERAND
+            MOVE OPX TO FO-A
+            MOVE SPACES TO FO-B FO-PRED
+            EVALUATE TRUE
+                WHEN CALLEE(6:5) = "floor" MOVE "FLR" TO FO-OP
+                WHEN CALLEE(6:4) = "ceil"  MOVE "CEI" TO FO-OP
+                WHEN CALLEE(6:5) = "trunc" MOVE "TRC" TO FO-OP
+                WHEN CALLEE(6:6) = "round" AND CALLEE(11:1) = "."
+                                           MOVE "RND" TO FO-OP
+                WHEN OTHER                 MOVE "RNE" TO FO-OP
+            END-EVALUATE
+            MOVE FW TO FO-W
+            MOVE 0 TO FO-W2
+            PERFORM EMIT-FOP
         WHEN CALLEE(1:10) = "llvm.sqrt."
             MOVE SPLIT-TY(1) TO TY FCTX
             PERFORM FTYPE-WIDTH
@@ -3130,7 +3184,12 @@ PARSE-GLOBAL.
         *> we are the linker now: give it zeroed storage
         MOVE "zeroinitializer" TO G-INIT
     ELSE
-        MOVE TOK(K2 + 2) TO G-INIT
+        *> straight from the line: an initializer can be longer than a token
+        IF TOK-LEN(K2 + 2) > 32768
+            MOVE "global initializer longer than 32 KB" TO FATAL-MSG
+            PERFORM FATAL
+        END-IF
+        MOVE LN(TOK-POS(K2 + 2):TOK-LEN(K2 + 2)) TO G-INIT
     END-IF
     MOVE 8 TO ALIGN-N
     PERFORM VARYING K FROM K2 BY 1 UNTIL K >= TOK-N
@@ -3446,7 +3505,14 @@ INIT-CSTRING.
     MOVE 0 TO HEX-LEN HEX-BYTES
     MOVE 3 TO K
     PERFORM UNTIL K >= L
-        IF G-INIT(K:1) = "\"
+        IF G-INIT(K:1) = "\" AND G-INIT(K + 1:1) = "\"
+            *> LLVM spells a backslash "\\", everything else as \XX
+            ADD 1 TO HEX-LEN
+            MOVE "5" TO HEXBUF(HEX-LEN:1)
+            ADD 1 TO HEX-LEN
+            MOVE "C" TO HEXBUF(HEX-LEN:1)
+            ADD 2 TO K
+        ELSE IF G-INIT(K:1) = "\"
             ADD 1 TO HEX-LEN
             MOVE G-INIT(K + 1:1) TO HEXBUF(HEX-LEN:1)
             ADD 1 TO HEX-LEN
@@ -3460,6 +3526,7 @@ INIT-CSTRING.
             ADD 1 TO HEX-LEN
             MOVE HEXDIG(LO-N + 1:1) TO HEXBUF(HEX-LEN:1)
             ADD 1 TO K
+        END-IF
         END-IF
         ADD 1 TO HEX-BYTES
         IF HEX-BYTES = 32
@@ -3525,6 +3592,10 @@ SPLIT-ARGS.
     PERFORM PIECE-FLUSH.
 
 PIECE-APPEND.
+    IF PIECE-LEN >= 32768
+        MOVE "one list element longer than 32 KB" TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
     ADD 1 TO PIECE-LEN
     MOVE CHR TO PIECE(PIECE-LEN:1).
 
@@ -3532,8 +3603,8 @@ PIECE-FLUSH.
     MOVE FUNCTION TRIM(PIECE) TO PIECE
     COMPUTE PIECE-LEN = FUNCTION LENGTH(FUNCTION TRIM(PIECE TRAILING))
     IF PIECE NOT = SPACES
-        IF SPLIT-N >= 128
-            MOVE "more than 128 comma-separated items in one list"
+        IF SPLIT-N >= 1024
+            MOVE "more than 1024 comma-separated items in one list"
                 TO FATAL-MSG
             PERFORM FATAL
         END-IF
@@ -3976,15 +4047,23 @@ MANGLE.
 
 FIND-LOCAL.
     MOVE "N" TO LK-FOUND
-    PERFORM VARYING K2 FROM SYM-GN BY 1 UNTIL K2 >= SYM-N
-        IF SYM-NAME(K2 + 1) = LK-NAME
-            MOVE "Y" TO LK-FOUND
-            MOVE SYM-VAL(K2 + 1) TO LK-VAL
-            EXIT PERFORM
-        END-IF
-    END-PERFORM
+    PERFORM HASH-NAME
+    IF LH-GEN(HN-H) = FN-COUNT
+        MOVE LH-HEAD(HN-H) TO K2
+        PERFORM UNTIL K2 = 0
+            IF SYM-NAME(K2) = LK-NAME
+                MOVE "Y" TO LK-FOUND
+                MOVE SYM-VAL(K2) TO LK-VAL
+                EXIT PERFORM
+            END-IF
+            MOVE SYM-NEXT(K2) TO K2
+        END-PERFORM
+    ELSE
+        MOVE FN-COUNT TO LH-GEN(HN-H)
+        MOVE 0 TO LH-HEAD(HN-H)
+    END-IF
     IF LK-FOUND = "N"
-        IF SYM-N >= 8192
+        IF SYM-N >= 131072
             MOVE "too many SSA values in one function" TO FATAL-MSG
             PERFORM FATAL
         END-IF
@@ -3992,18 +4071,43 @@ FIND-LOCAL.
         MOVE LK-NAME TO SYM-NAME(SYM-N)
         MOVE "V" TO SYM-KIND(SYM-N)
         MOVE V-COUNT TO SYM-VAL(SYM-N)
+        MOVE LH-HEAD(HN-H) TO SYM-NEXT(SYM-N)
+        MOVE SYM-N TO LH-HEAD(HN-H)
         MOVE V-COUNT TO LK-VAL
     END-IF.
 
 FIND-GLOBAL.
+    *> index any globals added since last time (they are only appended)
+    PERFORM UNTIL GH-BUILT-N >= SYM-GN
+        ADD 1 TO GH-BUILT-N
+        MOVE LK-NAME TO HN-SAVE
+        MOVE SYM-NAME(GH-BUILT-N) TO LK-NAME
+        PERFORM HASH-NAME
+        MOVE GH-HEAD(HN-H) TO SYM-NEXT(GH-BUILT-N)
+        MOVE GH-BUILT-N TO GH-HEAD(HN-H)
+        MOVE HN-SAVE TO LK-NAME
+    END-PERFORM
     MOVE "N" TO LK-FOUND
-    PERFORM VARYING K2 FROM 1 BY 1 UNTIL K2 > SYM-GN
+    PERFORM HASH-NAME
+    MOVE GH-HEAD(HN-H) TO K2
+    PERFORM UNTIL K2 = 0
         IF SYM-NAME(K2) = LK-NAME
             MOVE "Y" TO LK-FOUND
             MOVE SYM-VAL(K2) TO LK-VAL
             EXIT PERFORM
         END-IF
+        MOVE SYM-NEXT(K2) TO K2
     END-PERFORM.
+
+*> LK-NAME -> HN-H in 1..65536
+HASH-NAME.
+    COMPUTE HN-L = FUNCTION LENGTH(FUNCTION TRIM(LK-NAME TRAILING))
+    MOVE 0 TO HN-ACC
+    PERFORM VARYING HN-I FROM 1 BY 1 UNTIL HN-I > HN-L
+        COMPUTE HN-ACC = FUNCTION MOD(HN-ACC * 31 + FUNCTION ORD(LK-NAME(HN-I:1)),
+                                      1000003)
+    END-PERFORM
+    COMPUTE HN-H = FUNCTION MOD(HN-ACC, 65536) + 1.
 
 *> TY -> TW, HALF-TXT, FULL-TXT
 TYPE-WIDTH.
@@ -4217,8 +4321,8 @@ S2-APPEND.
 
 S2-FLUSH.
     IF S2-PIECE NOT = SPACES
-        IF S2-N >= 128
-            MOVE "more than 128 fields in one struct type" TO FATAL-MSG
+        IF S2-N >= 1024
+            MOVE "more than 1024 items in one list" TO FATAL-MSG
             PERFORM FATAL
         END-IF
         ADD 1 TO S2-N
@@ -4395,7 +4499,7 @@ EMIT.
         ADD 1 TO INIT-N
         MOVE E-LINE TO INIT-LINE(INIT-N)
     ELSE
-        IF BODY-N >= 40000
+        IF BODY-N >= 150000
             MOVE "function too large for the body buffer" TO FATAL-MSG
             PERFORM FATAL
         END-IF

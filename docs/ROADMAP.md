@@ -16,9 +16,10 @@ A milestone is **done** when its test in `tests/pending/` passes and is moved to
 | 8 | Defining variadic functions (`va_arg`, `va_copy`, `va_list` forwarding) | ✅ | `19_varargs`, `20_varargs_mixed` |
 | 6 | **Real libc via wasi-libc**: musl's printf/malloc/qsort, compiled to COBOL | ✅ | `wasi/01_hello`, `wasi/02_libc_tour` |
 | 9 | Stretch: a Forth interpreter (in C) running on COBOL | ✅ | `wasi/03_forth` |
-| 10 | **Stretch²: Lua 5.4 on COBOL** (needs `setjmp`/`longjmp`) | ⬜ next | — |
+| 10 | Stretch²: **Lua 5.4 on COBOL** (plus setjmp/longjmp) | ✅ | `22_setjmp`, `wasi/04_lua` |
+| 11 | Next absurdity: pick one (see below) | ⬜ | — |
 
-(Numbers follow the original plan. Everything through 9 is done. 10 is the next absurdity.)
+(Numbers follow the original plan. Everything through 10 is done.)
 
 ---
 
@@ -144,19 +145,50 @@ program computes factorials, Fibonacci (recursively) and FizzBuzz, and the exit 
 It passed on the first run. 45,780 lines of COBOL (120 programs, including musl); it runs in about 1 s.
 Three languages deep: Forth, interpreted by C, compiled to COBOL, compiled to C.
 
-## 10. Stretch²: Lua 5.4
+## 10. Stretch²: Lua 5.4 on COBOL ✅
 
-Lua needs everything we have plus **`setjmp`/`longjmp`** (`lua_error` unwinds through C frames).
-On wasm32, clang lowers setjmp/longjmp with `-mllvm -wasm-enable-sjlj`, producing calls to
-`__wasm_setjmp`/`__wasm_longjmp` and wasm exception-handling instructions. Likely plan:
-- Run the IR through `-wasm-enable-sjlj` (or the Emscripten-style `-enable-emscripten-sjlj`, which uses
-  plain calls and a global "threw" flag rather than EH instructions) and look at what remains.
-- In COBOL, a longjmp is "unwind until the frame that called setjmp": a global flag checked after every
-  call that could longjmp, with each `RECURSIVE` program `GOBACK`ing until the target frame. The
-  Emscripten-style lowering already does exactly that check-after-call, in IR.
-- Memory: Lua plus libc will be bigger. Check the 4 MB `CC-MEM`, the 2 MB global limit, and `BODY-LINE` (40000 lines per function).
-- First target: `lua -e "print(42)"` with the script embedded (there's no stdin).
-- Benchmark: the time to run `fib(30)` natively vs. through COBOL. Put it in the README. Be proud.
+`tests/wasi/04_lua.c` compiles **the whole Lua 5.4.7 interpreter** (vendored in `third_party/lua`, via
+`onelua.c`) plus musl to COBOL and runs a Lua script: closures, metatables, coroutines, `pcall`/`error`,
+string patterns, `string.format('%q')`, `table.sort` with a Lua comparator, UTF-8 and `goto`. The output
+is identical to native, and the exit code (42) is Lua's `return 6 * 7`.
+
+| | |
+|---|---|
+| LLVM IR | 195,361 lines, 506 functions |
+| COBOL | 353,809 lines (`luaV_execute` alone is 30,470) |
+| translate | 12 s |
+| cobc + gcc | ~2 min, 96 MB object |
+| run | ~15 s (native: milliseconds) |
+
+What it took:
+- **setjmp/longjmp** (Lua's error handling). longjmp raises `CC-LJ-ACTIVE`. Every `CALL` in a module that
+  uses setjmp is followed by a check that goes to the function's `LJ-CHECK`, which either catches the jump
+  (frame ID and setjmp site match, so it restores `CC-SP`, sets the result and `GO TO SJ-RESUME-k`) or
+  `GOBACK`s. That's exception unwinding, by hand, one COBOL frame at a time. setjmp itself is inlined and
+  writes frame ID, site and stack pointer into the `jmp_buf`. (`22_setjmp`.)
+- clang's wasm setjmp lowering lives in the backend, which we don't use, so the IR has plain `@setjmp`
+  calls and cobolc does it all. `--wasi` defines `__wasm_exception_handling__` so libc's `setjmp.h` compiles.
+- `-fmath-errno`, so `sin`/`pow`/`exp` are calls into musl's libm (compiled to COBOL) instead of
+  intrinsics. softfloat gained exact `floor`/`ceil`/`trunc`/`round`/`rint`.
+- `LUA_USE_JUMPTABLE 0`: Lua's GCC computed-goto table needs `indirectbr`/`blockaddress`. Supporting
+  those would be possible (a block ID plus an `EVALUATE` of `GO TO`s) but isn't needed.
+- Scale: hashed symbol tables (stamped per function, so they're never cleared), a 150,000-line body
+  buffer, 1024-item lists, 64 KB lines read with `RECORD VARYING ... DEPENDING ON` (the old `TRIM-LN`
+  scanned 16 KB backwards for every line, which made pass 1 alone take 10 s), and token positions, so a huge
+  initializer is sliced straight from the line.
+- **GCC ran out of memory** on the generated C with GnuCOBOL's default `COB_CFLAGS` (`-ggdb3
+  -finline-functions`, LTO at link). `c2cob` now uses `-O0 -pipe` (override: `COBOLC_CFLAGS`).
+- A string-constant bug: LLVM spells a backslash `\\`, not `\5C`. Fixed, and now tested in `11_strings`.
+
+## 11. Next absurdities (pick one)
+
+- **Run the Lua test suite** (`lua-5.4.7-tests`), or at least `bisect.lua`, `sort.lua`, `strings.lua`.
+- **Performance**: 15 s for that script. Profile the generated C, then consider skipping the `MOD` wrap after
+  `nsw`/`nuw` ops, keeping i32 values in `BINARY-LONG` instead of `COMP-3`, and inlining small runtime calls.
+- **`indirectbr`/`blockaddress`** (computed goto), so Lua's jump table and other GCC-isms work.
+- **Self-hosting, sort of**: compile GnuCOBOL's runtime `libcob` (C) to COBOL with cobolc. Then COBOL runs
+  on COBOL, via C.
+- stdin (`fd_read` via `ACCEPT`), and files via preopens mapped to COBOL `SELECT ... ASSIGN`.
 
 ## Known paper cuts (small, good first tasks)
 

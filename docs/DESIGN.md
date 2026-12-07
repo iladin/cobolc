@@ -167,6 +167,15 @@ With `--wasi`, cobolc compiles a whole program *including the C library*. That m
   code compiled `-c -frelax-syntax-checks` (not `-x`). So the executable's `main` is a separate stub.
 WASI imports, libc's only contact with the "OS", are COBOL programs in `runtime/wasi.cob`.
 
+## 6f. setjmp/longjmp: exceptions, the old way
+
+There are no exceptions in COBOL, so a `longjmp` is a flag. `longjmp(buf, v)` stores the target (frame ID, setjmp site,
+stack pointer, value) in `CC-LJ-*` and returns normally. In any module that calls `setjmp`, every `CALL` is
+followed by `IF CC-LJ-ACTIVE NOT = 0 GO TO LJ-CHECK`. Each function's `LJ-CHECK` either recognises its own frame
+and site (it restores `CC-SP`, stores the value as setjmp's result and `GO TO SJ-RESUME-k`, a paragraph opened right
+after the inlined setjmp) or `GOBACK`s to its caller, which checks again. Frame IDs come from a counter
+(`CC-FRAMES`), so recursion is handled.
+
 ## 7. Output file shape
 
 ```

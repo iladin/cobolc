@@ -13,5 +13,6 @@ int main(void) {
     char word[] = "LOBOC";
     reverse(word);
     printf("%s\n", word);
+    printf("%s|%s\n", "back\\slash \\n not newline", "100%% \\%d");   /* LLVM spells \\ as \\\\ */
     return count("DIVISION DIVISION DIVISION", 'I') * 4 + 6;   /* 9*4+6 */
 }

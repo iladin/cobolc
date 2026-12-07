@@ -22,6 +22,7 @@
 *>   F2S F2U              float A of width W -> int W2   -> R (canonical)
 *>   CNV                  float A width W -> float width W2
 *>   FIX                  printf("%.<W2>f", A) (A is a double) -> TXT
+*>   FLR CEI TRC RND RNE  floor ceil trunc round(half away) rint(half even)
 *>
 *> Never use ** here for big powers: GnuCOBOL computes 2 ** 125 as 0.
 *> POW2 is built by doubling, which is exact. POW2(k + 1) = 2^k.
@@ -137,6 +138,8 @@ MAIN-ENTRY.
             PERFORM CONVERT
         WHEN "FIX"
             PERFORM DO-FIXED
+        WHEN "FLR" WHEN "CEI" WHEN "TRC" WHEN "RND" WHEN "RNE"
+            PERFORM DO-ROUND
         WHEN OTHER
             DISPLAY "cobolc_fop: unknown op " FOP-OP UPON SYSERR
             MOVE 134 TO RETURN-CODE
@@ -562,6 +565,51 @@ ISQRT.
         END-IF
         MOVE IS-Y TO IS-X
     END-PERFORM.
+
+*> floor/ceil/trunc/round/rint: split |A| into integer part X and the
+*> fraction R (scaled by 2^SH), nudge X by the mode, keep the sign.
+DO-ROUND.
+    MOVE FOP-W TO FB-W
+    PERFORM UNPACK-A
+    MOVE FOP-A TO FOP-R
+    IF A-CLS NOT = "N" OR A-E >= 0
+        *> zero, inf, NaN, or already an integer
+        EXIT PARAGRAPH
+    END-IF
+    COMPUTE SH = 0 - A-E
+    IF SH > 126
+        MOVE 0 TO X
+        MOVE A-M TO R
+        MOVE 1 TO HALF
+        PERFORM VARYING PI FROM 1 BY 1 UNTIL PI > 126
+            ADD HALF TO HALF
+        END-PERFORM
+    ELSE
+        DIVIDE A-M BY POW2(SH + 1) GIVING X REMAINDER R
+        MOVE POW2(SH) TO HALF
+    END-IF
+    EVALUATE FOP-OP
+        WHEN "FLR"
+            IF A-S = 1 AND R NOT = 0 ADD 1 TO X END-IF
+        WHEN "CEI"
+            IF A-S = 0 AND R NOT = 0 ADD 1 TO X END-IF
+        WHEN "RND"
+            IF R >= HALF ADD 1 TO X END-IF
+        WHEN "RNE"
+            IF R > HALF OR (R = HALF AND FUNCTION MOD(X, 2) = 1)
+                ADD 1 TO X
+            END-IF
+    END-EVALUATE
+    MOVE A-S TO K-S
+    MOVE "N" TO K-STICKY
+    IF X = 0
+        PERFORM PACK-ZERO
+    ELSE
+        MOVE X TO K-M
+        MOVE 0 TO K-E
+        PERFORM PACK
+    END-IF
+    MOVE K-BITS TO FOP-R.
 
 *> =====================================================================
 *> Comparison

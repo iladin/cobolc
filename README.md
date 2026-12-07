@@ -55,6 +55,13 @@ your program. The bottom of the stack is `runtime/wasi.cob`, the "operating syst
 - A libc subset in COBOL: `printf` (`%d %i %u %x %X %c %s %p %f %%`, width, precision, `-`, `0`, with exact `%f`), `puts`, `putchar`,
   `malloc`/`calloc`/`realloc`/`free` (free is a no-op), `memcpy`/`memmove`/`memset`, `strlen`, `strcmp` and `exit`.
 
+## It runs Lua
+
+`tests/wasi/04_lua.c` compiles the entire Lua 5.4.7 interpreter, plus musl, to **353,809 lines of COBOL**.
+A Lua script with closures, metatables, coroutines and `pcall`/`error` runs on it, and the output is identical to native.
+`pcall` is built on `setjmp`/`longjmp`, which cobolc implements as a flag and a lot of `GOBACK`s.
+It takes 15 seconds. Lua's `return 6 * 7` is the process exit code.
+
 ## Three languages deep
 
 `tests/wasi/03_forth.c` is a Forth interpreter written in C. Compiled through cobolc, it runs a Forth
@@ -63,7 +70,7 @@ is computed in Forth.
 
 ## What doesn't (yet): see [docs/ROADMAP.md](docs/ROADMAP.md)
 
-Lua (needs `setjmp`/`longjmp`), stdin, files, and `long double`.
+stdin, files, `long double`, computed goto, and speed.
 
 ## Quick start
 

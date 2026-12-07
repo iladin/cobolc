@@ -56,7 +56,7 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
 | `bin/c2cob` | Driver script for the whole pipeline. |
 | `tests/`, `tests/pending/` | Passing tests, and future milestones. |
 | `docs/DESIGN.md` | How C semantics are mapped onto COBOL. Read it before changing lowering. |
-| `docs/ROADMAP.md` | Milestones, with a concrete plan for each. Forth runs; Lua (setjmp/longjmp) is next. |
+| `docs/ROADMAP.md` | Milestones, with a concrete plan for each. Forth and Lua run; pick the next absurdity. |
 | `docs/LLVM-IR-PRIMER.md` | Just enough LLVM IR and C-toolchain background to work on this. |
 
 ## Architecture in one screen
@@ -85,6 +85,9 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
   slots `%v#1`.
 - **Pass 2 folds constant expressions** (`FOLD-CONST-EXPRS`) by rewriting the line text, innermost `( )` first.
 - **Names:** a C function `foo` is COBOL program `c_foo`, the same name on both sides, via `MANGLE`.
+- **setjmp/longjmp:** longjmp raises `CC-LJ-ACTIVE`, every CALL is followed by a check → `LJ-CHECK` catches it
+  (frame ID + site match, then `GO TO SJ-RESUME-k`) or `GOBACK`s. Only in modules that use setjmp.
+- **Symbols are hashed** (`HASH-NAME`): locals stamped with `FN-COUNT`, globals indexed lazily.
 - **Bitwise ops:** COBOL has none, so `cobolc_bitop` peels bits off with `MOD 2`. i1 logic and `xor x, -1` are inlined.
 
 ## COBOL gotchas already paid for (add to this list)
@@ -132,6 +135,12 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
   text buffers at least that big.
 - When adding a libc-level feature, run `bin/c2cob -k --wasi` on a test and grep the `.ll` for every
   opcode and `@llvm.*` intrinsic up front. That beats one FATAL per run.
+- **GnuCOBOL's default `COB_CFLAGS` (`-ggdb3 -finline-functions`, LTO) make GCC OOM on big programs.** `c2cob`
+  exports `-O0 -pipe`. Lua's 30k-line `luaV_execute` compiles in ~2 min that way.
+- LLVM spells a backslash in `c"..."` as `\\`, every other escape as `\XX`.
+- **Never scan a big buffer per line.** `TRIM-LN` once walked 16 KB backwards for every IR line, and 2-KB `MOVE`s per
+  operand add up too. Lines come from `RECORD VARYING ... DEPENDING ON IR-LEN`. Hot buffers stay 8 KB, and
+  only initializer buffers are 32 KB (taken from `LN` via `TOK-POS`/`TOK-LEN`).
 - An `EVALUATE` whose only branch is `WHEN OTHER` is a syntax error in GnuCOBOL. The dispatcher
   always emits `WHEN 0` (NULL) for this reason. (Every test broke the moment that went missing.)
 - `byval` means the callee owns a copy. Pass the original pointer and a callee that writes to its param

@@ -34,6 +34,12 @@ COBC="${COBC:-cobc}"
 LLVM_LINK="${LLVM_LINK:-llvm-link}"
 WASI_DIR="${WASI_DIR:-$ROOT/build/wasi}"
 
+# GnuCOBOL's default C flags here (-ggdb3 -finline-functions, LTO at link)
+# make GCC run out of memory on big programs: Lua's interpreter loop is one
+# 30,000-line COBOL program. Lean flags; override with COBOLC_CFLAGS.
+export COB_CFLAGS="${COBOLC_CFLAGS:--O0 -pipe}"
+export COB_LDFLAGS="${COBOLC_LDFLAGS:-}"
+
 make -s -C "$ROOT" all >/dev/null
 
 WORK="$(mktemp -d)"
@@ -52,8 +58,10 @@ if [[ $WASI == 1 ]]; then
     # 1. C -> bitcode, against the real libc headers
     # setjmp.h refuses to compile without wasm exception handling; cobolc
     # implements setjmp/longjmp itself, so tell the header it may proceed.
+    # -fmath-errno keeps sin/pow/exp as calls into musl's libm (compiled to
+    # COBOL like the rest) instead of LLVM intrinsics.
     "$CLANG" --target=wasm32-wasip1 -isystem "$WASI_DIR/include" "${CFLAGS[@]}" \
-        -D__wasm_exception_handling__ \
+        -D__wasm_exception_handling__ -fmath-errno \
         -c -emit-llvm "$SRC" -o "$WORK/$base.bc"
     # 2. link the whole libc, then keep only what main() can reach
     "$LLVM_LINK" "$WORK/$base.bc" "$WASI_DIR/libc.bc" -o "$WORK/$base.linked.bc"
