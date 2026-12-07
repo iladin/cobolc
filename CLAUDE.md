@@ -17,7 +17,8 @@ Yes, C comes back out the far end. That is the joke, and it is also how the buil
    The generated code must be *correct*: wraparound, signedness and floor vs. truncation all matter.
    If a joke and correctness conflict, correctness wins and the joke moves to a comment.
 3. **Every feature lands with a test.** Tests are C programs in `tests/` that must exit **42**. An
-   optional `NAME.out` file is the exact expected stdout. Write tests with `__attribute__((noinline))`
+   optional `NAME.out` file is the exact expected stdout, and an optional `NAME.in` is fed to stdin
+   (each test runs in its own empty scratch directory). Write tests with `__attribute__((noinline))`
    and runtime inputs, or clang will constant-fold the whole thing at -O1 and you'll test nothing.
 4. **The roadmap is `tests/pending/`.** A milestone is done when its pending test passes and is
    moved into `tests/`. Add a pending test *before* starting a milestone.
@@ -56,7 +57,8 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
 | `bin/c2cob` | Driver script for the whole pipeline. |
 | `tests/`, `tests/pending/` | Passing tests, and future milestones. |
 | `docs/DESIGN.md` | How C semantics are mapped onto COBOL. Read it before changing lowering. |
-| `docs/ROADMAP.md` | Milestones, with a concrete plan for each. Forth and Lua run; pick the next absurdity. |
+| `docs/ROADMAP.md` | Phase 2 milestones (11–23), in dependency order, with a plan and a measurable "done when" for each. |
+| `docs/HISTORY.md` | Phase 1 (milestones 1–10): how each was built and what it taught. |
 | `docs/LLVM-IR-PRIMER.md` | Just enough LLVM IR and C-toolchain background to work on this. |
 
 ## Architecture in one screen

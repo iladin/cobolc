@@ -70,7 +70,8 @@ is computed in Forth.
 
 ## What doesn't (yet): see [docs/ROADMAP.md](docs/ROADMAP.md)
 
-stdin, files, `long double`, computed goto, and speed.
+stdin, files, more than 4 MB of memory, computed goto, `long double`, and speed (one `xor` is 32 divisions).
+Phase 2 fixes those, then fuzzes the compiler against native, then aims at DOOM, then at compiling itself.
 
 ## Quick start
 

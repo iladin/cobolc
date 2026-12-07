@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Every test is a C program that must exit 42. If tests/NAME.out exists,
-# stdout must match it byte for byte.
+# stdout must match it byte for byte. If tests/NAME.in exists, it is stdin.
+# Each test runs in its own empty scratch directory.
 cd "$(dirname "$0")/.."
 DIR="${1:-tests}"
 FLAGS=()
@@ -16,7 +17,10 @@ for src in "$DIR"/[0-9]*.c; do
         printf '  %-16s COMPILE FAILED\n' "$name"; sed 's/^/      /' "$work/$name.err" | head -5
         fail=$((fail+1)); failed+=("$name"); continue
     fi
-    "$work/$name" > "$work/$name.stdout" 2> "$work/$name.stderr"; rc=$?
+    # stdin is NAME.in if present (else empty); cwd is a scratch dir, so file tests can't litter the repo
+    input=/dev/null; [[ -f "$DIR/$name.in" ]] && input="$(realpath "$DIR/$name.in")"
+    mkdir -p "$work/$name.cwd"
+    (cd "$work/$name.cwd" && "$work/$name" < "$input" > "$work/$name.stdout" 2> "$work/$name.stderr"); rc=$?
     ok=1; why=""
     [[ $rc == 42 ]] || { ok=0; why="exit $rc, wanted 42"; }
     if [[ -f "$DIR/$name.out" ]] && ! cmp -s "$DIR/$name.out" "$work/$name.stdout"; then

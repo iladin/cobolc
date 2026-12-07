@@ -190,7 +190,7 @@ or `wasi.o` (WASI syscalls, under the real libc).
 
 The result is linked with `build/libcobolc.o`.
 
-## 8. Where it breaks (and the plan): see ROADMAP.md
+## 8. Where it breaks (and the plan): see ROADMAP.md (history: HISTORY.md)
 
 The short list: floats
 (`FLOAT-LONG` plus bit-casting), `va_arg`, `setjmp/longjmp`, threads and atomics, and inline asm. The last three
@@ -201,4 +201,5 @@ are out of scope forever. Probably.
 There's no performance to speak of. Each `i32` add is a GMP-backed decimal computation and a modulus. Each `&` is
 a loop of up to 32 divisions. Measured: `fib(25)` takes 0.58 s through COBOL vs 0.002 s native (~300×). Optimizing it would be a valid project
 (peepholes: skip the wrap when `nsw` guarantees no overflow? use `COMP-5` arithmetic with
-`binary-truncate: no`?), but measure first and keep it correct.
+`binary-truncate: no`?), but measure first and keep it correct. It is now the plan: ROADMAP milestones 12, 17
+and 18. Measured since: one `xor` costs about ten times the rest of a hash loop, so bitwise ops go first.

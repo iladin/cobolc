@@ -1,198 +1,236 @@
-# COBOLC roadmap
+# COBOLC roadmap, phase 2
 
-A milestone is **done** when its test in `tests/pending/` passes and is moved to `tests/`.
+Phase 1 proved the joke works: C through COBOL runs musl, a Forth, and the whole Lua 5.4 interpreter,
+with bit-exact floats ([HISTORY.md](HISTORY.md) has the notes). Phase 2 makes it **fast enough to be
+dangerous, honest about real programs, and then absurd on purpose**: real I/O, real memory, a fuzzer
+grading our semantics, COBOL and C calling each other, then DOOM, then the translator compiling itself.
 
-| # | Milestone | Status | Test |
-|---|---|---|---|
-| 1 | `return 42` | ✅ | `01_ret42` |
-| 2 | Arithmetic, loops, wraparound, bitwise | ✅ | `02_loop`, `08_bits`, `09_overflow` |
-| 3 | Recursion (stack in `CC-MEM`) | ✅ | `03_fib` |
-| 4a | Arrays, pointers, strings, globals | ✅ | `04_arrays`, `07_globals`, `11_strings` |
-| — | Fake libc: `printf`/`puts`/`malloc` in COBOL | ✅ | `05_hello`, `06_printf` |
-| — | `switch` → `EVALUATE` | ✅ | `10_switch` |
-| 4b | Structs (packed, unions, nested, arrays of, by value) | ✅ | `12_structs_malloc`, `13_structs_local`, `14_structs_edge` |
-| 5 | Function pointers, callbacks, vtables | ✅ | `15_funcptr`, `16_callbacks` |
-| 7 | Floats: IEEE 754 softfloat in COBOL, bit-exact vs x86 | ✅ | `17_float`, `18_float_exact` |
-| 8 | Defining variadic functions (`va_arg`, `va_copy`, `va_list` forwarding) | ✅ | `19_varargs`, `20_varargs_mixed` |
-| 6 | **Real libc via wasi-libc**: musl's printf/malloc/qsort, compiled to COBOL | ✅ | `wasi/01_hello`, `wasi/02_libc_tour` |
-| 9 | Stretch: a Forth interpreter (in C) running on COBOL | ✅ | `wasi/03_forth` |
-| 10 | Stretch²: **Lua 5.4 on COBOL** (plus setjmp/longjmp) | ✅ | `22_setjmp`, `wasi/04_lua` |
-| 11 | Next absurdity: pick one (see below) | ⬜ | — |
+A milestone is **done** when its test in `tests/pending/` passes and is moved to `tests/`. Speed milestones
+are done when `make bench` hits the target on the reference machine. Milestones are in dependency order;
+the later ones lean on the earlier ones.
 
-(Numbers follow the original plan. Everything through 10 is done.)
+## Where we are (baseline, 2026-12-07)
+
+Reference machine: the 2-vCPU dev container. Native is `gcc -O0`, so this is generous to us.
+
+| Benchmark | What it stresses | COBOL | Native | Ratio |
+|---|---|---|---|---|
+| `fib(25)` | calls, `add`, compare | 1.0–1.2 s | 0.002 s | ~550× |
+| FNV-1a over 200k ints | `xor`, `mul` | **10.7 s** | 0.002 s | ~5,000× |
+| the same loop with `+` instead of `^` | `add`, `mul` | 1.1 s | 0.002 s | ~550× |
+| harmonic sum, 20k doubles | softfloat `fdiv`/`fadd` | 0.6 s | 0.002 s | ~300× |
+| Lua script (`wasi/04_lua`) | everything | ~15 s | ms | |
+| Lua build: translate / cobc+gcc | the toolchain | 12 s / ~2 min | | |
+
+The headline: **one `xor` costs ten times what the rest of the loop costs.** `cobolc_bitop` peels 32 bits
+off with `MOD 2`, one at a time, and that is 90% of the FNV loop. (`fib(25)` was 0.58 s on a quieter machine;
+benchmarks are only comparable on one machine, which is why milestone 12 records the machine.)
+
+## Phase 2 at a glance
+
+| # | Milestone | Needs | Done when | Test |
+|---|---|---|---|---|
+| 11 | CI on GitHub Actions | — | `make test` green on every push; wasi tests nightly | the badge |
+| 12 | `make bench` | — | the table above is one command, recorded in `docs/BENCH.md` | — |
+| 13 | Computed goto (`indirectbr`, `blockaddress`) | — | `23_computed_goto` passes; Lua builds with `LUA_USE_JUMPTABLE 1` | `23_computed_goto` |
+| 14 | Memory beyond 4 MB | — | `24_bigmem` passes; `c2cob --mem=N` | `24_bigmem` |
+| 15 | stdin, byte-exact | — | `25_stdin` passes | `25_stdin` (+ `.in`) |
+| 16 | Files | 15 | `26_files` passes | `26_files` |
+| 17 | Speed I: bitwise ops without `MOD 2` | 12 | FNV loop ≤ 1.5 s, `08_bits` still exact | bench |
+| 18 | Speed II: arithmetic and calls | 12, 17 | `fib(25)` ≤ 0.3 s, Lua script ≤ 5 s | bench |
+| 19 | Csmith differential fuzzing | 11 | 1,000 consecutive seeds agree with native | regression tests per bug |
+| 20 | The Lua test suite | 13, 15, 16, 18 | a chosen subset of `lua-5.4.7-tests` passes | `wasi/05_lua_suite` |
+| 21 | COBOL ⇄ C interop | — | C calls a COBOL money routine; COBOL calls C's `qsort` | `27_interop` |
+| 22 | Capstone: DOOM | 14, 16, 18 | a Freedoom demo plays to the end in ASCII; exit 42 | `wasi/06_doom` |
+| 23 | Ouroboros²: cobolc compiles cobolc | 14, 18, 19 | the translator, via cobc's C, via cobolc, translates `03_fib` identically | `selfhost/` |
+
+Milestones 13–16 have pending tests already. The rest add theirs when they start (CLAUDE.md, rule 4).
 
 ---
 
-## 4b. Structs ✅ (done, notes for posterity)
+## 11. CI on GitHub Actions
 
-- `%name = type { ... }` / `<{ ... }>` (packed) / `opaque` go into a struct table. Anonymous literal
-  types (`{ i32, ptr }`) met inside instructions register themselves under their own text.
-- **LLVM defines `%struct.rect` before the `%struct.point` it contains.** So layout is lazy:
-  `SIZE-ALIGN` never recurses and reports "unknown yet", and `RESOLVE-STRUCTS` iterates over the table until
-  nothing changes. A struct that contains itself by value never resolves → FATAL.
-- wasm32 natural alignment: offset aligned to the field's alignment, size rounded to the max alignment, packed = align 1.
-- GEP: array steps add `idx * elemsize`, and struct steps add the field offset (the index must be a constant).
-- Global initializers of any nesting are walked with an explicit work stack (`WK-STACK`).
-- **Constant-expression GEPs** (`load i32, ptr getelementptr inbounds (%s, ptr @g, i32 0, i32 1)`)
-  are normalized to one token and folded to an address at translate time (`CONST-GEP`).
-- `byval` struct arguments are copied to a fresh stack slot before the call (the callee owns its copy),
-  and `CC-SP` is restored after it. `sret` needs nothing: it's just a pointer.
-- Still FATAL: whole-aggregate SSA values (`load %struct.P`, `extractvalue`, `insertvalue`).
-  Clang -O1 uses memcpy instead, so these are rare. Add them if a real program needs them.
+Nothing has guarded `main` but discipline. A runner on `ubuntu-24.04`: `apt install gnucobol3 clang llvm`,
+`make test` on every push and PR. `make test-wasi` is slow (Lua: ~2 min of gcc, 96 MB object), so it runs
+nightly and on demand, with `build/wasi/` cached by the pinned wasi-libc commit
+(`tools/build-wasi-libc.sh`). Check the runner's apt `gnucobol3` is 3.x and its LLVM major version, and pin
+both in the workflow. If GCC runs out of memory on the Lua build, that is the `COB_CFLAGS` story again.
 
-## 5. Function pointers ✅ (done, notes for posterity)
+**Done when:** a green badge in the README, and a PR that breaks `08_bits` goes red.
 
-- **Two passes over the `.ll` file.** Pass 1 records every `define`/`declare` name, registers struct
-  types, and assigns every global its address. Pass 2 generates code. That makes forward references
-  (a global table pointing at functions or strings defined later) just work.
-- A function pointer is `16777216 + index`. That's above all of `CC-MEM`, so it never equals a data address, and
-  NULL is still 0.
-- `call %5(args)` → args into `CC-ARG`, `MOVE V(5) TO CC-FN`, `CALL "cobolc_dispatch"`.
-- `cobolc_dispatch` is generated last: one `WHEN id CALL "c_name"` per function whose address was
-  taken (including libcobolc functions like `putchar`), `WHEN 0` → "NULL function pointer", and
-  `WHEN OTHER` → "bad function pointer". Both exit 139, segfault-style. It's `RECURSIVE`, because a callback
-  can call through a pointer while the dispatcher is still active.
-- `GnuCOBOL PROGRAM-POINTER` was rejected: those are real 64-bit machine addresses and can't live in `CC-MEM`.
+## 12. `make bench`
 
-## 7. Floats ✅ (done, notes for posterity)
+Measure first, then optimize (DESIGN.md §9 has said so all along). `bench/*.c` holds the programs above, plus
+the Lua script. `make bench` builds each through cobolc and natively, runs each 3 times, and prints a
+table of best-of-3 times and ratios, with the machine (`nproc`, CPU model) in the header. The Lua build time
+is a row too, because the toolchain's speed is a feature. Results are appended to `docs/BENCH.md` by hand
+when a milestone lands, so the history of speedups is in the repo.
 
-The plan was FLOAT-LONG and REDEFINES. Measurement killed it: GnuCOBOL does float arithmetic through
-decimals, so `0.1 + 0.2` is 2 ULP away from IEEE, `π * 4` is 1 ULP off, and `1e300 * 1e300` is a SIZE
-ERROR instead of infinity. So it became **softfloat in COBOL** (`runtime/softfloat.cob`):
+Profiling recipe for the next milestones (documented in BENCH.md): `COBOLC_CFLAGS='-O0 -pg'`, then `gprof`;
+the hot spots will be in libcob (`cob_decimal_*`, `cob_mod`) and in our runtime programs.
 
-- Floats are carried as raw IEEE bits in ordinary `V()` slots. Loads, stores, args and returns needed no changes.
-- Each op unpacks to an exact integer significand and a power-of-two exponent, does exact 38-digit `COMP-3`
-  arithmetic, and repacks with round-to-nearest-even (guard/sticky handling, subnormals, overflow
-  to infinity). Covered: add, sub, mul, div, rem (fmod, via modular exponentiation), sqrt (integer
-  Newton), all 16 `fcmp` predicates, si/ui ↔ fp, fpext/fptrunc, fneg/fabs/copysign (sign-bit
-  arithmetic, inline), and `fmuladd` (unfused).
-- Constants: LLVM prints them as *double* hex bits (even for `float`), or as exact decimals. The
-  translator converts both to bits at compile time, exactly (`FCTX` says which width an operand is read as).
-- `printf("%.Nf")` is exact too (`FIX`): `round(|x| * 10^N)` in integers. Past 38 digits it prints a
-  marker instead of a wrong number. `%e`/`%g` aren't implemented in libcobolc (wasi-libc will bring them).
-- **Verified** by `18_float_exact`: about 2,400 random double/float operations, including NaN/inf/subnormal/±0, hashed
-  bit for bit and **identical to native x86-64 SSE**.
-- Gotcha found on the way: `COMPUTE X = 2 ** 125` gives **0** in GnuCOBOL. Big powers of two come
-  from a doubling table (`POW2`). `**` is exact only up to about 2^70.
-- Not done: NaN payload propagation (we return the canonical quiet NaN; C doesn't specify it),
-  `fma` (fused), rounding modes other than nearest, `half`/`fp128`/`x86_fp80`, floor/ceil/round
-  intrinsics, `%e`/`%g`.
+## 13. Computed goto: `indirectbr` and `blockaddress`
 
-## 8. Defining variadic functions ✅ (done, notes for posterity)
+GCC's labels-as-values, the trick behind every threaded interpreter, including Lua's `LUA_USE_JUMPTABLE`
+(turned off in milestone 10 for this reason). Today `blockaddress(@run, %12)` is an "unsupported operand".
 
-clang on wasm32 lowers `va_arg` itself (pointer bumps, plus `llvm.ptrmask` to align for doubles), but leaves
-the *caller's* half to the backend. That's us. So:
-- **Callee:** `define ... (T %0, ...)` reads one extra hidden argument, the buffer pointer, into `%__va`.
-  `llvm.va_start(ap)` stores it into `*ap`, `va_copy` copies the 4-byte `va_list`, and `va_end` is a no-op.
-- **Caller:** if the call's function type has `...` and the callee is defined in this module (or called
-  through a pointer), the variadic args are laid out on the stack at natural wasm32 alignment
-  (an `int` then a `double` leaves 4 bytes of padding), and the buffer address is passed after the fixed args.
-  `CC-SP` is restored after the call (shared with the byval machinery).
-- Calls to libcobolc's own variadic functions (`printf`) still pass extras in `CC-ARG`, since that's that
-  runtime's ABI. When wasi-libc's `printf` is compiled in, it's "defined in this module" and gets the
-  buffer ABI automatically.
-- `20_varargs_mixed` is differential against native gcc: mixed types, `va_copy`, `va_list` forwarding,
-  a variadic call through a pointer, and a hand-written printf.
+Plan:
+- `blockaddress(@f, %bb)` is a number: `f`'s function ID times 65536, plus the block's index in `f`. Pass 1
+  numbers every block, so the address is known before the global initializer that holds it is emitted.
+- `indirectbr ptr %p, [label %a, label %b, ...]` becomes `EVALUATE V(p) WHEN id-a GO TO BB-a ...`. LLVM lists
+  every possible target, so the EVALUATE is complete. `WHEN OTHER` is a loud crash (a jump into another
+  function's block is undefined behavior anyway).
+- Then flip `LUA_USE_JUMPTABLE` back to 1 in `tests/wasi/04_lua.c` and check that Lua still runs. It may even be faster.
 
-## 6. Real libc via wasi-libc ✅ (done, notes for posterity)
+Also, while here: unsupported operands should `FATAL` with the roadmap item they belong to (CLAUDE.md, rule 5).
+This one said only "unsupported operand".
 
-`#include <stdio.h>`, and musl's own `printf` formats your floats, in C compiled to COBOL, then calls
-`fd_write`, which is COBOL. `make wasi-libc` builds it once, then `bin/c2cob --wasi` or `make test-wasi`.
+## 14. Memory beyond 4 MB
 
-**Pipeline:** `tools/build-wasi-libc.sh` builds wasi-libc (pinned commit) with full LTO, so every object is
-LLVM bitcode, and `llvm-link`s it into `build/wasi/libc.bc`. Per program: `llvm-link` program + libc, then
-`opt internalize,globaldce` (keep `main`, `exit`), then `reg2mem`, then cobolc. Hello world pulls in 72 libc
-functions: 17,934 lines of IR → 31,436 lines of COBOL. It runs in 11 ms.
+`CC-MEM` is 4 MB, which is a 1990s amount of RAM. DOOM wants about 8 MB, and the self-host wants more.
 
-**What libc-scale IR needed** (each found by running it, then fixing):
-- **Constant expressions everywhere**: `icmp ult (ptr @__heap_end, ptr @__heap_base)`,
-  `sub (i32 ptrtoint (...), ...)`. COBOL can't recurse, so `FOLD-CONST-EXPRS` rewrites the line text:
-  find the innermost foldable `( )`, evaluate it, splice in the number, repeat.
-- **Linker duties**: `external`/`extern_weak` globals get zeroed storage. Linker symbols get addresses from
-  our memory map (`__heap_base` = after globals, `__heap_end` = 3 MB, `__stack_high` = 4 MB).
-  `alias` (musl's `weak_alias`, everywhere) resolves to the target function or address.
-  `llvm.global_ctors` run in `COBOLC-INIT`, before `main`. The driver calls `exit()` so stdio flushes.
-- **Names**: GnuCOBOL caps program names at 31 characters under `cobc -x`, but at 63 with
-  `-c -frelax-syntax-checks`. So generated code is compiled `-c` and linked through a stub `main`, and every C
-  function keeps its name (`c_` + name, e.g. `c___imported_wasi_snapshot_preview1_fd_write`). Libc's longest is 57.
-- **Wider integers**: clang emits `i65` for 64-bit multiply-overflow checks. SSA slots are now
-  `PIC S9(38) COMP-3`, so any `iN` up to `i120` works (wrap, compare, 16-byte loads/stores).
-  Bitwise ops and shifts above 64 bits → FATAL, and a TBIG overflow is a runtime error, never silent.
-- **First-class `{T, i1}` aggregates** (overflow intrinsics, `cmpxchg`) live in companion slots
-  `%v`, `%v#1`. `extractvalue` reads them, and spilled loads/stores go field by field.
-- **Atomics** (`load atomic`, `cmpxchg`, `fence`): one thread, so they're ordinary memory ops.
-- **Intrinsics**: `*.with.overflow`, `*.sat`, `fshl/fshr`, `bswap` (`FUNCTION REVERSE` on the bytes),
-  `ctlz/cttz/ctpop`, `ptrmask`, `threadlocal.address`, `wasm.memory.size/grow`, and `trap`.
-- **Inline asm**: exactly one idiom, `global.get __stack_pointer`, is `CC-SP`. Anything else → FATAL.
-- **WASI imports** in COBOL (`runtime/wasi.cob`): `fd_write` (stdout/stderr via `DISPLAY`), `fd_read` (EOF),
-  `fd_fdstat_get` (fds 0-2 are ttys), `fd_seek/close`, `prestat` (no filesystem), `environ_*`, `args_*`,
-  `random_get`, `clock_time_get`, `poll_oneoff` (ENOSYS), and `proc_exit` (`STOP RUN`).
-- **A real float bug, found by libc**: LLVM prints a double in decimal (`9.995000e+01`) whenever that
-  *round-trips*, and that does not make it exact. GnuCOBOL's decimal→float conversion was 1 ULP off,
-  musl's `frexp(99.95)` inherited it, and `printf("%.1f", 99.95)` printed `99.9`. Decimal constants
-  are now converted with integers (and a small bignum for extreme exponents), correctly rounded.
-  `21_float_consts` checks them bit for bit.
+Measured limits: GnuCOBOL refuses any field over **268,435,456 bytes (256 MB)**, and a 64 MB `EXTERNAL`
+item starts instantly (the OS zeroes pages lazily). Plan:
+- `c2cob --mem=64M` (default stays 4 MB, so the tests stay fast). The size reaches `cobolc-abi.cpy` as a
+  compile-time constant (`>>DEFINE` or a level-78 in the `PIC`; check which one GnuCOBOL 3 accepts), and
+  the translator places the stack top, `__heap_end` and `__stack_high` from it. Every runtime object is
+  compiled per size (`build/mem-64M/*.o`), because the copybook is the ABI.
+- **Function-pointer IDs start at 16,777,216 (16 MB).** With more than 16 MB of memory, a heap address
+  could equal a function's ID. Move IDs above the largest memory, to `0xF0000000 + index` (still a valid
+  i32 when unsigned, and never a data address under the 256 MB cap). `24_bigmem` checks this explicitly.
+- `COBOLC-START` must not zero memory by hand (`CC-MEM` starts as LOW-VALUES), or every program pays for 64 MB.
+- libcobolc's `malloc` and wasi's `memory.grow` follow the new top. `memory.grow` could actually grow,
+  up to the configured size, so dlmalloc can stop pretending.
 
-**Still not done:** reading stdin (always EOF), files (no preopens), the `long double` printf variant
-(`%Lf`, needs 128-bit floats beyond 38 digits), `setjmp/longjmp`, and threads.
+## 15. stdin, byte-exact
 
-## 9. Stretch: a Forth on COBOL ✅
+`fd_read` on fd 0 is always EOF today. COBOL's `ACCEPT` is line-oriented: it eats newlines, CRs and the final
+partial line, and `25_stdin.in` is built to catch exactly that. Use GnuCOBOL's byte-stream routines
+instead: `CBL_OPEN_FILE` on `/dev/stdin` (access 1, read) and `CBL_READ_FILE` with explicit offsets,
+which hand back raw bytes. A short read at EOF returns the bytes it got, and the next read returns 0.
+`fd_fdstat_get` should report fd 0 as a regular file or a character device, to match reality, so musl
+buffers correctly. In the stand-in libc, add `getchar` on the same plumbing.
 
-`tests/wasi/03_forth.c` is a ~250-line Forth interpreter in C: a dictionary, threaded code, colon
-definitions, `IF/ELSE/THEN`, `DO/LOOP/+LOOP`, `BEGIN/UNTIL`, `RECURSE`, `VARIABLE`, `CONSTANT`, `."`. Primitives
-are C function pointers, so every Forth primitive call goes through `cobolc_dispatch`'s `EVALUATE`. The Forth
-program computes factorials, Fibonacci (recursively) and FizzBuzz, and the exit code (`42 CONSTANT ANSWER`).
-It passed on the first run. 45,780 lines of COBOL (120 programs, including musl); it runs in about 1 s.
-Three languages deep: Forth, interpreted by C, compiled to COBOL, compiled to C.
+The test runner already feeds `tests/NAME.in` to stdin and runs each test in its own scratch directory.
 
-## 10. Stretch²: Lua 5.4 on COBOL ✅
+## 16. Files
 
-`tests/wasi/04_lua.c` compiles **the whole Lua 5.4.7 interpreter** (vendored in `third_party/lua`, via
-`onelua.c`) plus musl to COBOL and runs a Lua script: closures, metatables, coroutines, `pcall`/`error`,
-string patterns, `string.format('%q')`, `table.sort` with a Lua comparator, UTF-8 and `goto`. The output
-is identical to native, and the exit code (42) is Lua's `return 6 * 7`.
+`26_files` writes, appends, reads back, seeks, renames and deletes a file. Today it doesn't even link:
+`path_rename`, `path_unlink_file` and `path_remove_directory` are missing from `runtime/wasi.cob`. Missing
+imports should be stubs returning `ENOSYS` with a message, never a link error. Plan:
+- **Preopens:** fd 3 is a directory named `.` (`fd_prestat_get` / `fd_prestat_dir_name`), which is how
+  wasi-libc resolves relative paths. Absolute paths stay unsupported (WASI's sandbox, and ours).
+- **An fd table** in the ABI: per fd, the GnuCOBOL file handle, current offset, and flags (append, read, write).
+- `path_open` → `CBL_OPEN_FILE` / `CBL_CREATE_FILE` (+ `O_TRUNC`, `O_EXCL` via `CBL_CHECK_FILE_EXIST`);
+  `fd_read` / `fd_write` → `CBL_READ_FILE` / `CBL_WRITE_FILE` at the tracked offset; `fd_seek` is just
+  arithmetic on that offset (the file size, for `SEEK_END`, comes from `CBL_CHECK_FILE_EXIST`);
+  `fd_close` → `CBL_CLOSE_FILE`; `path_rename` → `CBL_RENAME_FILE`; `path_unlink_file` → `CBL_DELETE_FILE`;
+  `path_create_directory` → `CBL_CREATE_DIR`; `fd_filestat_get` → `CBL_CHECK_FILE_EXIST`.
+- Errors map to WASI errno values (`ENOENT` is checked by the test).
+- `fd_readdir` can wait for the Lua suite or DOOM to need it.
 
-| | |
-|---|---|
-| LLVM IR | 195,361 lines, 506 functions |
-| COBOL | 353,809 lines (`luaV_execute` alone is 30,470) |
-| translate | 12 s |
-| cobc + gcc | ~2 min, 96 MB object |
-| run | ~15 s (native: milliseconds) |
+## 17. Speed I: bitwise ops without `MOD 2`
 
-What it took:
-- **setjmp/longjmp** (Lua's error handling). longjmp raises `CC-LJ-ACTIVE`. Every `CALL` in a module that
-  uses setjmp is followed by a check that goes to the function's `LJ-CHECK`, which either catches the jump
-  (frame ID and setjmp site match, so it restores `CC-SP`, sets the result and `GO TO SJ-RESUME-k`) or
-  `GOBACK`s. That's exception unwinding, by hand, one COBOL frame at a time. setjmp itself is inlined and
-  writes frame ID, site and stack pointer into the `jmp_buf`. (`22_setjmp`.)
-- clang's wasm setjmp lowering lives in the backend, which we don't use, so the IR has plain `@setjmp`
-  calls and cobolc does it all. `--wasi` defines `__wasm_exception_handling__` so libc's `setjmp.h` compiles.
-- `-fmath-errno`, so `sin`/`pow`/`exp` are calls into musl's libm (compiled to COBOL) instead of
-  intrinsics. softfloat gained exact `floor`/`ceil`/`trunc`/`round`/`rint`.
-- `LUA_USE_JUMPTABLE 0`: Lua's GCC computed-goto table needs `indirectbr`/`blockaddress`. Supporting
-  those would be possible (a block ID plus an `EVALUATE` of `GO TO`s) but isn't needed.
-- Scale: hashed symbol tables (stamped per function, so they're never cleared), a 150,000-line body
-  buffer, 1024-item lists, 64 KB lines read with `RECORD VARYING ... DEPENDING ON` (the old `TRIM-LN`
-  scanned 16 KB backwards for every line, which made pass 1 alone take 10 s), and token positions, so a huge
-  initializer is sliced straight from the line.
-- **GCC ran out of memory** on the generated C with GnuCOBOL's default `COB_CFLAGS` (`-ggdb3
-  -finline-functions`, LTO at link). `c2cob` now uses `-O0 -pipe` (override: `COBOLC_CFLAGS`).
-- A string-constant bug: LLVM spells a backslash `\\`, not `\5C`. Fixed, and now tested in `11_strings`.
+`and`/`or`/`xor` are 32 iterations of division each. Two candidates, to be benchmarked against each other:
+1. **`CBL_AND` / `CBL_OR` / `CBL_XOR`** (measured to work): pun both operands into 4- or 8-byte
+   `BINARY-LONG`/`BINARY-DOUBLE` buffers (`T32B` already exists), call the routine, read the result back.
+   That's a few `MOVE`s and one C call instead of a loop. It's endian-agnostic, because bytes are combined bytewise.
+2. A 256×256 byte table (64 KB, built once) indexed by byte pairs: 4 lookups per i32.
 
-## 11. Next absurdities (pick one)
+Also: `shl`/`lshr`/`ashr` by a *constant* use a literal power of two instead of the `POW2` table lookup,
+`and x, 2^k-1` becomes `MOD`, and `ctpop`/`bswap` get the same treatment. `08_bits` and `09_overflow` must
+stay exact. Add a differential bitwise test (random operands, hash, native `.out`) like `18_float_exact` before changing anything.
 
-- **Run the Lua test suite** (`lua-5.4.7-tests`), or at least `bisect.lua`, `sort.lua`, `strings.lua`.
-- **Performance**: 15 s for that script. Profile the generated C, then consider skipping the `MOD` wrap after
-  `nsw`/`nuw` ops, keeping i32 values in `BINARY-LONG` instead of `COMP-3`, and inlining small runtime calls.
-- **`indirectbr`/`blockaddress`** (computed goto), so Lua's jump table and other GCC-isms work.
-- **Self-hosting, sort of**: compile GnuCOBOL's runtime `libcob` (C) to COBOL with cobolc. Then COBOL runs
-  on COBOL, via C.
-- stdin (`fd_read` via `ACCEPT`), and files via preopens mapped to COBOL `SELECT ... ASSIGN`.
+**Target:** FNV loop ≤ 1.5 s (from 10.7 s).
+
+## 18. Speed II: arithmetic and calls
+
+Profile first (milestone 12's recipe). Candidates, cheapest first:
+- **Skip the wrap when LLVM promises no overflow.** `add nsw` overflowing is undefined behavior, so its
+  result needs no `MOD`. That's one `COMPUTE` instead of two, on most arithmetic. Keep the wrap for
+  plain `add` (unsigned wraparound is defined, and `09_overflow` checks it).
+- **Binary slots for narrow values.** `V(n)` is `PIC S9(38) COMP-3` (packed decimal, GMP-backed arithmetic). Values
+  known to be ≤ i64 could live in a parallel `BINARY-DOUBLE` array, with `cobc -fbinary-size`/
+  `-fnotrunc` so GnuCOBOL emits plain C arithmetic. This is the big one, and the risky one: canonical form, the
+  `{T, i1}` companions and the wide-integer paths all touch slots.
+- **Cheaper calls.** Each call `MOVE`s args through `CC-ARG`, and `LOCAL-STORAGE` is allocated per call.
+  Measure what libcob does per `CALL` of a `RECURSIVE` program before deciding anything.
+- **`cobc -O`** for small programs (with `-O0` kept for Lua-sized ones, which made GCC run out of memory).
+
+**Targets:** `fib(25)` ≤ 0.3 s; the Lua script ≤ 5 s. Correctness first: every change runs the full suite,
+and `18_float_exact` must stay bit-exact.
+
+## 19. Csmith differential fuzzing
+
+Hand-written tests find the bugs we thought of. [Csmith](https://github.com/csmith-project/csmith)
+generates random, UB-free C programs that print a checksum of their globals: compile each through cobolc
+(`--wasi`) and natively, and compare. Native must match wasm32's data model: `clang --target=i386` or `gcc -m32`
+(32-bit `long` and pointers), not x86-64. `tools/fuzz.sh N` runs N seeds and saves failing
+programs. Each bug found gets a reduced test (`creduce`, if it installs) in `tests/`.
+
+Probably needs `--no-bitfields` and `--no-volatiles` at first. Bitfields are just `and`/`or`/shift, so
+they should work, but turn them on deliberately. Fuzz after milestone 17, so it checks the fast bitwise path.
+
+**Done when:** 1,000 consecutive seeds agree, and CI runs 20 seeds per push.
+
+## 20. The Lua test suite
+
+`lua-5.4.7-tests` (the official one) exercises everything: the GC, string formatting, `goto`, coroutines,
+`math`, `utf8`, `pcall` depth. It needs files (`io` reads its own scripts), probably `os.time`/`os.clock`,
+and the speed of milestone 18 (the suite runs for seconds natively). Start with a subset that needs no
+C-API tests (`ltests`): `bisect.lua`, `sort.lua`, `strings.lua`, `closure.lua`, `nextvar.lua`, `utf8.lua`,
+`math.lua`. Vendor the chosen files under `third_party/lua-tests` with its license, and write a
+`wasi/05_lua_suite.c` that runs them and returns 42 when all pass.
+
+## 21. COBOL ⇄ C interop
+
+A C compiler that targets COBOL should let C use COBOL for what COBOL is for: decimal money.
+- **C → COBOL:** a hand-written COBOL program named `c_<name>` is already callable from C (any undeclared
+  function resolves to it), and it reads `CC-ARG`. Make that official: `c2cob` accepts extra `.cob`
+  files to compile and link, and `include/cobolc.h` documents the ABI (args, return value, and how to reach `CC-MEM`
+  through a pointer). The test calls a COBOL routine that computes compound interest in `PIC S9(13)V99 COMP-3` with
+  `ROUNDED MODE NEAREST-EVEN` and returns the cents to C.
+- **COBOL → C:** a plain COBOL program (not generated) `CALL`s a C function compiled by cobolc, such as musl's
+  `qsort` on a table, with a callback written in C. It needs a small COBOL-side copybook that sets up
+  `CC-ARG` and calls `cobolc_dispatch` for pointers.
+- `27_interop.c` + `27_interop.cob`, so `run.sh` learns to pass a sibling `.cob` file.
+
+## 22. Capstone: DOOM
+
+[doomgeneric](https://github.com/ozkl/doomgeneric) needs five platform functions: init, draw a frame, sleep,
+get ticks, get a key. `DG_DrawFrame` downsamples the 320×200 framebuffer to 80×25 ASCII by luminance and
+`DISPLAY`s it with an ANSI home-cursor. The WAD is **Freedoom** (BSD-licensed; id's shareware WAD isn't ours
+to vendor). It's read through milestone 16's files, or embedded as a global if that's simpler. No keyboard:
+it plays a recorded demo (`-timedemo` or `-playdemo`), and exits 42 after the demo ends, with a frame
+hash compared against a native build of the same doomgeneric for the test.
+
+Needs about 8 MB+ of memory (14), files (16) and every bit of speed (18). DOOM is about 60k lines of C; expect
+a Lua-sized COBOL program, and a GCC build that tests the `-O0` plan again. Even at one frame per second, "DOOM runs
+on COBOL" is the README's new first line.
+
+## 23. Ouroboros²: cobolc compiles cobolc
+
+The pipeline already emits C: `cobc` turns COBOL into C. So take `src/cobolc.cob`, have `cobc -C` emit
+its C, compile that C (plus **libcob**, plus libcob's dependency **GMP**, built with `--disable-assembly`) through
+cobolc to COBOL, and build *that*. The stage-2 translator, a COBOL program translated from C that was
+generated from COBOL, must translate `03_fib.ll` into byte-identical output to stage 1.
+
+Hard parts we know about: libcob's own use of `setjmp`, `stdio`, `time`, `locale`; GMP's size; files (cobolc
+reads `.ll` and writes `.cob`); and memory (the translator's tables are tens of MB). This is the last
+milestone for a reason. It could get its own phase.
+
+---
 
 ## Known paper cuts (small, good first tasks)
 
 - `alloca` inside loops leaks stack until return (clang puts static allocas in the entry block, so this is rare).
-- Tokens over 2048 chars (huge string literals) get truncated. Lines over 4096 chars too.
-- `i128` and odd widths (`i24`, `i48`) → FATAL.
-- Wrapping is emitted even when `nsw`/`nuw` makes it provably unnecessary. That's a peephole opportunity.
+- `i128` and odd widths (`i24`, `i48`) → FATAL. Wide bitwise ops and shifts (> 64 bits) → FATAL.
+- `long double` (`%Lf`): wasm32's `long double` is binary128, which softfloat doesn't do.
+- Whole-aggregate SSA values beyond `{T, i1}` (`load %struct.P`, general `insertvalue`) → FATAL.
+- `%e`/`%g` in the stand-in libc (musl has them under `--wasi`).
+- Missing WASI imports are link errors. They should be `ENOSYS` stubs with a message (see 16).
+
+## Out of scope, forever (probably)
+
+Threads (one COBOL run unit, one thread), inline assembly beyond the `__stack_pointer` idiom, and
+signals. `setjmp`/`longjmp` was on this list once, too.
