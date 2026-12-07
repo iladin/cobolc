@@ -126,6 +126,13 @@ WORKING-STORAGE SECTION.
 *> packs the extra arguments into a stack buffer (wasm32 layout: natural
 *> alignment) and passes its address as a hidden last argument.
 01 VA-MODE               PIC X.
+*> setjmp/longjmp: SJ-MODULE if anything calls setjmp. Each setjmp call
+*> site gets a resume paragraph SJ-RESUME-k and a slot for its result.
+01 SJ-MODULE             PIC X VALUE "N".
+01 SJ-N                  BINARY-LONG.
+01 SJ-I                  BINARY-LONG.
+01 SJ-TABLE.
+   05 SJ-DEST            PIC X(64) OCCURS 256.
 01 VA-NFIX               BINARY-LONG.
 01 VA-FIRST              BINARY-LONG.
 01 VA-DOTS               BINARY-LONG.
@@ -576,6 +583,10 @@ REGISTER-FUNCTION.
             MOVE TOK(K)(2:PP - 1) TO FN-T-NAME(FN-T-N)
             MOVE "N" TO FN-T-TAKEN(FN-T-N)
             MOVE 0 TO FN-T-ALIAS(FN-T-N)
+            IF FN-T-NAME(FN-T-N) = "setjmp" OR FN-T-NAME(FN-T-N) = "_setjmp"
+               OR FN-T-NAME(FN-T-N) = "sigsetjmp"
+                MOVE "Y" TO SJ-MODULE
+            END-IF
             IF LN(1:7) = "define "
                 MOVE "Y" TO FN-T-DEF(FN-T-N)
             ELSE
@@ -1054,6 +1065,7 @@ START-FUNCTION.
         MOVE FN-SIG(PP + 2:PARGS-LEN) TO PARGS
     END-IF
     ADD 1 TO FN-COUNT
+    MOVE 0 TO SJ-N
     MOVE SYM-GN TO SYM-N
     MOVE 0 TO V-COUNT BODY-N
     MOVE "Y" TO IN-FUNC
@@ -1114,6 +1126,8 @@ END-FUNCTION.
     PERFORM WRITE-OUT
     MOVE "   05 FRAME-SP USAGE BINARY-DOUBLE SIGNED." TO E-LINE
     PERFORM WRITE-OUT
+    MOVE "   05 FRAME-ID USAGE BINARY-DOUBLE SIGNED." TO E-LINE
+    PERFORM WRITE-OUT
     MOVE V-COUNT TO NUM-VAL
     PERFORM ED-NUM
     MOVE SPACES TO E-LINE
@@ -1127,10 +1141,19 @@ END-FUNCTION.
     PERFORM WRITE-OUT
     MOVE "    MOVE CC-SP TO FRAME-SP." TO E-LINE
     PERFORM WRITE-OUT
+    IF SJ-MODULE = "Y"
+        MOVE "    ADD 1 TO CC-FRAMES." TO E-LINE
+        PERFORM WRITE-OUT
+        MOVE "    MOVE CC-FRAMES TO FRAME-ID." TO E-LINE
+        PERFORM WRITE-OUT
+    END-IF
     PERFORM VARYING K FROM 1 BY 1 UNTIL K > BODY-N
         MOVE BODY-LINE(K) TO E-LINE
         PERFORM WRITE-OUT
     END-PERFORM
+    IF SJ-MODULE = "Y"
+        PERFORM WRITE-LJ-CHECK
+    END-IF
     MOVE SPACES TO E-LINE
     STRING "END PROGRAM CFN-" DELIMITED BY SIZE
            FN-COUNT-ED DELIMITED BY SIZE
@@ -2249,6 +2272,11 @@ DO-CALL.
             TO FATAL-MSG
         PERFORM FATAL
     END-IF
+    IF INDIRECT = "N" AND (CALLEE = "setjmp" OR CALLEE = "_setjmp"
+                           OR CALLEE = "sigsetjmp")
+        PERFORM DO-SETJMP
+        EXIT PARAGRAPH
+    END-IF
     PERFORM DETECT-VARARGS
     IF INDIRECT = "Y"
         PERFORM EMIT-ARG-MOVES
@@ -2260,6 +2288,7 @@ DO-CALL.
         PERFORM EMIT
         MOVE '    CALL "cobolc_dispatch".' TO E-LINE
         PERFORM EMIT
+        PERFORM EMIT-LJ-PROBE
         PERFORM EMIT-BYVAL-RESTORE
         PERFORM EMIT-RET-MOVE
         EXIT PARAGRAPH
@@ -2282,8 +2311,101 @@ DO-CALL.
     STRING '    CALL "' DELIMITED BY SIZE MG-OUT DELIMITED BY SPACE
            '".' DELIMITED BY SIZE INTO E-LINE
     PERFORM EMIT
+    PERFORM EMIT-LJ-PROBE
     PERFORM EMIT-BYVAL-RESTORE
     PERFORM EMIT-RET-MOVE.
+
+*> ----------------------------------------------------- setjmp/longjmp
+*> longjmp (runtime/core.cob) just raises CC-LJ-ACTIVE. After every CALL
+*> we look; LJ-CHECK either catches the jump (it is ours) or GOBACKs,
+*> unwinding one COBOL frame at a time, the way exceptions worked before
+*> anyone had exceptions.
+EMIT-LJ-PROBE.
+    IF SJ-MODULE = "Y"
+        MOVE "    IF CC-LJ-ACTIVE NOT = 0 GO TO LJ-CHECK END-IF." TO E-LINE
+        PERFORM EMIT
+    END-IF.
+
+*> setjmp(buf): record (frame, site, stack pointer) in the jmp_buf,
+*> answer 0, and open the paragraph a longjmp will resume at.
+DO-SETJMP.
+    IF SJ-N >= 256
+        MOVE "more than 256 setjmp calls in one function" TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    ADD 1 TO SJ-N
+    MOVE DX TO SJ-DEST(SJ-N)
+    MOVE SPLIT-VAL(1) TO OPND
+    PERFORM RESOLVE-OPERAND
+    MOVE "    MOVE FRAME-ID TO T64." TO E-LINE
+    PERFORM EMIT
+    MOVE SPACES TO E-LINE
+    STRING "    MOVE T64B TO CC-MEM(" DELIMITED BY SIZE OPE DELIMITED BY SPACE
+           " + 1:8)." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    MOVE SJ-N TO NUM-VAL
+    PERFORM ED-NUM
+    MOVE SPACES TO E-LINE
+    STRING "    MOVE " DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+           " TO T64." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    MOVE SPACES TO E-LINE
+    STRING "    MOVE T64B TO CC-MEM(" DELIMITED BY SIZE OPE DELIMITED BY SPACE
+           " + 9:8)." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    MOVE "    MOVE CC-SP TO T64." TO E-LINE
+    PERFORM EMIT
+    MOVE SPACES TO E-LINE
+    STRING "    MOVE T64B TO CC-MEM(" DELIMITED BY SIZE OPE DELIMITED BY SPACE
+           " + 17:8)." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    IF DX NOT = SPACES
+        MOVE "0" TO M1
+        PERFORM EMIT-MOVE-M1-DX
+    END-IF
+    MOVE SJ-N TO NUM-VAL
+    PERFORM ED-NUM
+    MOVE SPACES TO E-LINE
+    STRING "SJ-RESUME-" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+           "." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT.
+
+WRITE-LJ-CHECK.
+    MOVE "LJ-CHECK." TO E-LINE
+    PERFORM WRITE-OUT
+    IF SJ-N > 0
+        MOVE "    EVALUATE TRUE" TO E-LINE
+        PERFORM WRITE-OUT
+        PERFORM VARYING SJ-I FROM 1 BY 1 UNTIL SJ-I > SJ-N
+            MOVE SJ-I TO NUM-VAL
+            PERFORM ED-NUM
+            MOVE SPACES TO E-LINE
+            STRING "        WHEN CC-LJ-FRAME = FRAME-ID AND CC-LJ-SITE = "
+                   DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE INTO E-LINE
+            PERFORM WRITE-OUT
+            MOVE "            MOVE 0 TO CC-LJ-ACTIVE" TO E-LINE
+            PERFORM WRITE-OUT
+            MOVE "            MOVE CC-LJ-SP TO CC-SP" TO E-LINE
+            PERFORM WRITE-OUT
+            IF SJ-DEST(SJ-I) NOT = SPACES
+                MOVE SPACES TO E-LINE
+                STRING "            MOVE CC-LJ-VAL TO " DELIMITED BY SIZE
+                       SJ-DEST(SJ-I) DELIMITED BY SPACE INTO E-LINE
+                PERFORM WRITE-OUT
+            END-IF
+            MOVE SPACES TO E-LINE
+            STRING "            GO TO SJ-RESUME-" DELIMITED BY SIZE
+                   NUM-TXT DELIMITED BY SPACE INTO E-LINE
+            PERFORM WRITE-OUT
+        END-PERFORM
+        MOVE "    END-EVALUATE." TO E-LINE
+        PERFORM WRITE-OUT
+    END-IF
+    *> not ours: unwind this frame
+    MOVE "    MOVE FRAME-SP TO CC-SP." TO E-LINE
+    PERFORM WRITE-OUT
+    MOVE "    GOBACK." TO E-LINE
+    PERFORM WRITE-OUT.
 
 *> byval arguments: the callee must get its OWN copy. Copy each into a
 *> fresh slot on the emulated stack first (CC-SP is saved, and restored
@@ -4311,6 +4433,19 @@ WRITE-PROLOGUE.
     PERFORM WRITE-OUT
     MOVE '    CALL "c_main"' TO E-LINE
     PERFORM WRITE-OUT
+    IF SJ-MODULE = "Y"
+        MOVE "    IF CC-LJ-ACTIVE NOT = 0" TO E-LINE
+        PERFORM WRITE-OUT
+        MOVE '        DISPLAY "cobolc: longjmp to a frame that already returned"'
+            TO E-LINE
+        PERFORM WRITE-OUT
+        MOVE "            UPON SYSERR" TO E-LINE
+        PERFORM WRITE-OUT
+        MOVE "        MOVE 134 TO RETURN-CODE STOP RUN" TO E-LINE
+        PERFORM WRITE-OUT
+        MOVE "    END-IF" TO E-LINE
+        PERFORM WRITE-OUT
+    END-IF
     *> a real libc is linked in: let exit() flush stdio and call proc_exit
     MOVE "@exit" TO LK-NAME
     PERFORM FIND-FUNC

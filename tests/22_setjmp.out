@@ -1,0 +1,5 @@
+caught 33 at depth 0
+re-armed: r=3 rounds=3
+longjmp(..., 0) arrives as 1
+ok(0) ok(1) ok(2) 
+pcall failures: 2

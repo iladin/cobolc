@@ -182,3 +182,44 @@ PROCEDURE DIVISION USING L-OP L-A L-W L-R.
     END-EVALUATE
     GOBACK.
 END PROGRAM RT-BITCOUNT.
+
+*> ---------------------------------------------------------------------
+*> longjmp(buf, val): raise the flag. Every frame checks it after its
+*> CALL returns and GOBACKs, until the one that called setjmp catches it.
+*> jmp_buf layout (cobolc's own): +0 frame ID, +8 site, +16 stack ptr.
+*> ---------------------------------------------------------------------
+IDENTIFICATION DIVISION.
+PROGRAM-ID. RT-LONGJMP AS "c_longjmp".
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+COPY "cobolc-abi.cpy".
+01 BUF      USAGE BINARY-DOUBLE SIGNED.
+PROCEDURE DIVISION.
+    MOVE CC-ARG(1) TO BUF
+    MOVE CC-MEM(BUF + 1:8) TO T64B
+    MOVE T64 TO CC-LJ-FRAME
+    MOVE CC-MEM(BUF + 9:8) TO T64B
+    MOVE T64 TO CC-LJ-SITE
+    MOVE CC-MEM(BUF + 17:8) TO T64B
+    MOVE T64 TO CC-LJ-SP
+    MOVE CC-ARG(2) TO CC-LJ-VAL
+    IF CC-LJ-VAL = 0
+        MOVE 1 TO CC-LJ-VAL
+    END-IF
+    MOVE 1 TO CC-LJ-ACTIVE
+    GOBACK.
+END PROGRAM RT-LONGJMP.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. RT-LONGJMP2 AS "c__longjmp".
+PROCEDURE DIVISION.
+    CALL "c_longjmp"
+    GOBACK.
+END PROGRAM RT-LONGJMP2.
+
+IDENTIFICATION DIVISION.
+PROGRAM-ID. RT-SIGLONGJMP AS "c_siglongjmp".
+PROCEDURE DIVISION.
+    CALL "c_longjmp"
+    GOBACK.
+END PROGRAM RT-SIGLONGJMP.
