@@ -33,6 +33,7 @@ make test       # all tests in tests/ — must pass
 make pending    # tests for unbuilt milestones — expected to fail
 make wasi-libc  # build the real C library (wasi-libc/musl) as bitcode, once (~30 s)
 make test-wasi  # tests/wasi: programs using #include <stdio.h> and the real libc
+                # (a test anywhere can opt in with a first line of: // c2cob: --wasi)
 bin/c2cob -k foo.c -o foo    # compile one file, keep foo.ll + foo.cob for inspection
 make ouroboros T=tests/03_fib.c   # show the C that cobc generates from our COBOL
 ```
@@ -55,7 +56,7 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
 | `bin/c2cob` | Driver script for the whole pipeline. |
 | `tests/`, `tests/pending/` | Passing tests, and future milestones. |
 | `docs/DESIGN.md` | How C semantics are mapped onto COBOL. Read it before changing lowering. |
-| `docs/ROADMAP.md` | Milestones, with a concrete plan for each. The stretch goal (Lua/Forth on COBOL) is next. |
+| `docs/ROADMAP.md` | Milestones, with a concrete plan for each. Forth runs; Lua (setjmp/longjmp) is next. |
 | `docs/LLVM-IR-PRIMER.md` | Just enough LLVM IR and C-toolchain background to work on this. |
 
 ## Architecture in one screen

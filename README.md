@@ -55,9 +55,15 @@ your program. The bottom of the stack is `runtime/wasi.cob`, the "operating syst
 - A libc subset in COBOL: `printf` (`%d %i %u %x %X %c %s %p %f %%`, width, precision, `-`, `0`, with exact `%f`), `puts`, `putchar`,
   `malloc`/`calloc`/`realloc`/`free` (free is a no-op), `memcpy`/`memmove`/`memset`, `strlen`, `strcmp` and `exit`.
 
+## Three languages deep
+
+`tests/wasi/03_forth.c` is a Forth interpreter written in C. Compiled through cobolc, it runs a Forth
+program (recursive Fibonacci, FizzBuzz, `DO`/`LOOP`) on COBOL, which runs on C. The exit code, 42,
+is computed in Forth.
+
 ## What doesn't (yet): see [docs/ROADMAP.md](docs/ROADMAP.md)
 
-The stretch goal: running Lua (or a Forth) on COBOL. Also stdin, files, `setjmp`, and `long double`.
+Lua (needs `setjmp`/`longjmp`), stdin, files, and `long double`.
 
 ## Quick start
 

@@ -15,10 +15,10 @@ A milestone is **done** when its test in `tests/pending/` passes and is moved to
 | 7 | Floats: IEEE 754 softfloat in COBOL, bit-exact vs x86 | ✅ | `17_float`, `18_float_exact` |
 | 8 | Defining variadic functions (`va_arg`, `va_copy`, `va_list` forwarding) | ✅ | `19_varargs`, `20_varargs_mixed` |
 | 6 | **Real libc via wasi-libc**: musl's printf/malloc/qsort, compiled to COBOL | ✅ | `wasi/01_hello`, `wasi/02_libc_tour` |
-| 9 | **Stretch: Lua or a tiny Forth running on COBOL** | ⬜ next | — |
+| 9 | Stretch: a Forth interpreter (in C) running on COBOL | ✅ | `wasi/03_forth` |
+| 10 | **Stretch²: Lua 5.4 on COBOL** (needs `setjmp`/`longjmp`) | ⬜ next | — |
 
-(Numbers follow the original plan. Order of work: 9 (everything else is done), because wasi-libc needs
-structs, function pointers, floats in printf, and va_arg.)
+(Numbers follow the original plan. Everything through 9 is done. 10 is the next absurdity.)
 
 ---
 
@@ -135,12 +135,27 @@ functions: 17,934 lines of IR → 31,436 lines of COBOL. It runs in 11 ms.
 **Still not done:** reading stdin (always EOF), files (no preopens), the `long double` printf variant
 (`%Lf`, needs 128-bit floats beyond 38 digits), `setjmp/longjmp`, and threads.
 
-## 9. Stretch: something absurd
+## 9. Stretch: a Forth on COBOL ✅
 
-- **A tiny Forth** (e.g. a jonesforth-style C port): small, all integer, and uses function pointers. A good first.
-- **Lua 5.4:** needs floats, setjmp/longjmp (for `lua_error`), and a lot of libc.
-  `setjmp`/`longjmp` might be doable as a COBOL "exception" by unwinding with `GOBACK` chains and a
-  flag. That's research.
+`tests/wasi/03_forth.c` is a ~250-line Forth interpreter in C: a dictionary, threaded code, colon
+definitions, `IF/ELSE/THEN`, `DO/LOOP/+LOOP`, `BEGIN/UNTIL`, `RECURSE`, `VARIABLE`, `CONSTANT`, `."`. Primitives
+are C function pointers, so every Forth primitive call goes through `cobolc_dispatch`'s `EVALUATE`. The Forth
+program computes factorials, Fibonacci (recursively) and FizzBuzz, and the exit code (`42 CONSTANT ANSWER`).
+It passed on the first run. 45,780 lines of COBOL (120 programs, including musl); it runs in about 1 s.
+Three languages deep: Forth, interpreted by C, compiled to COBOL, compiled to C.
+
+## 10. Stretch²: Lua 5.4
+
+Lua needs everything we have plus **`setjmp`/`longjmp`** (`lua_error` unwinds through C frames).
+On wasm32, clang lowers setjmp/longjmp with `-mllvm -wasm-enable-sjlj`, producing calls to
+`__wasm_setjmp`/`__wasm_longjmp` and wasm exception-handling instructions. Likely plan:
+- Run the IR through `-wasm-enable-sjlj` (or the Emscripten-style `-enable-emscripten-sjlj`, which uses
+  plain calls and a global "threw" flag rather than EH instructions) and look at what remains.
+- In COBOL, a longjmp is "unwind until the frame that called setjmp": a global flag checked after every
+  call that could longjmp, with each `RECURSIVE` program `GOBACK`ing until the target frame. The
+  Emscripten-style lowering already does exactly that check-after-call, in IR.
+- Memory: Lua plus libc will be bigger. Check the 4 MB `CC-MEM`, the 2 MB global limit, and `BODY-LINE` (40000 lines per function).
+- First target: `lua -e "print(42)"` with the script embedded (there's no stdin).
 - Benchmark: the time to run `fib(30)` natively vs. through COBOL. Put it in the README. Be proud.
 
 ## Known paper cuts (small, good first tasks)

@@ -10,7 +10,9 @@ pass=0; fail=0; failed=()
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 for src in "$DIR"/[0-9]*.c; do
     name="$(basename "${src%.c}")"
-    if ! bin/c2cob "${FLAGS[@]}" "$src" -o "$work/$name" 2> "$work/$name.err"; then
+    flags=("${FLAGS[@]}")
+    grep -q '^// c2cob: --wasi' "$src" && flags=(--wasi)    # per-test opt-in to the real libc
+    if ! bin/c2cob "${flags[@]}" "$src" -o "$work/$name" 2> "$work/$name.err"; then
         printf '  %-16s COMPILE FAILED\n' "$name"; sed 's/^/      /' "$work/$name.err" | head -5
         fail=$((fail+1)); failed+=("$name"); continue
     fi
