@@ -127,6 +127,15 @@ functions) and records `@name → address` in the symbol table. Their initialize
 - `zeroinitializer`: no code needed, since `CC-MEM` starts as LOW-VALUES
 - `ptr @other` is the other global's address, so it must already be defined (forward refs → FATAL)
 
+## 6b. Structs
+
+`%struct.p = type { i32, ptr }` goes into a struct table, and the layout uses wasm32 rules (each field aligned
+to its own alignment, size rounded to the largest; `<{ }>` packed means alignment 1). LLVM prints struct
+types in order of first *use*, so a container can appear before its members. Layout therefore resolves
+lazily, with a fixpoint, because COBOL paragraphs can't recurse. A GEP step into a struct adds the field's
+byte offset, a constant the translator knows. A constant GEP used as an operand is folded to a plain address.
+`byval` arguments are copied onto the stack before the call, since the callee owns its copy.
+
 ## 7. Output file shape
 
 ```
@@ -139,7 +148,7 @@ The result is linked with `build/libcobolc.o`.
 
 ## 8. Where it breaks (and the plan): see ROADMAP.md
 
-The short list: structs (type layout), function pointers (need integer function IDs), floats
+The short list: function pointers (need integer function IDs), floats
 (`FLOAT-LONG` plus bit-casting), `va_arg`, `setjmp/longjmp`, threads and atomics, and inline asm. The last three
 are out of scope forever. Probably.
 

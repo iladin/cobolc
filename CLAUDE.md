@@ -85,6 +85,16 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
 - clang on wasm32 emits `@__main_void = alias ...` for `main(void)`, which is skipped.
 - clang turns dense `switch`es into lookup tables (`@switch.table.*`). To test `EVALUATE`, give cases side effects.
 - Labels such as `._crit_edge` become paragraph `BB--_crit_edge`. That's legal and it's staying.
+- **Shared scratch is the #1 bug source.** COBOL paragraphs have no locals and can't recurse, so
+  every helper writes globals. Known chains: `RESOLVE-OPERAND` → `CONST-GEP` → `TYPE-SIZE` → `REGISTER-STRUCT`.
+  These clobber `NUM-TXT`, `TS-SIZE`, `TS-TY`, `SA-*`, `FS-IDX`, `S2-*` and `LK-*`. Rules:
+  resolve operands *before* computing sizes you still need, or fix the width first (`SET-PUN-REGS`);
+  compute every size *before* `SPLIT-ARGS` when you will iterate its results; and helpers that can
+  run mid-iteration use `SPLIT2`, never `SPLIT-ARGS`.
+- LLVM defines struct types in *use* order, not dependency order (`%struct.rect` before `%struct.point`).
+  Struct layout is therefore lazy, with a fixpoint over the table.
+- `byval` means the callee owns a copy. Pass the original pointer and a callee that writes to its param
+  corrupts the caller. (`14_structs_edge` checks this.)
 
 ## Style
 

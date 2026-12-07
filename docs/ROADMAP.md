@@ -10,37 +10,34 @@ A milestone is **done** when its test in `tests/pending/` passes and is moved to
 | 4a | Arrays, pointers, strings, globals | ✅ | `04_arrays`, `07_globals`, `11_strings` |
 | — | Fake libc: `printf`/`puts`/`malloc` in COBOL | ✅ | `05_hello`, `06_printf` |
 | — | `switch` → `EVALUATE` | ✅ | `10_switch` |
-| 4b | **Structs** | ⬜ next | `pending/20_structs_malloc`, `pending/21_structs_local` |
-| 5 | Function pointers | ⬜ | `pending/22_funcptr` |
+| 4b | Structs (packed, unions, nested, arrays of, by value) | ✅ | `12_structs_malloc`, `13_structs_local`, `14_structs_edge` |
+| 5 | **Function pointers** | ⬜ next | `pending/22_funcptr` |
 | 7 | Floats | ⬜ | `pending/23_float` |
 | 8 | Defining variadic functions | ⬜ | `pending/24_varargs` |
 | 6 | **Real libc via wasi-libc** (the punchline) | ⬜ | `pending/30_wasi_hello` |
 | 9 | Stretch: Lua or a tiny Forth running on COBOL | ⬜ | — |
 
-(Numbers follow the original plan. Order of work: 4b → 5 → 7 → 8 → 6 → 9, because wasi-libc needs
+(Numbers follow the original plan. Order of work: 5 → 7 → 8 → 6 → 9, because wasi-libc needs
 structs, function pointers, floats in printf, and va_arg.)
 
 ---
 
-## 4b. Structs
+## 4b. Structs ✅ (done, notes for posterity)
 
-**What fails:** `%struct.node = type { i32, ptr }` and then `alloca %struct.node` or
-`getelementptr inbounds %struct.node, ptr %p, i32 0, i32 1`.
-
-**Plan:**
-1. Parse type definitions (`%name = type { T1, T2, ... }`, also `<{ ... }>` for packed) at the top
-   level into a struct table: name and field type list.
-2. Compute layout with wasm32 natural alignment: a field's offset is aligned to the field's alignment,
-   the struct's alignment is the max of its fields', and the size is rounded up to the struct alignment.
-   Alignments are i8 1, i16 2, i32/ptr/float 4, i64/double 8, an array takes its element's alignment, and a struct takes its own.
-3. `TYPE-SIZE` must recurse (structs in arrays in structs). COBOL paragraphs aren't recursive, so either
-   use an explicit stack table or precompute every struct's size and alignment *once* at definition time
-   (LLVM defines types before use, so that works). **Precomputing is recommended.** Store size, align and the
-   field offsets in the table.
-4. GEP: a struct step takes a *constant* index into the field-offset table.
-5. Anonymous literal struct types inline in GEPs (`{ i32, i32 }`) and struct-typed loads/stores
-   (`load %struct.P`, rare at -O1, used for by-value copies) → lower them as `cobolc_memmove`.
-6. Global struct initializers `{ i32 1, ptr @x }`: extend `INIT-ARRAY` into a general aggregate init.
+- `%name = type { ... }` / `<{ ... }>` (packed) / `opaque` go into a struct table. Anonymous literal
+  types (`{ i32, ptr }`) met inside instructions register themselves under their own text.
+- **LLVM defines `%struct.rect` before the `%struct.point` it contains.** So layout is lazy:
+  `SIZE-ALIGN` never recurses and reports "unknown yet", and `RESOLVE-STRUCTS` iterates over the table until
+  nothing changes. A struct that contains itself by value never resolves → FATAL.
+- wasm32 natural alignment: offset aligned to the field's alignment, size rounded to the max alignment, packed = align 1.
+- GEP: array steps add `idx * elemsize`, and struct steps add the field offset (the index must be a constant).
+- Global initializers of any nesting are walked with an explicit work stack (`WK-STACK`).
+- **Constant-expression GEPs** (`load i32, ptr getelementptr inbounds (%s, ptr @g, i32 0, i32 1)`)
+  are normalized to one token and folded to an address at translate time (`CONST-GEP`).
+- `byval` struct arguments are copied to a fresh stack slot before the call (the callee owns its copy),
+  and `CC-SP` is restored after it. `sret` needs nothing: it's just a pointer.
+- Still FATAL: whole-aggregate SSA values (`load %struct.P`, `extractvalue`, `insertvalue`).
+  Clang -O1 uses memcpy instead, so these are rare. Add them if a real program needs them.
 
 ## 5. Function pointers
 
@@ -122,7 +119,7 @@ The punchline: `#include <stdio.h>`, a real `printf`, and the whole libc compile
 - Forward global references (`@a = global ptr @b` with `@b` defined later) → FATAL. Fix with lazy
   patching in `COBOLC-INIT`.
 - Tokens over 2048 chars (huge string literals) get truncated. Lines over 4096 chars too.
-- `getelementptr` *constant expressions* inside operands
-  (`ptr getelementptr inbounds (i8, ptr @x, i32 4)`) → FATAL "unsupported operand".
+- Constant GEPs *nested* in constant GEPs, and other constant expressions (`ptrtoint (ptr @x to i32)`,
+  `add (...)`) → FATAL. Single-level constant GEPs work.
 - `i128` and odd widths (`i24`, `i48`) → FATAL.
 - Wrapping is emitted even when `nsw`/`nuw` makes it provably unnecessary. That's a peephole opportunity.

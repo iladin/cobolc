@@ -124,10 +124,118 @@ WORKING-STORAGE SECTION.
 01 PIECE                 PIC X(2048).
 01 PIECE-LEN             BINARY-LONG.
 01 SPLIT-TABLE.
-   05 SPLIT-VAL          PIC X(256) OCCURS 32.
-   05 SPLIT-TY           PIC X(256) OCCURS 32.
+   05 SPLIT-VAL          PIC X(256)  OCCURS 128.
+   05 SPLIT-TY           PIC X(256)  OCCURS 128.
+   05 SPLIT-FULL         PIC X(2048) OCCURS 128.
 01 SPLIT-N               BINARY-LONG.
 01 SJ                    BINARY-LONG.
+01 PF-K                  BINARY-LONG.
+
+*> ------------------------------------------------------------ structs
+*> One entry per struct type: named (%struct.x = type {...}) or an
+*> anonymous literal ({ i32, ptr }) met in an instruction, whose name is
+*> its own text. Layout is computed LAZILY: LLVM happily defines
+*> %struct.rect before the %struct.point it contains, and COBOL
+*> paragraphs cannot recurse, so RESOLVE-STRUCTS iterates to a fixpoint.
+01 ST-TABLE.
+   05 ST-ENTRY OCCURS 256.
+      10 ST-NAME         PIC X(256).
+      10 ST-PACKED       PIC X.
+      10 ST-DONE         PIC X.
+      10 ST-SIZE         BINARY-DOUBLE SIGNED.
+      10 ST-ALIGN        BINARY-DOUBLE SIGNED.
+      10 ST-NF           BINARY-LONG.
+      10 ST-FIELD OCCURS 128.
+         15 ST-FOFF      BINARY-DOUBLE SIGNED.
+         15 ST-FTY       PIC X(128).
+01 ST-N                  BINARY-LONG VALUE 0.
+01 SI                    BINARY-LONG.
+01 SF                    BINARY-LONG.
+01 FS-NAME               PIC X(256).
+01 FS-IDX                BINARY-LONG.
+01 RS-BODY               PIC X(2048).
+01 RS-LEN                BINARY-LONG.
+01 RS-PROGRESS           PIC X.
+01 SA-TY                 PIC X(256).
+01 SA-SIZE               BINARY-DOUBLE SIGNED.
+01 SA-ALIGN              BINARY-DOUBLE SIGNED.
+01 SA-MULT               BINARY-DOUBLE SIGNED.
+01 SA-OK                 PIC X.
+01 CL-OFF                BINARY-DOUBLE SIGNED.
+01 CL-MAXAL              BINARY-DOUBLE SIGNED.
+01 CL-OK                 PIC X.
+01 AE-IN                 PIC X(256).
+01 AE-N                  BINARY-DOUBLE SIGNED.
+01 AE-ELEM               PIC X(256).
+01 AE-K                  BINARY-LONG.
+01 AE-L                  BINARY-LONG.
+01 GEP-FIELD             BINARY-LONG.
+01 PF-DEPTH              BINARY-LONG.
+01 BV-ANY                PIC X.
+01 BV-SAVE               PIC X(64).
+01 BV-POS                BINARY-LONG.
+01 BV-TY                 PIC X(256).
+01 BV-SRC                PIC X(64).
+01 BV-SIZE-TXT           PIC X(32).
+01 BV-NAME               PIC X(128).
+01 BV-TABLE.
+   05 BV-REF             PIC X(64) OCCURS 32.
+01 SP-Q                  PIC X.
+
+*> -------------------------------------------- second, private splitter
+*> SPLIT-ARGS's results are often still being iterated when a struct
+*> gets registered or a constant GEP gets folded, so those use SPLIT2.
+*> No recursion, no locals: every routine needs its own scratch.
+01 S2-SRC                PIC X(2048).
+01 S2-LEN                BINARY-LONG.
+01 S2-CI                 BINARY-LONG.
+01 S2-DEPTH              BINARY-LONG.
+01 S2-Q                  PIC X.
+01 S2-CH                 PIC X.
+01 S2-PIECE              PIC X(2048).
+01 S2-PL                 BINARY-LONG.
+01 S2-TABLE.
+   05 S2-ITEM            PIC X(2048) OCCURS 128.
+01 S2-N                  BINARY-LONG.
+
+*> --------------------------------------- constant-expression GEP fold
+01 CG-TABLE.
+   05 CG-ITEM            PIC X(256) OCCURS 32.
+01 CG-N                  BINARY-LONG.
+01 CG-I                  BINARY-LONG.
+01 CG-LEN                BINARY-LONG.
+01 CG-CUR                PIC X(256).
+01 CG-ADDR               BINARY-DOUBLE SIGNED.
+01 CG-IDX                BINARY-DOUBLE SIGNED.
+01 LW-IN                 PIC X(256).
+01 LW-OUT                PIC X(256).
+01 LW-K                  BINARY-LONG.
+01 LW-L                  BINARY-LONG.
+01 NG-I                  BINARY-LONG.
+01 NG-J                  BINARY-LONG.
+01 NG-TMP                PIC X(4096).
+01 CL-SI                 BINARY-LONG.
+
+*> ------------------------------------- aggregate initializer work stack
+*> Nested constants ({ %struct.p { i32 1, i32 2 }, [2 x i8] c"hi" })
+*> are walked with an explicit stack, for the same no-recursion reason.
+01 WK-STACK.
+   05 WK-ENTRY OCCURS 1024.
+      10 WK-TY           PIC X(256).
+      10 WK-INIT         PIC X(2048).
+      10 WK-ADDR         BINARY-DOUBLE SIGNED.
+01 WK-N                  BINARY-LONG.
+01 WK-TY1                PIC X(256).
+01 WK-INIT1              PIC X(2048).
+01 WK-ADDR1              BINARY-DOUBLE SIGNED.
+01 WK-ETY                PIC X(256).
+01 WK-ESIZE              BINARY-DOUBLE SIGNED.
+01 WK-SIDX               BINARY-LONG.
+01 WK-VAL                PIC X(2048).
+01 WK-FADDR              BINARY-DOUBLE SIGNED.
+01 PR-CI                 BINARY-LONG.
+01 PR-DEPTH              BINARY-LONG.
+01 PR-LEN                BINARY-LONG.
 
 *> ----------------------------------------------------------- operands
 01 OPND                  PIC X(2048).
@@ -229,6 +337,7 @@ PROCESS-LINE.
     IF LN-LEN = 0
         EXIT PARAGRAPH
     END-IF
+    PERFORM NORMALIZE-CONST-GEP
     PERFORM TOKENIZE
     IF TOK-N = 0
         EXIT PARAGRAPH
@@ -242,6 +351,11 @@ PROCESS-LINE.
             PERFORM END-FUNCTION
         WHEN IN-FUNC = "N" AND TOK(1)(1:1) = "@"
             PERFORM DEFINE-GLOBAL
+        WHEN IN-FUNC = "N" AND TOK(1)(1:1) = "%" AND TOK-N >= 4
+             AND TOK(3) = "type"
+            MOVE TOK(1) TO FS-NAME
+            MOVE TOK(4) TO RS-BODY
+            PERFORM REGISTER-STRUCT
         WHEN IN-FUNC = "Y" AND LN(1:1) NOT = SPACE
             PERFORM DEFINE-LABEL
         WHEN IN-FUNC = "Y"
@@ -249,6 +363,35 @@ PROCESS-LINE.
         WHEN OTHER
             CONTINUE
     END-EVALUATE.
+
+*> "getelementptr inbounds (T, ptr @g, i32 0, i32 1)" used as an operand
+*> becomes "getelementptr(T, ...)": one token, folded by CONST-GEP.
+*> (An instruction "getelementptr inbounds T, ..." has no "(" and is left.)
+NORMALIZE-CONST-GEP.
+    MOVE 1 TO NG-I
+    PERFORM UNTIL NG-I > LN-LEN - 14
+        IF LN(NG-I:14) = "getelementptr "
+            COMPUTE NG-J = NG-I + 14
+            PERFORM UNTIL NG-J > LN-LEN
+                EVALUATE TRUE
+                    WHEN LN(NG-J:9) = "inbounds "
+                        ADD 9 TO NG-J
+                    WHEN LN(NG-J:4) = "nuw "
+                        ADD 4 TO NG-J
+                    WHEN LN(NG-J:5) = "nusw "
+                        ADD 5 TO NG-J
+                    WHEN OTHER
+                        EXIT PERFORM
+                END-EVALUATE
+            END-PERFORM
+            IF LN(NG-J:1) = "("
+                MOVE LN(NG-J:) TO NG-TMP
+                MOVE NG-TMP TO LN(NG-I + 13:)
+                COMPUTE LN-LEN = LN-LEN - (NG-J - NG-I - 13)
+            END-IF
+        END-IF
+        ADD 1 TO NG-I
+    END-PERFORM.
 
 *> Split LN into TOK(1..TOK-N) on spaces and commas, but not inside
 *> (), [], {}, <> or "". Everything after a top-level ';' is a comment.
@@ -862,11 +1005,14 @@ DO-ALLOCA.
 
 *> load T, ptr p
 DO-LOAD.
-    MOVE A(1) TO TS-TY
-    PERFORM TYPE-SIZE
+    MOVE A(1) TO TY
+    PERFORM REJECT-AGGREGATE
+    *> resolve first: a constant-GEP operand runs TYPE-SIZE itself
     MOVE A(3) TO OPND
     PERFORM RESOLVE-OPERAND
     MOVE OPE TO X1
+    MOVE A(1) TO TS-TY
+    PERFORM TYPE-SIZE
     PERFORM SET-PUN-REGS
     MOVE SPACES TO E-LINE
     STRING "    MOVE CC-MEM(" DELIMITED BY SIZE X1 DELIMITED BY SPACE
@@ -882,6 +1028,8 @@ DO-LOAD.
 
 *> store T v, ptr p
 DO-STORE.
+    MOVE A(1) TO TY
+    PERFORM REJECT-AGGREGATE
     MOVE A(1) TO TS-TY
     PERFORM TYPE-SIZE
     PERFORM SET-PUN-REGS
@@ -903,6 +1051,15 @@ DO-STORE.
            ")." DELIMITED BY SIZE INTO E-LINE
     PERFORM EMIT.
 
+*> A whole struct/array as one SSA value (clang -O1 mostly uses memcpy
+*> instead, but it can happen).
+REJECT-AGGREGATE.
+    IF TY(1:1) = "%" OR TY(1:1) = "{" OR TY(1:1) = "<" OR TY(1:1) = "["
+        MOVE "load/store of a whole aggregate (ROADMAP: first-class aggregates)"
+            TO FATAL-MSG
+        PERFORM FATAL
+    END-IF.
+
 *> TS-SIZE -> M1 (integer view), M2 (byte view), SZ-TXT
 SET-PUN-REGS.
     EVALUATE TS-SIZE
@@ -917,6 +1074,8 @@ SET-PUN-REGS.
     END-EVALUATE.
 
 *> getelementptr T, ptr base, (ty idx)...   -> address arithmetic
+*> The first index steps over whole T's; later ones walk into arrays
+*> (index * element size) and structs (constant index -> field offset).
 DO-GEP.
     MOVE A(3) TO OPND
     PERFORM RESOLVE-OPERAND
@@ -925,26 +1084,53 @@ DO-GEP.
     STRING OPE DELIMITED BY SPACE INTO EXPR WITH POINTER EXPR-PTR
     MOVE A(1) TO CUR-TY
     PERFORM VARYING K FROM 5 BY 2 UNTIL K > AN
-        IF K > 5
-            *> step into the aggregate: only arrays for now
-            IF CUR-TY(1:1) NOT = "["
-                MOVE "getelementptr into a struct (ROADMAP: structs)"
+        IF K > 5 AND CUR-TY(1:1) NOT = "["
+            *> into a struct: the index must be a constant
+            IF FUNCTION TEST-NUMVAL(A(K)) NOT = 0
+                MOVE "getelementptr: non-constant struct field index"
                     TO FATAL-MSG
                 PERFORM FATAL
             END-IF
             MOVE CUR-TY TO TS-TY
-            PERFORM ARRAY-ELEM
-            MOVE TS-ELEM TO CUR-TY
+            PERFORM TYPE-SIZE
+            MOVE CUR-TY TO FS-NAME
+            PERFORM FIND-STRUCT
+            IF FS-IDX = 0
+                MOVE "getelementptr into something that is not an aggregate"
+                    TO FATAL-MSG
+                PERFORM FATAL
+            END-IF
+            COMPUTE GEP-FIELD = FUNCTION NUMVAL(A(K)) + 1
+            IF GEP-FIELD < 1 OR GEP-FIELD > ST-NF(FS-IDX)
+                MOVE "getelementptr: struct field index out of range"
+                    TO FATAL-MSG
+                PERFORM FATAL
+            END-IF
+            IF ST-FOFF(FS-IDX, GEP-FIELD) NOT = 0
+                MOVE ST-FOFF(FS-IDX, GEP-FIELD) TO NUM-VAL
+                PERFORM ED-NUM
+                STRING " + " DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                       INTO EXPR WITH POINTER EXPR-PTR
+            END-IF
+            MOVE ST-FTY(FS-IDX, GEP-FIELD) TO CUR-TY
+        ELSE
+            IF K > 5
+                MOVE CUR-TY TO TS-TY
+                PERFORM ARRAY-ELEM
+                MOVE TS-ELEM TO CUR-TY
+            END-IF
+            MOVE A(K) TO OPND
+            PERFORM RESOLVE-OPERAND
+            MOVE CUR-TY TO TS-TY
+            PERFORM TYPE-SIZE
+            IF OPX NOT = "0"
+                MOVE TS-SIZE TO NUM-VAL
+                PERFORM ED-NUM
+                STRING " + (" DELIMITED BY SIZE OPE DELIMITED BY SPACE
+                       " * " DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                       ")" DELIMITED BY SIZE INTO EXPR WITH POINTER EXPR-PTR
+            END-IF
         END-IF
-        MOVE CUR-TY TO TS-TY
-        PERFORM TYPE-SIZE
-        MOVE A(K) TO OPND
-        PERFORM RESOLVE-OPERAND
-        MOVE TS-SIZE TO NUM-VAL
-        PERFORM ED-NUM
-        STRING " + (" DELIMITED BY SIZE OPE DELIMITED BY SPACE
-               " * " DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
-               ")" DELIMITED BY SIZE INTO EXPR WITH POINTER EXPR-PTR
     END-PERFORM
     MOVE SPACES TO E-LINE
     STRING "    COMPUTE " DELIMITED BY SIZE DX DELIMITED BY SPACE
@@ -981,6 +1167,11 @@ DO-CALL.
         MOVE FN-SIG(PP + 2:PARGS-LEN) TO PARGS
     END-IF
     PERFORM SPLIT-ARGS
+    IF SPLIT-N > 32
+        MOVE "call with more than 32 arguments (CC-ARG has 32 slots)"
+            TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
     IF CALLEE(1:5) = "llvm."
         PERFORM DO-INTRINSIC
         EXIT PARAGRAPH
@@ -991,12 +1182,30 @@ DO-CALL.
     STRING '    CALL "c_' DELIMITED BY SIZE CALLEE DELIMITED BY SPACE
            '".' DELIMITED BY SIZE INTO E-LINE
     PERFORM EMIT
+    PERFORM EMIT-BYVAL-RESTORE
     PERFORM EMIT-RET-MOVE.
 
+*> byval arguments: the callee must get its OWN copy. Copy each into a
+*> fresh slot on the emulated stack first (CC-SP is saved, and restored
+*> after the call by EMIT-BYVAL-RESTORE), then load the CC-ARGs.
 EMIT-ARG-MOVES.
+    MOVE "N" TO BV-ANY
     PERFORM VARYING SJ FROM 1 BY 1 UNTIL SJ > SPLIT-N
-        MOVE SPLIT-VAL(SJ) TO OPND
-        PERFORM RESOLVE-OPERAND
+        MOVE SPACES TO BV-REF(SJ)
+        MOVE 0 TO BV-POS
+        INSPECT SPLIT-FULL(SJ) TALLYING BV-POS
+            FOR CHARACTERS BEFORE INITIAL "byval("
+        IF BV-POS < 2048
+            PERFORM EMIT-BYVAL-COPY
+        END-IF
+    END-PERFORM
+    PERFORM VARYING SJ FROM 1 BY 1 UNTIL SJ > SPLIT-N
+        IF BV-REF(SJ) NOT = SPACES
+            MOVE BV-REF(SJ) TO OPX
+        ELSE
+            MOVE SPLIT-VAL(SJ) TO OPND
+            PERFORM RESOLVE-OPERAND
+        END-IF
         MOVE SJ TO NUM-VAL
         PERFORM ED-NUM
         MOVE SPACES TO E-LINE
@@ -1005,6 +1214,80 @@ EMIT-ARG-MOVES.
                ")." DELIMITED BY SIZE INTO E-LINE
         PERFORM EMIT
     END-PERFORM.
+
+EMIT-BYVAL-COPY.
+    IF BV-ANY = "N"
+        MOVE "Y" TO BV-ANY
+        MOVE LINE-NO TO NUM-VAL
+        PERFORM ED-NUM
+        MOVE SPACES TO LK-NAME
+        STRING "%__byval.sp." DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+               INTO LK-NAME
+        PERFORM FIND-LOCAL
+        MOVE LK-VAL TO NUM-VAL
+        PERFORM ED-NUM
+        MOVE SPACES TO BV-SAVE
+        STRING "V(" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+               ")" DELIMITED BY SIZE INTO BV-SAVE
+        MOVE SPACES TO E-LINE
+        STRING "    MOVE CC-SP TO " DELIMITED BY SIZE BV-SAVE DELIMITED BY SPACE
+               "." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+    END-IF
+    MOVE SPACES TO BV-TY
+    UNSTRING SPLIT-FULL(SJ)(BV-POS + 7:) DELIMITED BY ")" INTO BV-TY
+    MOVE SPLIT-VAL(SJ) TO OPND
+    PERFORM RESOLVE-OPERAND
+    MOVE OPE TO BV-SRC
+    MOVE BV-TY TO TS-TY
+    PERFORM TYPE-SIZE
+    IF TS-SIZE = 0
+        EXIT PARAGRAPH
+    END-IF
+    MOVE TS-SIZE TO NUM-VAL
+    PERFORM ED-NUM
+    MOVE NUM-TXT TO BV-SIZE-TXT
+    MOVE SPACES TO E-LINE
+    STRING "    SUBTRACT " DELIMITED BY SIZE BV-SIZE-TXT DELIMITED BY SPACE
+           " FROM CC-SP." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    MOVE "    COMPUTE CC-SP = CC-SP - FUNCTION MOD(CC-SP, 8)." TO E-LINE
+    PERFORM EMIT
+    MOVE SPACES TO E-LINE
+    STRING "    MOVE CC-MEM(" DELIMITED BY SIZE BV-SRC DELIMITED BY SPACE
+           " + 1:" DELIMITED BY SIZE BV-SIZE-TXT DELIMITED BY SPACE
+           ") TO CC-MEM(CC-SP + 1:" DELIMITED BY SIZE
+           BV-SIZE-TXT DELIMITED BY SPACE ")." DELIMITED BY SIZE
+           INTO E-LINE
+    PERFORM EMIT
+    *> the copy's address gets its own SSA slot
+    MOVE LINE-NO TO NUM-VAL
+    PERFORM ED-NUM
+    MOVE SPACES TO BV-NAME
+    STRING "%__byval.arg." DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+           "." DELIMITED BY SIZE INTO BV-NAME
+    MOVE SJ TO NUM-VAL
+    PERFORM ED-NUM
+    MOVE SPACES TO LK-NAME
+    STRING BV-NAME DELIMITED BY SPACE NUM-TXT DELIMITED BY SPACE
+           INTO LK-NAME
+    PERFORM FIND-LOCAL
+    MOVE LK-VAL TO NUM-VAL
+    PERFORM ED-NUM
+    STRING "V(" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+           ")" DELIMITED BY SIZE INTO BV-REF(SJ)
+    MOVE SPACES TO E-LINE
+    STRING "    MOVE CC-SP TO " DELIMITED BY SIZE BV-REF(SJ) DELIMITED BY SPACE
+           "." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT.
+
+EMIT-BYVAL-RESTORE.
+    IF BV-ANY = "Y"
+        MOVE SPACES TO E-LINE
+        STRING "    MOVE " DELIMITED BY SIZE BV-SAVE DELIMITED BY SPACE
+               " TO CC-SP." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+    END-IF.
 
 EMIT-RET-MOVE.
     IF DST NOT = SPACES
@@ -1222,24 +1505,153 @@ DEFINE-GLOBAL.
     MOVE "G" TO SYM-KIND(SYM-N)
     MOVE G-ADDR TO SYM-VAL(SYM-N)
     MOVE "I" TO EMIT-TO
-    EVALUATE TRUE
-        WHEN G-INIT = "zeroinitializer"
-            CONTINUE
-        WHEN G-INIT(1:2) = 'c"'
-            PERFORM INIT-CSTRING
-        WHEN G-INIT(1:1) = "["
-            PERFORM INIT-ARRAY
-        WHEN OTHER
-            MOVE G-ADDR TO G-OFF
-            MOVE G-INIT TO OPND
-            PERFORM INIT-SCALAR
-    END-EVALUATE
+    MOVE 1 TO WK-N
+    MOVE G-TY TO WK-TY(1)
+    MOVE G-INIT TO WK-INIT(1)
+    MOVE G-ADDR TO WK-ADDR(1)
+    PERFORM UNTIL WK-N = 0
+        MOVE WK-TY(WK-N) TO WK-TY1
+        MOVE WK-INIT(WK-N) TO WK-INIT1
+        MOVE WK-ADDR(WK-N) TO WK-ADDR1
+        SUBTRACT 1 FROM WK-N
+        PERFORM INIT-ONE
+    END-PERFORM
     MOVE "B" TO EMIT-TO.
+
+*> Initialize one (type, constant, address) popped off the work stack.
+INIT-ONE.
+    EVALUATE TRUE
+        WHEN WK-INIT1 = "zeroinitializer" OR WK-INIT1 = "undef"
+          OR WK-INIT1 = "poison"
+            *> CC-MEM starts as LOW-VALUES: nothing to do
+            CONTINUE
+        WHEN WK-INIT1(1:2) = 'c"'
+            MOVE WK-INIT1 TO G-INIT
+            MOVE WK-ADDR1 TO G-OFF
+            PERFORM INIT-CSTRING
+        WHEN WK-TY1(1:1) = "["
+            PERFORM INIT-ARRAY-VALUE
+        WHEN WK-TY1(1:1) = "%" OR WK-TY1(1:1) = "{" OR WK-TY1(1:2) = "<{"
+            PERFORM INIT-STRUCT-VALUE
+        WHEN OTHER
+            MOVE WK-TY1 TO TS-TY
+            PERFORM TYPE-SIZE
+            MOVE WK-ADDR1 TO G-OFF
+            MOVE WK-INIT1 TO OPND
+            PERFORM INIT-SCALAR
+    END-EVALUATE.
+
+*> [T a, T b, ...]. Scalars are stored now, aggregates pushed. All sizes
+*> are computed BEFORE SPLIT-ARGS, because sizing an anonymous struct
+*> registers it, and registering one runs SPLIT-ARGS.
+INIT-ARRAY-VALUE.
+    MOVE WK-TY1 TO TS-TY
+    PERFORM ARRAY-ELEM
+    MOVE TS-ELEM TO WK-ETY
+    MOVE WK-ETY TO TS-TY
+    PERFORM TYPE-SIZE
+    MOVE TS-SIZE TO WK-ESIZE
+    PERFORM STRIP-AGGREGATE
+    PERFORM SPLIT-ARGS
+    PERFORM VARYING SJ FROM 1 BY 1 UNTIL SJ > SPLIT-N
+        PERFORM PIECE-REST
+        COMPUTE WK-FADDR = WK-ADDR1 + (SJ - 1) * WK-ESIZE
+        MOVE WK-ETY TO TY
+        PERFORM INIT-FIELD
+    END-PERFORM.
+
+*> { T a, T b } / <{ ... }> against the struct's computed layout.
+INIT-STRUCT-VALUE.
+    MOVE WK-TY1 TO TS-TY
+    PERFORM TYPE-SIZE
+    MOVE WK-TY1 TO FS-NAME
+    PERFORM FIND-STRUCT
+    MOVE FS-IDX TO WK-SIDX
+    PERFORM STRIP-AGGREGATE
+    PERFORM SPLIT-ARGS
+    IF SPLIT-N NOT = ST-NF(WK-SIDX)
+        MOVE "struct initializer does not match its type's field count"
+            TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    PERFORM VARYING SJ FROM 1 BY 1 UNTIL SJ > SPLIT-N
+        PERFORM PIECE-REST
+        COMPUTE WK-FADDR = WK-ADDR1 + ST-FOFF(WK-SIDX, SJ)
+        MOVE ST-FTY(WK-SIDX, SJ) TO TY
+        PERFORM INIT-FIELD
+    END-PERFORM.
+
+*> TY = element/field type, WK-VAL = its constant, WK-FADDR = address.
+INIT-FIELD.
+    IF TY(1:1) = "[" OR TY(1:1) = "%" OR TY(1:1) = "{" OR TY(1:1) = "<"
+        IF WK-N >= 1024
+            MOVE "global initializer nested too deeply/widely" TO FATAL-MSG
+            PERFORM FATAL
+        END-IF
+        ADD 1 TO WK-N
+        MOVE TY TO WK-TY(WK-N)
+        MOVE WK-VAL TO WK-INIT(WK-N)
+        MOVE WK-FADDR TO WK-ADDR(WK-N)
+    ELSE
+        EVALUATE TY
+            WHEN "i1" WHEN "i8"  MOVE 1 TO TS-SIZE
+            WHEN "i16"           MOVE 2 TO TS-SIZE
+            WHEN "i32" WHEN "ptr" MOVE 4 TO TS-SIZE
+            WHEN "i64"           MOVE 8 TO TS-SIZE
+            WHEN OTHER
+                MOVE SPACES TO FATAL-MSG
+                STRING "unsupported initializer element type: "
+                       DELIMITED BY SIZE TY DELIMITED BY SPACE
+                       INTO FATAL-MSG
+                PERFORM FATAL
+        END-EVALUATE
+        MOVE WK-FADDR TO G-OFF
+        MOVE WK-VAL TO OPND
+        PERFORM INIT-SCALAR
+    END-IF.
+
+*> WK-INIT1 "[...]" / "{...}" / "<{...}>" -> PARGS, PARGS-LEN
+STRIP-AGGREGATE.
+    COMPUTE L = FUNCTION LENGTH(FUNCTION TRIM(WK-INIT1 TRAILING))
+    MOVE SPACES TO PARGS
+    IF WK-INIT1(1:2) = "<{"
+        COMPUTE PARGS-LEN = L - 4
+        IF PARGS-LEN > 0
+            MOVE WK-INIT1(3:PARGS-LEN) TO PARGS
+        END-IF
+    ELSE
+        COMPUTE PARGS-LEN = L - 2
+        IF PARGS-LEN > 0
+            MOVE WK-INIT1(2:PARGS-LEN) TO PARGS
+        END-IF
+    END-IF.
+
+*> SPLIT-FULL(SJ) "%struct.p { i32 1, i32 2 }" -> WK-VAL "{ i32 1, i32 2 }"
+*> (drop the leading type, which may itself contain spaces: "[2 x i8]")
+PIECE-REST.
+    MOVE SPACES TO WK-VAL
+    MOVE 0 TO PR-DEPTH
+    COMPUTE PR-LEN = FUNCTION LENGTH(FUNCTION TRIM(SPLIT-FULL(SJ) TRAILING))
+    PERFORM VARYING PR-CI FROM 1 BY 1 UNTIL PR-CI > PR-LEN
+        EVALUATE SPLIT-FULL(SJ)(PR-CI:1)
+            WHEN "(" WHEN "[" WHEN "{" WHEN "<"
+                ADD 1 TO PR-DEPTH
+            WHEN ")" WHEN "]" WHEN "}" WHEN ">"
+                SUBTRACT 1 FROM PR-DEPTH
+            WHEN " "
+                IF PR-DEPTH = 0
+                    MOVE SPLIT-FULL(SJ)(PR-CI + 1:PR-LEN - PR-CI) TO WK-VAL
+                    MOVE FUNCTION TRIM(WK-VAL) TO WK-VAL
+                    EXIT PERFORM
+                END-IF
+        END-EVALUATE
+    END-PERFORM.
 
 *> store OPND (a constant) at G-OFF; TS-SIZE gives the width
 INIT-SCALAR.
-    PERFORM RESOLVE-OPERAND
+    *> fix the width before RESOLVE-OPERAND (constant GEPs clobber TS-SIZE)
     PERFORM SET-PUN-REGS
+    PERFORM RESOLVE-OPERAND
     MOVE SPACES TO E-LINE
     STRING "    MOVE " DELIMITED BY SIZE OPX DELIMITED BY SPACE
            " TO " DELIMITED BY SIZE M1 DELIMITED BY SPACE
@@ -1254,30 +1666,10 @@ INIT-SCALAR.
            ")." DELIMITED BY SIZE INTO E-LINE
     PERFORM EMIT.
 
-*> [i32 1, i32 2, ptr @x]  (one level of scalars)
-INIT-ARRAY.
-    MOVE G-TY TO TS-TY
-    PERFORM ARRAY-ELEM
-    MOVE TS-ELEM TO TS-TY
-    PERFORM TYPE-SIZE
-    MOVE TS-SIZE TO G-ELEM-SIZE
-    COMPUTE L = FUNCTION LENGTH(FUNCTION TRIM(G-INIT TRAILING))
-    MOVE SPACES TO PARGS
-    MOVE G-INIT(2:L - 2) TO PARGS
-    COMPUTE PARGS-LEN = L - 2
-    PERFORM SPLIT-ARGS
-    MOVE G-ADDR TO G-OFF
-    PERFORM VARYING SJ FROM 1 BY 1 UNTIL SJ > SPLIT-N
-        MOVE SPLIT-VAL(SJ) TO OPND
-        MOVE G-ELEM-SIZE TO TS-SIZE
-        PERFORM INIT-SCALAR
-        ADD G-ELEM-SIZE TO G-OFF
-    END-PERFORM.
-
 *> c"Hello\0A\00" -> MOVE X"48656C6C6F0A00" TO CC-MEM(addr:n), in chunks
 INIT-CSTRING.
+    *> caller sets G-OFF
     COMPUTE L = FUNCTION LENGTH(FUNCTION TRIM(G-INIT TRAILING))
-    MOVE G-ADDR TO G-OFF
     MOVE SPACES TO HEXBUF
     MOVE 0 TO HEX-LEN HEX-BYTES
     MOVE 3 TO K
@@ -1330,6 +1722,7 @@ FLUSH-HEX.
 *> commas. Value = last word of each piece, type = first word.
 SPLIT-ARGS.
     MOVE 0 TO SPLIT-N PIECE-LEN DEPTH
+    MOVE "N" TO SP-Q
     MOVE SPACES TO PIECE
     IF PARGS-LEN <= 0
         EXIT PARAGRAPH
@@ -1337,6 +1730,14 @@ SPLIT-ARGS.
     PERFORM VARYING CI FROM 1 BY 1 UNTIL CI > PARGS-LEN
         MOVE PARGS(CI:1) TO CHR
         EVALUATE TRUE
+            WHEN SP-Q = "Y"
+                PERFORM PIECE-APPEND
+                IF CHR = '"'
+                    MOVE "N" TO SP-Q
+                END-IF
+            WHEN CHR = '"'
+                MOVE "Y" TO SP-Q
+                PERFORM PIECE-APPEND
             WHEN CHR = "(" OR CHR = "[" OR CHR = "{" OR CHR = "<"
                 ADD 1 TO DEPTH
                 PERFORM PIECE-APPEND
@@ -1358,14 +1759,31 @@ PIECE-APPEND.
 PIECE-FLUSH.
     MOVE FUNCTION TRIM(PIECE) TO PIECE
     COMPUTE PIECE-LEN = FUNCTION LENGTH(FUNCTION TRIM(PIECE TRAILING))
-    IF PIECE NOT = SPACES AND SPLIT-N < 32
+    IF PIECE NOT = SPACES
+        IF SPLIT-N >= 128
+            MOVE "more than 128 comma-separated items in one list"
+                TO FATAL-MSG
+            PERFORM FATAL
+        END-IF
         ADD 1 TO SPLIT-N
         MOVE SPACES TO SPLIT-TY(SPLIT-N) SPLIT-VAL(SPLIT-N)
+        MOVE PIECE TO SPLIT-FULL(SPLIT-N)
         UNSTRING PIECE DELIMITED BY SPACE INTO SPLIT-TY(SPLIT-N)
-        MOVE 0 TO K
-        INSPECT FUNCTION REVERSE(PIECE(1:PIECE-LEN))
-            TALLYING K FOR CHARACTERS BEFORE INITIAL SPACE
-        MOVE PIECE(PIECE-LEN - K + 1:K) TO SPLIT-VAL(SPLIT-N)
+        *> last word, but "getelementptr(i8, ptr @x, i32 4)" is one word
+        MOVE 0 TO PF-DEPTH
+        PERFORM VARYING PF-K FROM PIECE-LEN BY -1 UNTIL PF-K < 1
+            EVALUATE PIECE(PF-K:1)
+                WHEN ")" WHEN "]" WHEN "}" WHEN ">"
+                    ADD 1 TO PF-DEPTH
+                WHEN "(" WHEN "[" WHEN "{" WHEN "<"
+                    SUBTRACT 1 FROM PF-DEPTH
+                WHEN " "
+                    IF PF-DEPTH = 0
+                        EXIT PERFORM
+                    END-IF
+            END-EVALUATE
+        END-PERFORM
+        MOVE PIECE(PF-K + 1:PIECE-LEN - PF-K) TO SPLIT-VAL(SPLIT-N)
     END-IF
     MOVE SPACES TO PIECE
     MOVE 0 TO PIECE-LEN.
@@ -1395,6 +1813,10 @@ RESOLVE-OPERAND.
                 PERFORM FATAL
             END-IF
             MOVE LK-VAL TO NUM-VAL
+            PERFORM ED-NUM
+            MOVE NUM-TXT TO OPX
+        WHEN OPND(1:14) = "getelementptr("
+            PERFORM CONST-GEP
             PERFORM ED-NUM
             MOVE NUM-TXT TO OPX
         WHEN OPND = "true"
@@ -1479,40 +1901,310 @@ TYPE-WIDTH.
             PERFORM FATAL
     END-EVALUATE.
 
-*> TS-TY -> TS-SIZE in bytes. Arrays of scalars (nested ok), no structs.
+*> TS-TY -> TS-SIZE (and SA-ALIGN). Forces struct layout if needed.
 TYPE-SIZE.
-    MOVE 1 TO TS-MULT
-    PERFORM UNTIL TS-TY(1:1) NOT = "["
-        PERFORM ARRAY-ELEM
-        MULTIPLY TS-N BY TS-MULT
-        MOVE TS-ELEM TO TS-TY
-    END-PERFORM
-    EVALUATE TS-TY
-        WHEN "i1" WHEN "i8"
-            MOVE 1 TO TS-SIZE
-        WHEN "i16"
-            MOVE 2 TO TS-SIZE
-        WHEN "i32" WHEN "ptr" WHEN "float"
-            MOVE 4 TO TS-SIZE
-        WHEN "i64" WHEN "double"
-            MOVE 8 TO TS-SIZE
-        WHEN OTHER
+    MOVE TS-TY TO SA-TY
+    PERFORM SIZE-ALIGN
+    IF SA-OK = "N"
+        PERFORM RESOLVE-STRUCTS
+        MOVE TS-TY TO SA-TY
+        PERFORM SIZE-ALIGN
+        IF SA-OK = "N"
             MOVE SPACES TO FATAL-MSG
-            STRING "unsupported type (structs are on the ROADMAP): "
-                   DELIMITED BY SIZE TS-TY DELIMITED BY SPACE
+            STRING "cannot lay out " DELIMITED BY SIZE
+                   TS-TY DELIMITED BY "  "
+                   " (contains itself by value?)" DELIMITED BY SIZE
                    INTO FATAL-MSG
             PERFORM FATAL
+        END-IF
+    END-IF
+    MOVE SA-SIZE TO TS-SIZE.
+
+*> SA-TY -> SA-SIZE, SA-ALIGN (wasm32 natural alignment). Never recurses:
+*> if a struct's layout isn't known yet, says so with SA-OK = "N".
+SIZE-ALIGN.
+    MOVE "Y" TO SA-OK
+    MOVE 1 TO SA-MULT
+    PERFORM UNTIL SA-TY(1:1) NOT = "["
+        MOVE SA-TY TO AE-IN
+        PERFORM ARRAY-SPLIT
+        MULTIPLY AE-N BY SA-MULT
+        MOVE AE-ELEM TO SA-TY
+    END-PERFORM
+    EVALUATE TRUE
+        WHEN SA-TY = "i1" OR SA-TY = "i8"
+            MOVE 1 TO SA-SIZE SA-ALIGN
+        WHEN SA-TY = "i16"
+            MOVE 2 TO SA-SIZE SA-ALIGN
+        WHEN SA-TY = "i32" OR SA-TY = "ptr" OR SA-TY = "float"
+            MOVE 4 TO SA-SIZE SA-ALIGN
+        WHEN SA-TY = "i64" OR SA-TY = "double"
+            MOVE 8 TO SA-SIZE SA-ALIGN
+        WHEN SA-TY(1:1) = "%" OR SA-TY(1:1) = "{" OR SA-TY(1:2) = "<{"
+            MOVE SA-TY TO FS-NAME
+            PERFORM FIND-STRUCT
+            IF FS-IDX = 0
+                IF SA-TY(1:1) = "%"
+                    MOVE SPACES TO FATAL-MSG
+                    STRING "unknown type " DELIMITED BY SIZE
+                           SA-TY DELIMITED BY SPACE INTO FATAL-MSG
+                    PERFORM FATAL
+                END-IF
+                *> anonymous literal struct: its text is its name
+                MOVE SA-TY TO RS-BODY
+                PERFORM REGISTER-STRUCT
+            END-IF
+            IF ST-DONE(FS-IDX) = "Y"
+                MOVE ST-SIZE(FS-IDX) TO SA-SIZE
+                MOVE ST-ALIGN(FS-IDX) TO SA-ALIGN
+            ELSE
+                MOVE "N" TO SA-OK
+                MOVE 0 TO SA-SIZE
+                MOVE 1 TO SA-ALIGN
+            END-IF
+        WHEN OTHER
+            MOVE SPACES TO FATAL-MSG
+            STRING "unsupported type: " DELIMITED BY SIZE
+                   SA-TY DELIMITED BY SPACE INTO FATAL-MSG
+            PERFORM FATAL
     END-EVALUATE
-    MULTIPLY TS-MULT BY TS-SIZE.
+    MULTIPLY SA-MULT BY SA-SIZE.
+
+*> FS-NAME + RS-BODY ("{ i32, ptr }", "<{ i8, i32 }>", "opaque") -> new
+*> struct entry FS-IDX, fields recorded, layout not yet computed.
+REGISTER-STRUCT.
+    IF ST-N >= 256
+        MOVE "more than 256 struct types" TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    ADD 1 TO ST-N
+    MOVE ST-N TO FS-IDX
+    MOVE FS-NAME TO ST-NAME(FS-IDX)
+    MOVE "N" TO ST-PACKED(FS-IDX) ST-DONE(FS-IDX)
+    MOVE 0 TO ST-NF(FS-IDX) ST-SIZE(FS-IDX)
+    MOVE 1 TO ST-ALIGN(FS-IDX)
+    IF RS-BODY = "opaque"
+        MOVE "Y" TO ST-DONE(FS-IDX)
+        EXIT PARAGRAPH
+    END-IF
+    COMPUTE RS-LEN = FUNCTION LENGTH(FUNCTION TRIM(RS-BODY TRAILING))
+    MOVE SPACES TO S2-SRC
+    IF RS-BODY(1:2) = "<{"
+        MOVE "Y" TO ST-PACKED(FS-IDX)
+        COMPUTE S2-LEN = RS-LEN - 4
+        IF S2-LEN > 0
+            MOVE RS-BODY(3:S2-LEN) TO S2-SRC
+        END-IF
+    ELSE
+        COMPUTE S2-LEN = RS-LEN - 2
+        IF S2-LEN > 0
+            MOVE RS-BODY(2:S2-LEN) TO S2-SRC
+        END-IF
+    END-IF
+    PERFORM SPLIT2
+    MOVE S2-N TO ST-NF(FS-IDX)
+    PERFORM VARYING SF FROM 1 BY 1 UNTIL SF > S2-N
+        MOVE S2-ITEM(SF) TO ST-FTY(FS-IDX, SF)
+    END-PERFORM.
+
+*> S2-SRC (S2-LEN chars) -> S2-ITEM(1..S2-N): whole pieces split on
+*> top-level commas, quotes respected.
+SPLIT2.
+    MOVE 0 TO S2-N S2-PL S2-DEPTH
+    MOVE "N" TO S2-Q
+    MOVE SPACES TO S2-PIECE
+    PERFORM VARYING S2-CI FROM 1 BY 1 UNTIL S2-CI > S2-LEN
+        MOVE S2-SRC(S2-CI:1) TO S2-CH
+        EVALUATE TRUE
+            WHEN S2-Q = "Y"
+                PERFORM S2-APPEND
+                IF S2-CH = '"'
+                    MOVE "N" TO S2-Q
+                END-IF
+            WHEN S2-CH = '"'
+                MOVE "Y" TO S2-Q
+                PERFORM S2-APPEND
+            WHEN S2-CH = "(" OR S2-CH = "[" OR S2-CH = "{" OR S2-CH = "<"
+                ADD 1 TO S2-DEPTH
+                PERFORM S2-APPEND
+            WHEN S2-CH = ")" OR S2-CH = "]" OR S2-CH = "}" OR S2-CH = ">"
+                SUBTRACT 1 FROM S2-DEPTH
+                PERFORM S2-APPEND
+            WHEN S2-CH = "," AND S2-DEPTH = 0
+                PERFORM S2-FLUSH
+            WHEN OTHER
+                PERFORM S2-APPEND
+        END-EVALUATE
+    END-PERFORM
+    PERFORM S2-FLUSH.
+
+S2-APPEND.
+    ADD 1 TO S2-PL
+    MOVE S2-CH TO S2-PIECE(S2-PL:1).
+
+S2-FLUSH.
+    IF S2-PIECE NOT = SPACES
+        IF S2-N >= 128
+            MOVE "more than 128 fields in one struct type" TO FATAL-MSG
+            PERFORM FATAL
+        END-IF
+        ADD 1 TO S2-N
+        MOVE FUNCTION TRIM(S2-PIECE) TO S2-ITEM(S2-N)
+    END-IF
+    MOVE SPACES TO S2-PIECE
+    MOVE 0 TO S2-PL.
+
+*> OPND "getelementptr(T, ptr @g, i32 0, i32 1)" -> NUM-VAL, an address
+*> known at translate time (indices must be literals, base a global).
+CONST-GEP.
+    COMPUTE CG-LEN = FUNCTION LENGTH(FUNCTION TRIM(OPND TRAILING))
+    MOVE SPACES TO S2-SRC
+    COMPUTE S2-LEN = CG-LEN - 15
+    MOVE OPND(15:S2-LEN) TO S2-SRC
+    PERFORM SPLIT2
+    IF S2-N < 2 OR S2-N > 32
+        MOVE "malformed constant getelementptr" TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    MOVE S2-N TO CG-N
+    PERFORM VARYING CG-I FROM 1 BY 1 UNTIL CG-I > CG-N
+        MOVE S2-ITEM(CG-I) TO CG-ITEM(CG-I)
+    END-PERFORM
+    MOVE CG-ITEM(1) TO CG-CUR
+    MOVE CG-ITEM(2) TO LW-IN
+    PERFORM LAST-WORD
+    EVALUATE TRUE
+        WHEN LW-OUT(1:1) = "@"
+            MOVE LW-OUT TO LK-NAME
+            PERFORM FIND-GLOBAL
+            IF LK-FOUND NOT = "Y"
+                MOVE "constant getelementptr on a non-data global" TO FATAL-MSG
+                PERFORM FATAL
+            END-IF
+            MOVE LK-VAL TO CG-ADDR
+        WHEN LW-OUT = "null"
+            MOVE 0 TO CG-ADDR
+        WHEN OTHER
+            MOVE "nested constant expression in getelementptr" TO FATAL-MSG
+            PERFORM FATAL
+    END-EVALUATE
+    PERFORM VARYING CG-I FROM 3 BY 1 UNTIL CG-I > CG-N
+        MOVE CG-ITEM(CG-I) TO LW-IN
+        PERFORM LAST-WORD
+        IF FUNCTION TEST-NUMVAL(LW-OUT) NOT = 0
+            MOVE "constant getelementptr with a non-literal index" TO FATAL-MSG
+            PERFORM FATAL
+        END-IF
+        MOVE FUNCTION NUMVAL(LW-OUT) TO CG-IDX
+        EVALUATE TRUE
+            WHEN CG-I = 3
+                MOVE CG-CUR TO TS-TY
+                PERFORM TYPE-SIZE
+                COMPUTE CG-ADDR = CG-ADDR + CG-IDX * TS-SIZE
+            WHEN CG-CUR(1:1) = "["
+                MOVE CG-CUR TO TS-TY
+                PERFORM ARRAY-ELEM
+                MOVE TS-ELEM TO CG-CUR
+                MOVE CG-CUR TO TS-TY
+                PERFORM TYPE-SIZE
+                COMPUTE CG-ADDR = CG-ADDR + CG-IDX * TS-SIZE
+            WHEN OTHER
+                MOVE CG-CUR TO TS-TY
+                PERFORM TYPE-SIZE
+                MOVE CG-CUR TO FS-NAME
+                PERFORM FIND-STRUCT
+                IF FS-IDX = 0 OR CG-IDX < 0 OR CG-IDX >= ST-NF(FS-IDX)
+                    MOVE "constant getelementptr: bad struct step" TO FATAL-MSG
+                    PERFORM FATAL
+                END-IF
+                ADD ST-FOFF(FS-IDX, CG-IDX + 1) TO CG-ADDR
+                MOVE ST-FTY(FS-IDX, CG-IDX + 1) TO CG-CUR
+        END-EVALUATE
+    END-PERFORM
+    MOVE CG-ADDR TO NUM-VAL.
+
+*> LW-IN "ptr @box" -> LW-OUT "@box"
+LAST-WORD.
+    COMPUTE LW-L = FUNCTION LENGTH(FUNCTION TRIM(LW-IN TRAILING))
+    MOVE 0 TO LW-K
+    INSPECT FUNCTION REVERSE(LW-IN(1:LW-L))
+        TALLYING LW-K FOR CHARACTERS BEFORE INITIAL SPACE
+    MOVE SPACES TO LW-OUT
+    MOVE LW-IN(LW-L - LW-K + 1:LW-K) TO LW-OUT.
+
+FIND-STRUCT.
+    MOVE 0 TO FS-IDX
+    PERFORM VARYING SI FROM 1 BY 1 UNTIL SI > ST-N
+        IF ST-NAME(SI) = FS-NAME
+            MOVE SI TO FS-IDX
+            EXIT PERFORM
+        END-IF
+    END-PERFORM.
+
+*> Lay out every struct whose fields are all known; repeat until nothing
+*> changes. Nested anonymous structs register themselves on the way.
+RESOLVE-STRUCTS.
+    MOVE "Y" TO RS-PROGRESS
+    PERFORM UNTIL RS-PROGRESS = "N"
+        MOVE "N" TO RS-PROGRESS
+        PERFORM VARYING CL-SI FROM 1 BY 1 UNTIL CL-SI > ST-N
+            IF ST-DONE(CL-SI) = "N"
+                PERFORM COMPUTE-LAYOUT
+                IF ST-DONE(CL-SI) = "Y"
+                    MOVE "Y" TO RS-PROGRESS
+                END-IF
+            END-IF
+        END-PERFORM
+    END-PERFORM.
+
+*> Field offsets for struct CL-SI: each field aligned to its own
+*> alignment (unless packed), size rounded up to the largest alignment.
+COMPUTE-LAYOUT.
+    MOVE 0 TO CL-OFF
+    MOVE 1 TO CL-MAXAL
+    MOVE "Y" TO CL-OK
+    PERFORM VARYING SF FROM 1 BY 1 UNTIL SF > ST-NF(CL-SI) OR CL-OK = "N"
+        MOVE ST-FTY(CL-SI, SF) TO SA-TY
+        PERFORM SIZE-ALIGN
+        IF SA-OK = "N"
+            MOVE "N" TO CL-OK
+        ELSE
+            IF ST-PACKED(CL-SI) = "N"
+                IF FUNCTION MOD(CL-OFF, SA-ALIGN) NOT = 0
+                    COMPUTE CL-OFF = CL-OFF + SA-ALIGN
+                                   - FUNCTION MOD(CL-OFF, SA-ALIGN)
+                END-IF
+                IF SA-ALIGN > CL-MAXAL
+                    MOVE SA-ALIGN TO CL-MAXAL
+                END-IF
+            END-IF
+            MOVE CL-OFF TO ST-FOFF(CL-SI, SF)
+            ADD SA-SIZE TO CL-OFF
+        END-IF
+    END-PERFORM
+    IF CL-OK = "Y"
+        IF FUNCTION MOD(CL-OFF, CL-MAXAL) NOT = 0
+            COMPUTE CL-OFF = CL-OFF + CL-MAXAL - FUNCTION MOD(CL-OFF, CL-MAXAL)
+        END-IF
+        MOVE CL-OFF TO ST-SIZE(CL-SI)
+        MOVE CL-MAXAL TO ST-ALIGN(CL-SI)
+        MOVE "Y" TO ST-DONE(CL-SI)
+    END-IF.
 
 *> TS-TY "[10 x [3 x i32]]" -> TS-N 10, TS-ELEM "[3 x i32]"
 ARRAY-ELEM.
-    MOVE 0 TO TS-K
-    INSPECT TS-TY TALLYING TS-K FOR CHARACTERS BEFORE INITIAL " x "
-    COMPUTE TS-L = FUNCTION LENGTH(FUNCTION TRIM(TS-TY TRAILING))
-    MOVE FUNCTION NUMVAL(TS-TY(2:TS-K - 1)) TO TS-N
-    MOVE SPACES TO TS-ELEM
-    MOVE TS-TY(TS-K + 4:TS-L - TS-K - 4) TO TS-ELEM.
+    MOVE TS-TY TO AE-IN
+    PERFORM ARRAY-SPLIT
+    MOVE AE-N TO TS-N
+    MOVE AE-ELEM TO TS-ELEM.
+
+ARRAY-SPLIT.
+    MOVE 0 TO AE-K
+    INSPECT AE-IN TALLYING AE-K FOR CHARACTERS BEFORE INITIAL " x "
+    COMPUTE AE-L = FUNCTION LENGTH(FUNCTION TRIM(AE-IN TRAILING))
+    MOVE FUNCTION NUMVAL(AE-IN(2:AE-K - 1)) TO AE-N
+    MOVE SPACES TO AE-ELEM
+    MOVE AE-IN(AE-K + 4:AE-L - AE-K - 4) TO AE-ELEM.
 
 ED-NUM.
     MOVE NUM-VAL TO NUM-ED
