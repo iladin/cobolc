@@ -1,0 +1,94 @@
+# COBOLC — project instructions
+
+A C compiler whose back end emits COBOL, **written in GnuCOBOL**. It exists because it is funny,
+and it is only funny because it actually works. Every feature must run, be tested, and exit 42.
+
+```
+C --clang--> LLVM IR --opt reg2mem--> LLVM IR --cobolc (COBOL)--> COBOL --cobc--> C --cc--> a.out
+```
+
+Yes, C comes back out the far end. That is the joke, and it is also how the build works.
+
+## Ground rules
+
+1. **The translator stays in COBOL.** `src/cobolc.cob` is the product, and Python/C helpers for
+   translation logic defeat the bit. Shell glue (`bin/c2cob`, `tests/run.sh`) and Makefiles are fine.
+2. **Humor in names and comments, rigor in semantics.** Jokes go in comments, error messages and docs.
+   The generated code must be *correct*: wraparound, signedness and floor vs. truncation all matter.
+   If a joke and correctness conflict, correctness wins and the joke moves to a comment.
+3. **Every feature lands with a test.** Tests are C programs in `tests/` that must exit **42**. An
+   optional `NAME.out` file is the exact expected stdout. Write tests with `__attribute__((noinline))`
+   and runtime inputs, or clang will constant-fold the whole thing at -O1 and you'll test nothing.
+4. **The roadmap is `tests/pending/`.** A milestone is done when its pending test passes and is
+   moved into `tests/`. Add a pending test *before* starting a milestone.
+5. **Fail loudly.** Anything unsupported calls `FATAL` with a message naming the ROADMAP item.
+   Never emit silently-wrong COBOL.
+6. `make test` must be green before any change is called done.
+
+## Commands
+
+```
+make            # build build/cobolc (translator) and build/libcobolc.o (runtime)
+make test       # all tests in tests/ — must pass
+make pending    # tests for unbuilt milestones — expected to fail
+bin/c2cob -k foo.c -o foo    # compile one file, keep foo.ll + foo.cob for inspection
+make ouroboros T=tests/03_fib.c   # show the C that cobc generates from our COBOL
+```
+
+Toolchain: GnuCOBOL **3.x** (`cobc`), clang + `opt` (LLVM 18 tested). Ubuntu: `apt install gnucobol3 clang llvm`.
+Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a harmless
+`_FORTIFY_SOURCE redefined` warning that the scripts filter out.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `src/cobolc.cob` | The translator: reads `.ll`, writes `.cob`. One big program, paragraphs grouped by concern. |
+| `runtime/cobolc-abi.cpy` | **The ABI.** EXTERNAL memory and "registers" shared by every program. Change it and rebuild everything. |
+| `runtime/libcobolc.cob` | libc subset in COBOL: `printf`, `puts`, `putchar`, `malloc`, `mem*`, `str*`, `exit`, plus `cobolc_bitop`. |
+| `bin/c2cob` | Driver script for the whole pipeline. |
+| `tests/`, `tests/pending/` | Passing tests, and future milestones. |
+| `docs/DESIGN.md` | How C semantics are mapped onto COBOL. Read it before changing lowering. |
+| `docs/ROADMAP.md` | Milestones, with a concrete plan for each. |
+| `docs/LLVM-IR-PRIMER.md` | Just enough LLVM IR and C-toolchain background to work on this. |
+
+## Architecture in one screen
+
+- **Memory:** `CC-MEM`, a 4 MB `PIC X` EXTERNAL item. A C pointer is a byte offset (0 = NULL).
+  Globals start at 1024 and grow up, `malloc` bumps up from `CC-BRK`, and the stack grows down
+  from 4194304. Access goes through reference modification, `CC-MEM(addr + 1:len)`, which is 1-based, hence the `+ 1`.
+- **Values:** each SSA value is `V(n)` (BINARY-DOUBLE) in the function's LOCAL-STORAGE, kept in
+  **canonical signed form** for its LLVM type. Arithmetic goes through `TBIG` (`PIC S9(38) COMP-3`)
+  and is wrapped with `FUNCTION MOD(TBIG + 2**(w-1), 2**w) - 2**(w-1)`. Unsigned ops apply `MOD 2**w` on the fly.
+- **Functions:** one `RECURSIVE` program per C function, `PROGRAM-ID. CFN-nnnn AS "c_<name>"`.
+  Args arrive in `CC-ARG(i)` and the result goes in `CC-RET`. The frame saves `CC-SP` on entry and restores it on `ret`.
+  Linking uses `-fstatic-call`, so `CALL "c_fib"` is a direct C call.
+- **Control flow:** basic blocks become paragraphs `BB-<label>`, and `br` becomes `GO TO`. `switch` becomes `EVALUATE`.
+  Phi nodes are removed beforehand by `opt -passes=reg2mem`.
+- **Bitwise ops:** COBOL has none, so `cobolc_bitop` peels bits off with `MOD 2`. i1 logic and `xor x, -1` are inlined.
+
+## COBOL gotchas already paid for (add to this list)
+
+- Free format everywhere (`>>SOURCE FORMAT IS FREE`, `cobc -free`). Comments are `*>`.
+- **Reserved words bite:** `CH` is reserved (it was renamed `CHR`). Others to avoid include `DATA`,
+  `RESULT`, `VALUE`, `LENGTH`, `POINTER`, `ADDRESS` and `FUNCTION`. If `cobc` says
+  "unexpected <name>", suspect a reserved word.
+- `ED-NUM` writes `NUM-TXT`, and `RESOLVE-OPERAND` calls `ED-NUM`. **Resolve operands first, then format
+  numbers**, or your number text gets clobbered (this bit the GEP lowering once).
+- Every emitted statement ends with `.` **except** inside `EVALUATE` (`WHEN` lines), where a period
+  would end the sentence early.
+- A negative literal is fine in `MOVE -1 TO X` but is wrapped in parentheses inside expressions. That's why
+  `RESOLVE-OPERAND` returns both `OPX` (for MOVE) and `OPE` (for expressions).
+- Reference modification with length 0 is invalid, so guard `n > 0` before `CC-MEM(x:n)`.
+- `FUNCTION INTEGER` is floor (good for `ashr`), and `FUNCTION INTEGER-PART` truncates toward 0 (good for `sdiv`).
+  `FUNCTION REM` takes the sign of the dividend, like C's `%`.
+- clang on wasm32 emits `@__main_void = alias ...` for `main(void)`, which is skipped.
+- clang turns dense `switch`es into lookup tables (`@switch.table.*`). To test `EVALUATE`, give cases side effects.
+- Labels such as `._crit_edge` become paragraph `BB--_crit_edge`. That's legal and it's staying.
+
+## Style
+
+- COBOL keywords in UPPERCASE, and paragraph names that read like verbs (`DO-LOAD`, `EMIT-WRAP-TBIG`).
+- Keep emitted lines under about 200 chars (`E-LINE` is 256).
+- Error messages begin with `cobolc:` and say what to do next.
+- Write commit messages in a straight voice. The comedy lives in the code.

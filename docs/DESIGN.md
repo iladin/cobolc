@@ -1,0 +1,151 @@
+# COBOLC design: mapping C onto COBOL
+
+This document covers how each piece of C (via LLVM IR) is represented in COBOL, where the mapping is
+clean, and where it fights back. Read it before changing any lowering in `src/cobolc.cob`.
+
+## 1. Why go through LLVM IR, and why wasm32
+
+Clang resolves all of C's hard surface parts before we see anything: the preprocessor, typedefs, implicit
+promotions, struct syntax and most undefined behavior. What reaches us is about 60 typed, assembly-like
+instructions. We translate IR **text** to COBOL **text** (like `llvm-cbe`), not through a real LLVM backend,
+because real backends assume registers and machine instructions.
+
+`--target=wasm32` gives 32-bit pointers, little-endian layout, a trivial ABI and natural alignment.
+It also sets up wasi-libc as the route to a real libc (ROADMAP milestone 6).
+
+`opt -passes=reg2mem` demotes every phi node to an `alloca` plus loads and stores, so every basic block ends in a
+plain jump. That costs speed and buys simplicity, and speed was never on the table.
+
+## 2. Memory model
+
+C requires flat, byte-addressable memory where `&x` is a number. COBOL has named, typed fields.
+We bridge them by making one enormous field:
+
+```
+01 CC-HEAP EXTERNAL.
+   05 CC-MEM PIC X(4194304).
+```
+
+| Region | Addresses | Notes |
+|---|---|---|
+| NULL guard | 0 – 1023 | Address 0 is NULL. Nothing lives below 1024. |
+| Globals | 1024 ↑ | Laid out by the translator, initialized by `COBOLC-INIT`. |
+| Heap | `CC-BRK` ↑ | Bump allocator, 16-byte aligned, 8-byte size header per block. |
+| Stack | ↓ 4194304 | `alloca` subtracts from `CC-SP` and aligns down. |
+
+Loads and stores pun bytes and integers through REDEFINES:
+
+```cobol
+01 T32  USAGE BINARY-LONG SIGNED.
+01 T32B REDEFINES T32 PIC X(4).
+
+*> %v = load i32, ptr %p
+    MOVE CC-MEM(V(3) + 1:4) TO T32B.
+    MOVE T32 TO V(9).
+```
+
+`BINARY-LONG` and its relatives are native-endian, which is little-endian on x86/ARM and matches wasm32. If you ever run
+this on a big-endian mainframe, all byte-level punning (reading an `int` as `char`s) will flip.
+That would arguably be the most authentic configuration.
+
+## 3. Values and integer semantics
+
+Every SSA value `%x` becomes `V(n)` in the function's `LOCAL-STORAGE` (so recursion works), declared
+`BINARY-DOUBLE SIGNED OCCURS <count>`. The count is only known at the end of the function, which is
+why bodies are buffered. COBOL insists that you declare everything up front.
+
+**Canonical form:** a value is always held as the *signed* interpretation of its LLVM type. An i32
+holding `0xFFFFFFFF` is stored as -1, and `i1` is 0 or 1. LLVM integers have no signedness of their own, since the
+operation decides, so:
+
+| IR | COBOL |
+|---|---|
+| `add/sub/mul` | `COMPUTE TBIG = a op b`, then wrap |
+| wrap to width w | `COMPUTE V = FUNCTION MOD(TBIG + 2**(w-1), 2**w) - 2**(w-1)` |
+| `sdiv` | `FUNCTION INTEGER-PART(a / b)` (truncates toward zero, like C) |
+| `srem` | `FUNCTION REM(a, b)` (sign of dividend, like C) |
+| `udiv/urem` | the same, after `FUNCTION MOD(x, 2**w)` on both operands |
+| `shl` | `a * 2**b`, then wrap |
+| `ashr` | `FUNCTION INTEGER(a / 2**b)`, which is **floor**, so `-7 >> 1 == -4` |
+| `lshr` | `FUNCTION INTEGER(MOD(a, 2**w) / 2**b)` |
+| `icmp s*` | plain `IF a < b` |
+| `icmp u*` | `IF FUNCTION MOD(a, 2**w) < FUNCTION MOD(b, 2**w)` |
+| `zext` | `FUNCTION MOD(a, 2**from)` |
+| `sext` | no-op (already canonical), except from i1: 1 becomes -1 |
+| `trunc` | wrap to the target width |
+
+`TBIG` is `PIC S9(38) COMP-3`: 38 decimal digits, enough for an i64 × i64 (or `i64 << 63`) before
+wrapping. GnuCOBOL does intermediate arithmetic with arbitrary precision (GMP), so none of this
+overflows. COBOL's decimal heritage turns out to be very good at being wrong in exactly C's way on purpose.
+
+**Bitwise ops** have no COBOL equivalent. Options considered:
+GnuCOBOL's `CBL_AND`/`CBL_OR`/`CBL_XOR` (which work on byte buffers, not numbers), or arithmetic. We chose
+arithmetic: `cobolc_bitop` peels bits off with `MOD 2` and halving, and exits early once both operands are 0.
+Special cases inlined by the translator:
+- `and/or/xor i1` become `IF` statements.
+- `xor x, -1` (that is, `~x`) becomes `-1 - x`.
+
+## 4. Functions and the calling convention
+
+```
+PROGRAM-ID. CFN-0001 AS "c_fib" RECURSIVE.
+```
+
+- One RECURSIVE program per C function. The external name is `c_` + the C name (with `.` → `_`).
+- **ABI** (`runtime/cobolc-abi.cpy`): caller does `MOVE arg TO CC-ARG(i)`, `CALL "c_f"`,
+  `MOVE CC-RET TO V(k)`. The callee copies `CC-ARG` into its own `V(...)` first thing. That makes these "registers",
+  invented in COBOL.
+- Frame: `FRAME-SP` (LOCAL-STORAGE) saves `CC-SP` on entry, and `ret` restores it, which pops every
+  `alloca` of the call at once.
+- `cobc -fstatic-call` makes literal `CALL`s direct C calls, so no dynamic loader is involved.
+- Calls to external functions (`printf`) resolve to `c_printf` in `libcobolc`. Variadic *calls* need
+  nothing special: the extra args just occupy more `CC-ARG` slots. Variadic *definitions* (`va_arg`)
+  are a ROADMAP item.
+
+## 5. Control flow
+
+| IR | COBOL |
+|---|---|
+| basic block `7:` | paragraph `BB-7.` |
+| entry block | paragraph `BB-ENTRY.` (LLVM forbids branching to it) |
+| `br label %7` | `GO TO BB-7.` |
+| `br i1 %c, label %a, label %b` | `IF V(c) NOT = 0 GO TO BB-a ELSE GO TO BB-b END-IF.` |
+| `switch` | `EVALUATE v WHEN 1 GO TO ... WHEN OTHER GO TO ... END-EVALUATE.` |
+| `ret` | `MOVE v TO CC-RET. MOVE FRAME-SP TO CC-SP. GOBACK.` |
+| `unreachable` | display a message, `RETURN-CODE 134`, `STOP RUN` |
+
+LLVM's unstructured CFG maps onto `GO TO` with zero impedance. Dijkstra would weep.
+
+## 6. Globals
+
+The translator lays globals out from address 1024 as it reads them (LLVM prints all globals before
+functions) and records `@name → address` in the symbol table. Their initializers become `MOVE`s in
+`COBOLC-INIT`, called before `main`:
+
+- `c"Hello\0A\00"` becomes `MOVE X"48656C6C6F0A00" TO CC-MEM(1025:7).` (in 32-byte chunks)
+- scalars and `[T a, T b, ...]` arrays are punned in through `T8/T16/T32/T64`
+- `zeroinitializer`: no code needed, since `CC-MEM` starts as LOW-VALUES
+- `ptr @other` is the other global's address, so it must already be defined (forward refs → FATAL)
+
+## 7. Output file shape
+
+```
+COBOLC-START     entry: zero memory, set CC-SP, CALL init, CALL "c_main", RETURN-CODE = CC-RET
+CFN-0001..n      one per C function
+COBOLC-INIT      global initializers, then sets CC-BRK past the globals
+```
+
+The result is linked with `build/libcobolc.o`.
+
+## 8. Where it breaks (and the plan): see ROADMAP.md
+
+The short list: structs (type layout), function pointers (need integer function IDs), floats
+(`FLOAT-LONG` plus bit-casting), `va_arg`, `setjmp/longjmp`, threads and atomics, and inline asm. The last three
+are out of scope forever. Probably.
+
+## 9. Performance
+
+There's no performance to speak of. Each `i32` add is a GMP-backed decimal computation and a modulus. Each `&` is
+a loop of up to 32 divisions. Measured: `fib(25)` takes 0.58 s through COBOL vs 0.002 s native (~300×). Optimizing it would be a valid project
+(peepholes: skip the wrap when `nsw` guarantees no overflow? use `COMP-5` arithmetic with
+`binary-truncate: no`?), but measure first and keep it correct.

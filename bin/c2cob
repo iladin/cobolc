@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# c2cob -- compile C to a native executable, by way of COBOL.
+#
+#   C --clang--> LLVM IR --opt--> LLVM IR --cobolc--> COBOL --cobc--> C --cc--> a.out
+#
+# usage: c2cob [-k] file.c [-o output]
+#   -k   keep intermediates (file.ll, file.cob) next to the output
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+KEEP=0
+if [[ "${1:-}" == "-k" ]]; then KEEP=1; shift; fi
+SRC="${1:?usage: c2cob [-k] file.c [-o output]}"
+shift
+OUT="${SRC%.c}"
+if [[ "${1:-}" == "-o" ]]; then OUT="$2"; fi
+
+CLANG="${CLANG:-clang}"
+OPT="${OPT:-opt}"
+COBC="${COBC:-cobc}"
+
+[[ -x "$ROOT/build/cobolc" && -f "$ROOT/build/libcobolc.o" ]] || make -s -C "$ROOT" all
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+base="$(basename "${SRC%.c}")"
+
+# 1. C -> LLVM IR. wasm32: 32-bit pointers, little-endian, trivial ABI.
+#    No vectorizing/unrolling: COBOL has enough problems.
+"$CLANG" --target=wasm32 -O1 -fno-vectorize -fno-slp-vectorize -fno-unroll-loops \
+    -S -emit-llvm "$SRC" -o "$WORK/$base.raw.ll"
+
+# 2. Demote phi nodes to memory so every block ends in a plain GO TO.
+"$OPT" -passes=reg2mem -S "$WORK/$base.raw.ll" -o "$WORK/$base.ll"
+
+# 3. LLVM IR -> COBOL, by a program written in COBOL.
+"$ROOT/build/cobolc" "$WORK/$base.ll" "$WORK/$base.cob"
+
+# 4. COBOL -> C -> machine code. The ouroboros closes.
+"$COBC" -x -free -fstatic-call -I "$ROOT/runtime" -o "$OUT" \
+    "$WORK/$base.cob" "$ROOT/build/libcobolc.o" 2> "$WORK/cobc.err" || {
+    grep -v -e '_FORTIFY_SOURCE' -e 'location of the previous definition' "$WORK/cobc.err" >&2
+    exit 1
+}
+
+if [[ $KEEP == 1 ]]; then
+    cp "$WORK/$base.ll" "$WORK/$base.cob" "$(dirname "$OUT")/"
+fi

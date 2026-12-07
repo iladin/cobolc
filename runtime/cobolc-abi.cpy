@@ -1,0 +1,46 @@
+*> =================================================================
+*> cobolc-abi.cpy -- THE CALLING CONVENTION
+*>
+*> Every program in a cobolc build (generated functions, the start-up
+*> driver, the runtime library) COPYs this book. The EXTERNAL items are
+*> shared by name across all programs, so together they form the
+*> machine that C thinks it is running on:
+*>
+*>   CC-MEM   flat, byte-addressable memory. C pointers are offsets
+*>            into it (0 = NULL, globals from 1024 up, stack grows
+*>            down from the top, malloc bumps up from CC-BRK).
+*>   CC-SP    the stack pointer.
+*>   CC-BRK   the heap break (next byte malloc will hand out).
+*>   CC-RET   the return-value "register".
+*>   CC-ARG   the argument "registers". Callee copies them into its
+*>            LOCAL-STORAGE on entry, before doing anything else.
+*>
+*> We invented registers. In COBOL. On purpose.
+*>
+*> Change anything here and you must rebuild EVERYTHING: GnuCOBOL
+*> checks that EXTERNAL items agree in size at run time.
+*> =================================================================
+ 01 CC-HEAP EXTERNAL.
+    05 CC-MEM                PIC X(4194304).
+ 01 CC-REGS EXTERNAL.
+    05 CC-SP                 USAGE BINARY-DOUBLE SIGNED.
+    05 CC-BRK                USAGE BINARY-DOUBLE SIGNED.
+    05 CC-RET                USAGE BINARY-DOUBLE SIGNED.
+    05 CC-ARG                USAGE BINARY-DOUBLE SIGNED OCCURS 32.
+*> --- scratch "registers" for punning bytes <-> integers ---------
+ 01 T8                       USAGE BINARY-CHAR SIGNED.
+ 01 T8B  REDEFINES T8        PIC X(1).
+ 01 T16                      USAGE BINARY-SHORT SIGNED.
+ 01 T16B REDEFINES T16       PIC X(2).
+ 01 T32                      USAGE BINARY-LONG SIGNED.
+ 01 T32B REDEFINES T32       PIC X(4).
+ 01 T64                      USAGE BINARY-DOUBLE SIGNED.
+ 01 T64B REDEFINES T64       PIC X(8).
+*> 38 decimal digits: wide enough for an i64 * i64 before wrapping.
+ 01 TBIG                     PIC S9(38) USAGE COMP-3.
+*> --- operands for cobolc_bitop (AND/OR/XOR, done with arithmetic) -
+ 01 BOP-OP                   PIC X.
+ 01 BOP-A                    USAGE BINARY-DOUBLE SIGNED.
+ 01 BOP-B                    USAGE BINARY-DOUBLE SIGNED.
+ 01 BOP-W                    USAGE BINARY-LONG SIGNED.
+ 01 BOP-R                    USAGE BINARY-DOUBLE SIGNED.
