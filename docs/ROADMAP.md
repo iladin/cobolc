@@ -14,10 +14,10 @@ A milestone is **done** when its test in `tests/pending/` passes and is moved to
 | 5 | Function pointers, callbacks, vtables | ✅ | `15_funcptr`, `16_callbacks` |
 | 7 | Floats: IEEE 754 softfloat in COBOL, bit-exact vs x86 | ✅ | `17_float`, `18_float_exact` |
 | 8 | Defining variadic functions (`va_arg`, `va_copy`, `va_list` forwarding) | ✅ | `19_varargs`, `20_varargs_mixed` |
-| 6 | **Real libc via wasi-libc** (the punchline) | ⬜ next | `pending/30_wasi_hello` |
-| 9 | Stretch: Lua or a tiny Forth running on COBOL | ⬜ | — |
+| 6 | **Real libc via wasi-libc**: musl's printf/malloc/qsort, compiled to COBOL | ✅ | `wasi/01_hello`, `wasi/02_libc_tour` |
+| 9 | **Stretch: Lua or a tiny Forth running on COBOL** | ⬜ next | — |
 
-(Numbers follow the original plan. Order of work: 6 → 9, because wasi-libc needs
+(Numbers follow the original plan. Order of work: 9 (everything else is done), because wasi-libc needs
 structs, function pointers, floats in printf, and va_arg.)
 
 ---
@@ -93,27 +93,46 @@ the *caller's* half to the backend. That's us. So:
 - `20_varargs_mixed` is differential against native gcc: mixed types, `va_copy`, `va_list` forwarding,
   a variadic call through a pointer, and a hand-written printf.
 
-## 6. Real libc via wasi-libc
+## 6. Real libc via wasi-libc ✅ (done, notes for posterity)
 
-The punchline: `#include <stdio.h>`, a real `printf`, and the whole libc compiled through cobolc into COBOL.
+`#include <stdio.h>`, and musl's own `printf` formats your floats, in C compiled to COBOL, then calls
+`fd_write`, which is COBOL. `make wasi-libc` builds it once, then `bin/c2cob --wasi` or `make test-wasi`.
 
-1. Get a wasi-sysroot (the `wasi-sdk` release tarball contains `share/wasi-sysroot`, or build
-   `github.com/WebAssembly/wasi-libc`). `bin/c2cob` grows a `--sysroot` flag:
-   `clang --target=wasm32-wasi --sysroot=$SYSROOT ...`.
-2. Compile the libc *sources* to `.ll`, not the prebuilt `.a`, which is wasm bytecode. Building wasi-libc with
-   `-emit-llvm` / `-flto` keeps LLVM bitcode. `llvm-link` merges the bitcode, and `llvm-dis` turns it into `.ll`.
-   Then run `opt -passes=internalize,globaldce` with only `main` exported, so dead libc code disappears.
-3. Implement the **WASI imports** in COBOL (`libcobolc` gets a `wasi` section). Minimal set:
-   - `fd_write(fd, iovs, iovs_len, nwritten)`: walk the iovec array in `CC-MEM` and emit the bytes.
-   - `proc_exit(code)`: `STOP RUN`.
-   - `fd_close`, `fd_seek`, `fd_fdstat_get`: return success or EBADF.
-   - Later: `args_sizes_get`/`args_get`, `environ_*`, `clock_time_get`, `fd_read`.
-   Imports appear in IR as `declare ... @__imported_wasi_snapshot_preview1_fd_write(...)` with
-   `wasm-import-name` attributes. Map those names to `c_...` programs.
-4. Expect wasi-libc to need everything above: structs (FILE), function pointers (stdio vtables),
-   floats (printf `%f`) and va_arg. That's why this milestone is scheduled last.
-5. Output: switch the byte emitter from `DISPLAY ... WITH NO ADVANCING` to a LINE SEQUENTIAL or byte-stream
-   file on `/dev/stdout` if buffering or newlines misbehave.
+**Pipeline:** `tools/build-wasi-libc.sh` builds wasi-libc (pinned commit) with full LTO, so every object is
+LLVM bitcode, and `llvm-link`s it into `build/wasi/libc.bc`. Per program: `llvm-link` program + libc, then
+`opt internalize,globaldce` (keep `main`, `exit`), then `reg2mem`, then cobolc. Hello world pulls in 72 libc
+functions: 17,934 lines of IR → 31,436 lines of COBOL. It runs in 11 ms.
+
+**What libc-scale IR needed** (each found by running it, then fixing):
+- **Constant expressions everywhere**: `icmp ult (ptr @__heap_end, ptr @__heap_base)`,
+  `sub (i32 ptrtoint (...), ...)`. COBOL can't recurse, so `FOLD-CONST-EXPRS` rewrites the line text:
+  find the innermost foldable `( )`, evaluate it, splice in the number, repeat.
+- **Linker duties**: `external`/`extern_weak` globals get zeroed storage. Linker symbols get addresses from
+  our memory map (`__heap_base` = after globals, `__heap_end` = 3 MB, `__stack_high` = 4 MB).
+  `alias` (musl's `weak_alias`, everywhere) resolves to the target function or address.
+  `llvm.global_ctors` run in `COBOLC-INIT`, before `main`. The driver calls `exit()` so stdio flushes.
+- **Names**: GnuCOBOL caps external names at 31 characters, and libc doesn't care. `MANGLE` turns
+  `__imported_wasi_snapshot_preview1_fd_write` into `wasi_fd_write`, and other long names into `c_<20 chars>_<hash>`.
+- **Wider integers**: clang emits `i65` for 64-bit multiply-overflow checks. SSA slots are now
+  `PIC S9(38) COMP-3`, so any `iN` up to `i120` works (wrap, compare, 16-byte loads/stores).
+  Bitwise ops and shifts above 64 bits → FATAL, and a TBIG overflow is a runtime error, never silent.
+- **First-class `{T, i1}` aggregates** (overflow intrinsics, `cmpxchg`) live in companion slots
+  `%v`, `%v#1`. `extractvalue` reads them, and spilled loads/stores go field by field.
+- **Atomics** (`load atomic`, `cmpxchg`, `fence`): one thread, so they're ordinary memory ops.
+- **Intrinsics**: `*.with.overflow`, `*.sat`, `fshl/fshr`, `bswap` (`FUNCTION REVERSE` on the bytes),
+  `ctlz/cttz/ctpop`, `ptrmask`, `threadlocal.address`, `wasm.memory.size/grow`, and `trap`.
+- **Inline asm**: exactly one idiom, `global.get __stack_pointer`, is `CC-SP`. Anything else → FATAL.
+- **WASI imports** in COBOL (`runtime/wasi.cob`): `fd_write` (stdout/stderr via `DISPLAY`), `fd_read` (EOF),
+  `fd_fdstat_get` (fds 0-2 are ttys), `fd_seek/close`, `prestat` (no filesystem), `environ_*`, `args_*`,
+  `random_get`, `clock_time_get`, `poll_oneoff` (ENOSYS), and `proc_exit` (`STOP RUN`).
+- **A real float bug, found by libc**: LLVM prints a double in decimal (`9.995000e+01`) whenever that
+  *round-trips*, and that does not make it exact. GnuCOBOL's decimal→float conversion was 1 ULP off,
+  musl's `frexp(99.95)` inherited it, and `printf("%.1f", 99.95)` printed `99.9`. Decimal constants
+  are now converted with integers (and a small bignum for extreme exponents), correctly rounded.
+  `21_float_consts` checks them bit for bit.
+
+**Still not done:** reading stdin (always EOF), files (no preopens), the `long double` printf variant
+(`%Lf`, needs 128-bit floats beyond 38 digits), `setjmp/longjmp`, and threads.
 
 ## 9. Stretch: something absurd
 
@@ -127,7 +146,5 @@ The punchline: `#include <stdio.h>`, a real `printf`, and the whole libc compile
 
 - `alloca` inside loops leaks stack until return (clang puts static allocas in the entry block, so this is rare).
 - Tokens over 2048 chars (huge string literals) get truncated. Lines over 4096 chars too.
-- Constant GEPs *nested* in constant GEPs, and other constant expressions (`ptrtoint (ptr @x to i32)`,
-  `add (...)`) → FATAL. Single-level constant GEPs work.
 - `i128` and odd widths (`i24`, `i48`) → FATAL.
 - Wrapping is emitted even when `nsw`/`nuw` makes it provably unnecessary. That's a peephole opportunity.

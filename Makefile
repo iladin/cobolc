@@ -2,12 +2,22 @@
 COBC     ?= cobc
 CFLAGS_C := -free -fstatic-call -I runtime
 
-all: build/cobolc build/libcobolc.o build/softfloat.o
+all: build/cobolc build/libcobolc.o build/softfloat.o build/core.o build/wasi.o
 
 build/cobolc: src/cobolc.cob
 	@mkdir -p build
 	$(COBC) -x -free -o $@ $< 2>&1 | grep -v -e _FORTIFY_SOURCE -e 'previous definition' || true
 	@test -x $@
+
+build/core.o: runtime/core.cob runtime/cobolc-abi.cpy runtime/cobolc-fop.cpy
+	@mkdir -p build
+	$(COBC) -c $(CFLAGS_C) -o $@ $< 2>&1 | grep -v -e _FORTIFY_SOURCE -e 'previous definition' || true
+	@test -f $@
+
+build/wasi.o: runtime/wasi.cob runtime/cobolc-abi.cpy runtime/cobolc-fop.cpy
+	@mkdir -p build
+	$(COBC) -c $(CFLAGS_C) -o $@ $< 2>&1 | grep -v -e _FORTIFY_SOURCE -e 'previous definition' || true
+	@test -f $@
 
 build/softfloat.o: runtime/softfloat.cob runtime/cobolc-fop.cpy
 	@mkdir -p build
@@ -32,10 +42,20 @@ ouroboros: all
 	@echo "C out: build/ouroboros/$(notdir $(T:.c=)).c ($$(cat build/ouroboros/$(notdir $(T:.c=))*.c* | wc -l) lines)"
 
 clean:
-	rm -rf build tests/*.out.actual tests/pending/*.out.actual
+	rm -rf build tests/*.out.actual tests/pending/*.out.actual tests/wasi/*.out.actual
+
+# The real C library (wasi-libc / musl), built as LLVM bitcode. Once.
+wasi-libc: build/wasi/libc.bc
+
+build/wasi/libc.bc:
+	tools/build-wasi-libc.sh
+
+# Programs that #include <stdio.h> and use the real printf, malloc, qsort...
+test-wasi: all build/wasi/libc.bc
+	@tests/run.sh tests/wasi
 
 # Tests for milestones not built yet. Turning these green IS the roadmap.
 pending: all
 	@tests/run.sh tests/pending
 
-.PHONY: all test clean ouroboros pending
+.PHONY: all test clean ouroboros pending wasi-libc test-wasi

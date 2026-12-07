@@ -1,0 +1,8 @@
+[42] [   42] [42   |] [-0042] [bee] [010] [+7] [-9000000000]
+[3.141593] [0.667] [6.022141e+23] [3.33e-01] [0.0001] [1e+20] [100] [   -1.5000]
+[COBOL] [     right] [left      |] [tru] [Z] [%]
+snprintf: "PIC-0009-100.0" (14)
+GO IF RUN MOVE STOP ALTER COMPUTE PERFORM
+sum of squares 1..100 = 338350 (cap 128)
+strtol=32767 strtod=-1.25 rest="xyz" atoi=-77
+IDENTIFICATION DIVISION | 23 | DENTIFICATION DIVISION | 1

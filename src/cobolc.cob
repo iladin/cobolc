@@ -39,7 +39,7 @@ FILE-CONTROL.
 DATA DIVISION.
 FILE SECTION.
 FD IR-FILE.
-01 IR-REC                PIC X(4096).
+01 IR-REC                PIC X(16384).
 FD COB-FILE.
 01 COB-REC               PIC X(256).
 
@@ -50,7 +50,7 @@ WORKING-STORAGE SECTION.
 01 WS-IN-STAT            PIC XX.
 01 WS-OUT-STAT           PIC XX.
 01 WS-EOF                PIC X VALUE "N".
-01 LN                    PIC X(4096).
+01 LN                    PIC X(16384).
 01 LN-LEN                BINARY-LONG.
 01 LINE-NO               BINARY-LONG VALUE 0.
 01 LINE-NO-ED            PIC Z(8)9.
@@ -58,9 +58,9 @@ WORKING-STORAGE SECTION.
 
 *> ---------------------------------------------------------- tokenizer
 01 TOK-TABLE.
-   05 TOK                PIC X(2048) OCCURS 64.
+   05 TOK                PIC X(8192) OCCURS 64.
 01 TOK-N                 BINARY-LONG.
-01 TB                    PIC X(2048).
+01 TB                    PIC X(8192).
 01 TB-LEN                BINARY-LONG.
 01 CI                    BINARY-LONG.
 01 DEPTH                 BINARY-LONG.
@@ -102,7 +102,7 @@ WORKING-STORAGE SECTION.
 01 FN-COUNT              BINARY-LONG VALUE 0.
 01 FN-COUNT-ED           PIC 9(4).
 01 FN-NAME               PIC X(128).
-01 FN-SIG                PIC X(2048).
+01 FN-SIG                PIC X(8192).
 01 V-COUNT               BINARY-LONG VALUE 0.
 01 GLOBAL-BRK            BINARY-DOUBLE SIGNED VALUE 1024.
 
@@ -115,6 +115,7 @@ WORKING-STORAGE SECTION.
       10 FN-T-NAME       PIC X(128).
       10 FN-T-TAKEN      PIC X.
       10 FN-T-DEF        PIC X.
+      10 FN-T-ALIAS      BINARY-LONG.
 01 FN-T-N                BINARY-LONG VALUE 0.
 01 FN-T-IDX              BINARY-LONG.
 01 FF-I                  BINARY-LONG.
@@ -138,7 +139,7 @@ WORKING-STORAGE SECTION.
 01 OP                    PIC X(64).
 01 P                     BINARY-LONG.
 01 ARG-TABLE.
-   05 A                  PIC X(2048) OCCURS 64.
+   05 A                  PIC X(8192) OCCURS 64.
 01 AN                    BINARY-LONG.
 01 K                     BINARY-LONG.
 01 K2                    BINARY-LONG.
@@ -146,14 +147,14 @@ WORKING-STORAGE SECTION.
 01 PP                    BINARY-LONG.
 
 *> ------------------------------------------- call / param arg splitter
-01 PARGS                 PIC X(2048).
+01 PARGS                 PIC X(8192).
 01 PARGS-LEN             BINARY-LONG.
-01 PIECE                 PIC X(2048).
+01 PIECE                 PIC X(8192).
 01 PIECE-LEN             BINARY-LONG.
 01 SPLIT-TABLE.
    05 SPLIT-VAL          PIC X(256)  OCCURS 128.
    05 SPLIT-TY           PIC X(256)  OCCURS 128.
-   05 SPLIT-FULL         PIC X(2048) OCCURS 128.
+   05 SPLIT-FULL         PIC X(8192) OCCURS 128.
 01 SPLIT-N               BINARY-LONG.
 01 SJ                    BINARY-LONG.
 01 PF-K                  BINARY-LONG.
@@ -180,7 +181,7 @@ WORKING-STORAGE SECTION.
 01 SF                    BINARY-LONG.
 01 FS-NAME               PIC X(256).
 01 FS-IDX                BINARY-LONG.
-01 RS-BODY               PIC X(2048).
+01 RS-BODY               PIC X(8192).
 01 RS-LEN                BINARY-LONG.
 01 RS-PROGRESS           PIC X.
 01 SA-TY                 PIC X(256).
@@ -222,12 +223,148 @@ WORKING-STORAGE SECTION.
 01 XF64B REDEFINES XF64  PIC X(8).
 01 XI64                  USAGE BINARY-DOUBLE SIGNED.
 01 XI64B REDEFINES XI64  PIC X(8).
+*> exact decimal -> double (LLVM prints "9.995000e+01" whenever that
+*> round-trips, which does NOT mean it is exact; and GnuCOBOL's own
+*> decimal->float conversion is 1 ULP off. So: integers.)
+01 TP2-TABLE.
+   05 TP2                PIC S9(38) COMP-3 OCCURS 127.
+01 DC-D                  PIC S9(38) COMP-3.
+01 DC-P5                 PIC S9(38) COMP-3.
+01 DC-N                  PIC S9(38) COMP-3.
+01 DC-R                  PIC S9(38) COMP-3.
+01 DC-M                  PIC S9(38) COMP-3.
+01 DC-Q                  PIC S9(38) COMP-3.
+01 DC-X                  PIC S9(38) COMP-3.
+01 DC-HALF               PIC S9(38) COMP-3.
+01 DC-EF                 PIC S9(38) COMP-3.
+01 DC-FR                 PIC S9(38) COMP-3.
+01 DC-E                  BINARY-LONG.
+01 DC-K                  BINARY-LONG.
+01 DC-FD                 BINARY-LONG.
+01 DC-EPOS               BINARY-LONG.
+01 DC-I                  BINARY-LONG.
+01 DC-S                  BINARY-LONG.
+01 DC-SH                 BINARY-LONG.
+01 DC-BL                 BINARY-LONG.
+01 DC-TOP                BINARY-LONG.
+01 DC-QE                 BINARY-LONG.
+01 DC-LO                 BINARY-LONG.
+01 DC-HI                 BINARY-LONG.
+01 DC-MID                BINARY-LONG.
+01 DC-STICKY             PIC X.
+01 DC-SEEN-DOT           PIC X.
+*> tiny bignum for the out-of-range path: two numbers, base 10^9 limbs
+01 BN-TABLE.
+   05 BN-NUM OCCURS 2.
+      10 BN-LEN          BINARY-LONG.
+      10 BN-LIMB         PIC S9(18) COMP-3 OCCURS 64.
+01 BN-W                  BINARY-LONG.
+01 BN-K                  PIC S9(18) COMP-3.
+01 BN-N                  BINARY-LONG.
+01 BN-I                  BINARY-LONG.
+01 BN-T                  PIC S9(38) COMP-3.
+01 BN-CARRY              PIC S9(38) COMP-3.
+01 BN-X                  PIC S9(38) COMP-3.
+01 BN-C                  BINARY-LONG.
+01 CM-M                  PIC S9(38) COMP-3.
+01 CM-E                  BINARY-LONG.
+01 CM-RES                BINARY-LONG.
+01 BS-LO                 PIC S9(38) COMP-3.
+01 BS-HI                 PIC S9(38) COMP-3.
+01 BS-MID                PIC S9(38) COMP-3.
+01 BS-B                  PIC S9(38) COMP-3.
 01 FO-OP                 PIC X(3).
 01 FO-PRED               PIC X(3).
 01 FO-A                  PIC X(64).
 01 FO-B                  PIC X(64).
 01 FO-W                  BINARY-LONG.
 01 FO-W2                 BINARY-LONG.
+
+*> ---------------------------------------------- wide ints (i65..i120)
+01 TW-BIG                PIC S9(38) COMP-3.
+01 TW-ED                 PIC -(38)9.
+01 TW-I                  BINARY-LONG.
+01 TW-N                  BINARY-LONG.
+01 PN1                   PIC X(8).
+01 PN2                   PIC X(8).
+01 PSZ                   PIC X(8).
+
+*> ------------------------------------- constant-expression folding
+*> clang nests constant expressions inside operands:
+*>   br i1 icmp ult (ptr @__heap_end, ptr @__heap_base), ...
+*>   store i32 sub (i32 ptrtoint (ptr @a to i32), i32 ptrtoint (...)), ...
+*> No recursion in COBOL, so: find the INNERMOST foldable "( ... )",
+*> evaluate it, splice the number into the line, repeat until none left.
+01 CX-DONE               PIC X.
+01 CX-FOUND              PIC X.
+01 CX-STK-TABLE.
+   05 CX-STK             BINARY-LONG OCCURS 128.
+01 CX-SP                 BINARY-LONG.
+01 CX-Q                  PIC X.
+01 CX-LP                 BINARY-LONG.
+01 CX-RP                 BINARY-LONG.
+01 CX-START              BINARY-LONG.
+01 CX-WS                 BINARY-LONG.
+01 CX-WE                 BINARY-LONG.
+01 CX-WORD               PIC X(64).
+01 CX-OPW                PIC X(64).
+01 CX-PRED               PIC X(8).
+01 CX-TRIES              BINARY-LONG.
+01 CX-C                  PIC X(8192).
+01 CX-CLEN               BINARY-LONG.
+01 CX-TO                 BINARY-LONG.
+01 CX-T1                 PIC X(256).
+01 CX-T2                 PIC X(256).
+01 CX-V1                 PIC S9(38) COMP-3.
+01 CX-V2                 PIC S9(38) COMP-3.
+01 CX-R                  PIC S9(38) COMP-3.
+01 CX-VAL                PIC S9(38) COMP-3.
+01 CX-FULL               PIC S9(38) COMP-3.
+01 CX-HALF               PIC S9(38) COMP-3.
+01 CX-B1                 PIC S9(38) COMP-3.
+01 CX-B2                 PIC S9(38) COMP-3.
+01 CX-PLACE              PIC S9(38) COMP-3.
+01 CX-I                  BINARY-LONG.
+01 CX-TAIL               PIC X(16384).
+01 CX-PTR                BINARY-LONG.
+
+*> --------------------------------------------- constructors, linker
+01 CT-TABLE.
+   05 CT-ENTRY OCCURS 64.
+      10 CT-PRIO         BINARY-LONG.
+      10 CT-NAME         PIC X(128).
+01 CT-N                  BINARY-LONG VALUE 0.
+01 CT-I                  BINARY-LONG.
+01 CT-J                  BINARY-LONG.
+01 CT-TMP-P              BINARY-LONG.
+01 CT-TMP-N              PIC X(128).
+01 G-EXT                 PIC X.
+01 HEAP-BASE             BINARY-DOUBLE SIGNED.
+*> C name -> external program name (GnuCOBOL allows 31 characters)
+01 MG-IN                 PIC X(128).
+01 AG-S                  BINARY-LONG.
+*> @a = alias ..., ptr @b   (musl's weak_alias(), everywhere)
+01 AL-TABLE.
+   05 AL-ENTRY OCCURS 1024.
+      10 AL-NAME         PIC X(128).
+      10 AL-TGT          PIC X(128).
+      10 AL-DONE         PIC X.
+01 AL-N                  BINARY-LONG VALUE 0.
+01 AL-I                  BINARY-LONG.
+01 AL-PROGRESS           PIC X.
+01 AL-HOPS               BINARY-LONG.
+01 AG-F                  BINARY-LONG.
+01 AG-NF                 BINARY-LONG.
+01 AG-ADDR               PIC X(64).
+01 AG-VAL                PIC X(128).
+01 AG-SLOT               PIC X(64).
+01 AG-OFF-TXT            PIC X(32).
+01 MG-T                  PIC X(128).
+01 MG-OUT                PIC X(64).
+01 MG-L                  BINARY-LONG.
+01 MG-I                  BINARY-LONG.
+01 MG-H                  BINARY-DOUBLE SIGNED.
+01 MG-HEX                PIC X(8).
 01 BV-ANY                PIC X.
 01 BV-SAVE               PIC X(64).
 01 BV-POS                BINARY-LONG.
@@ -243,16 +380,16 @@ WORKING-STORAGE SECTION.
 *> SPLIT-ARGS's results are often still being iterated when a struct
 *> gets registered or a constant GEP gets folded, so those use SPLIT2.
 *> No recursion, no locals: every routine needs its own scratch.
-01 S2-SRC                PIC X(2048).
+01 S2-SRC                PIC X(8192).
 01 S2-LEN                BINARY-LONG.
 01 S2-CI                 BINARY-LONG.
 01 S2-DEPTH              BINARY-LONG.
 01 S2-Q                  PIC X.
 01 S2-CH                 PIC X.
-01 S2-PIECE              PIC X(2048).
+01 S2-PIECE              PIC X(8192).
 01 S2-PL                 BINARY-LONG.
 01 S2-TABLE.
-   05 S2-ITEM            PIC X(2048) OCCURS 128.
+   05 S2-ITEM            PIC X(8192) OCCURS 128.
 01 S2-N                  BINARY-LONG.
 
 *> --------------------------------------- constant-expression GEP fold
@@ -270,32 +407,32 @@ WORKING-STORAGE SECTION.
 01 LW-L                  BINARY-LONG.
 01 NG-I                  BINARY-LONG.
 01 NG-J                  BINARY-LONG.
-01 NG-TMP                PIC X(4096).
+01 NG-TMP                PIC X(16384).
 01 CL-SI                 BINARY-LONG.
 
 *> ------------------------------------- aggregate initializer work stack
 *> Nested constants ({ %struct.p { i32 1, i32 2 }, [2 x i8] c"hi" })
 *> are walked with an explicit stack, for the same no-recursion reason.
 01 WK-STACK.
-   05 WK-ENTRY OCCURS 1024.
+   05 WK-ENTRY OCCURS 256.
       10 WK-TY           PIC X(256).
-      10 WK-INIT         PIC X(2048).
+      10 WK-INIT         PIC X(8192).
       10 WK-ADDR         BINARY-DOUBLE SIGNED.
 01 WK-N                  BINARY-LONG.
 01 WK-TY1                PIC X(256).
-01 WK-INIT1              PIC X(2048).
+01 WK-INIT1              PIC X(8192).
 01 WK-ADDR1              BINARY-DOUBLE SIGNED.
 01 WK-ETY                PIC X(256).
 01 WK-ESIZE              BINARY-DOUBLE SIGNED.
 01 WK-SIDX               BINARY-LONG.
-01 WK-VAL                PIC X(2048).
+01 WK-VAL                PIC X(8192).
 01 WK-FADDR              BINARY-DOUBLE SIGNED.
 01 PR-CI                 BINARY-LONG.
 01 PR-DEPTH              BINARY-LONG.
 01 PR-LEN                BINARY-LONG.
 
 *> ----------------------------------------------------------- operands
-01 OPND                  PIC X(2048).
+01 OPND                  PIC X(8192).
 01 OPX                   PIC X(64).
 01 OPE                   PIC X(64).
 01 X1                    PIC X(64).
@@ -311,7 +448,7 @@ WORKING-STORAGE SECTION.
 01 AL-TXT                PIC X(32).
 01 PARA                  PIC X(80).
 01 PARA2                 PIC X(80).
-01 PR-IN                 PIC X(2048).
+01 PR-IN                 PIC X(8192).
 01 EXPR                  PIC X(1024).
 01 EXPR-PTR              BINARY-LONG.
 01 COP                   PIC X(8).
@@ -335,7 +472,7 @@ WORKING-STORAGE SECTION.
 
 *> ------------------------------------------------------------ globals
 01 G-TY                  PIC X(256).
-01 G-INIT                PIC X(2048).
+01 G-INIT                PIC X(8192).
 01 G-ADDR                BINARY-DOUBLE SIGNED.
 01 G-SKIP                PIC X.
 01 G-OFF                 BINARY-DOUBLE SIGNED.
@@ -351,6 +488,10 @@ WORKING-STORAGE SECTION.
 PROCEDURE DIVISION.
 *> =====================================================================
 MAIN-LINE.
+    MOVE 1 TO TP2(1)
+    PERFORM VARYING DC-I FROM 2 BY 1 UNTIL DC-I > 127
+        COMPUTE TP2(DC-I) = TP2(DC-I - 1) + TP2(DC-I - 1)
+    END-PERFORM
     ACCEPT WS-IN-NAME FROM ARGUMENT-VALUE
     ACCEPT WS-OUT-NAME FROM ARGUMENT-VALUE
     IF WS-IN-NAME = SPACES OR WS-OUT-NAME = SPACES
@@ -369,6 +510,8 @@ MAIN-LINE.
     *> Reading a file twice to resolve forward references: COBOL has been
     *> doing this since before linkers were cool.
     PERFORM SCAN-FUNCTIONS
+    PERFORM PATCH-LINKER-SYMBOLS
+    PERFORM RESOLVE-ALIASES
     CLOSE IR-FILE
     OPEN INPUT IR-FILE
     MOVE "N" TO WS-EOF
@@ -435,6 +578,7 @@ REGISTER-FUNCTION.
             MOVE SPACES TO FN-T-NAME(FN-T-N)
             MOVE TOK(K)(2:PP - 1) TO FN-T-NAME(FN-T-N)
             MOVE "N" TO FN-T-TAKEN(FN-T-N)
+            MOVE 0 TO FN-T-ALIAS(FN-T-N)
             IF LN(1:7) = "define "
                 MOVE "Y" TO FN-T-DEF(FN-T-N)
             ELSE
@@ -452,10 +596,19 @@ FIND-FUNC.
             MOVE FF-I TO FN-T-IDX
             EXIT PERFORM
         END-IF
+    END-PERFORM
+    *> an alias is the function it names
+    MOVE 0 TO AL-HOPS
+    PERFORM UNTIL FN-T-IDX = 0 OR AL-HOPS > 16
+        IF FN-T-ALIAS(FN-T-IDX) = 0
+            EXIT PERFORM
+        END-IF
+        MOVE FN-T-ALIAS(FN-T-IDX) TO FN-T-IDX
+        ADD 1 TO AL-HOPS
     END-PERFORM.
 
 TRIM-LN.
-    MOVE 4096 TO LN-LEN
+    MOVE 16384 TO LN-LEN
     PERFORM UNTIL LN-LEN = 0
         IF LN(LN-LEN:1) NOT = SPACE
             EXIT PERFORM
@@ -468,7 +621,7 @@ PROCESS-LINE.
     IF LN-LEN = 0
         EXIT PARAGRAPH
     END-IF
-    PERFORM NORMALIZE-CONST-GEP
+    PERFORM FOLD-CONST-EXPRS
     PERFORM TOKENIZE
     IF TOK-N = 0
         EXIT PARAGRAPH
@@ -523,6 +676,311 @@ NORMALIZE-CONST-GEP.
         ADD 1 TO NG-I
     END-PERFORM.
 
+FOLD-CONST-EXPRS.
+    MOVE "N" TO CX-DONE
+    PERFORM UNTIL CX-DONE = "Y"
+        PERFORM CX-FIND
+        IF CX-FOUND = "Y"
+            PERFORM CX-EVAL
+            PERFORM CX-SPLICE
+        ELSE
+            MOVE "Y" TO CX-DONE
+        END-IF
+    END-PERFORM.
+
+*> innermost "( ... )" whose opener follows a constant-expression keyword
+CX-FIND.
+    MOVE "N" TO CX-FOUND CX-Q
+    MOVE 0 TO CX-SP
+    PERFORM VARYING CI FROM 1 BY 1 UNTIL CI > LN-LEN OR CX-FOUND = "Y"
+        MOVE LN(CI:1) TO CHR
+        EVALUATE TRUE
+            WHEN CX-Q = "Y"
+                IF CHR = '"'
+                    MOVE "N" TO CX-Q
+                END-IF
+            WHEN CHR = '"'
+                MOVE "Y" TO CX-Q
+            WHEN CHR = ";"
+                *> comment: stop
+                MOVE LN-LEN TO CI
+            WHEN CHR = "("
+                IF CX-SP < 128
+                    ADD 1 TO CX-SP
+                    MOVE CI TO CX-STK(CX-SP)
+                END-IF
+            WHEN CHR = ")"
+                IF CX-SP > 0
+                    MOVE CX-STK(CX-SP) TO CX-LP
+                    SUBTRACT 1 FROM CX-SP
+                    MOVE CI TO CX-RP
+                    PERFORM CX-CHECK-OPENER
+                END-IF
+        END-EVALUATE
+    END-PERFORM.
+
+*> Is the word(s) before CX-LP a constant-expression operator?
+CX-CHECK-OPENER.
+    MOVE SPACES TO CX-OPW CX-PRED
+    COMPUTE CX-WE = CX-LP - 1
+    MOVE 0 TO CX-TRIES
+    PERFORM UNTIL CX-TRIES > 4
+        ADD 1 TO CX-TRIES
+        PERFORM UNTIL CX-WE < 1 OR LN(CX-WE:1) NOT = SPACE
+            SUBTRACT 1 FROM CX-WE
+        END-PERFORM
+        IF CX-WE < 1
+            EXIT PARAGRAPH
+        END-IF
+        MOVE CX-WE TO CX-WS
+        PERFORM UNTIL CX-WS <= 1
+            IF LN(CX-WS - 1:1) = SPACE OR LN(CX-WS - 1:1) = "("
+               OR LN(CX-WS - 1:1) = "," OR LN(CX-WS - 1:1) = "["
+               OR LN(CX-WS - 1:1) = "{"
+                EXIT PERFORM
+            END-IF
+            SUBTRACT 1 FROM CX-WS
+        END-PERFORM
+        IF CX-WE - CX-WS + 1 > 64
+            EXIT PARAGRAPH
+        END-IF
+        MOVE SPACES TO CX-WORD
+        MOVE LN(CX-WS:CX-WE - CX-WS + 1) TO CX-WORD
+        EVALUATE CX-WORD
+            WHEN "inbounds" WHEN "nuw" WHEN "nsw" WHEN "nusw" WHEN "exact"
+            WHEN "disjoint" WHEN "nneg"
+                COMPUTE CX-WE = CX-WS - 1
+            WHEN "eq" WHEN "ne" WHEN "ugt" WHEN "uge" WHEN "ult" WHEN "ule"
+            WHEN "sgt" WHEN "sge" WHEN "slt" WHEN "sle"
+                MOVE CX-WORD TO CX-PRED
+                COMPUTE CX-WE = CX-WS - 1
+            WHEN "getelementptr" WHEN "ptrtoint" WHEN "inttoptr" WHEN "bitcast"
+            WHEN "addrspacecast" WHEN "trunc" WHEN "zext" WHEN "sext"
+            WHEN "add" WHEN "sub" WHEN "mul" WHEN "and" WHEN "or" WHEN "xor"
+            WHEN "shl" WHEN "lshr" WHEN "ashr" WHEN "icmp"
+                IF CX-WORD = "icmp" AND CX-PRED = SPACES
+                    EXIT PARAGRAPH
+                END-IF
+                IF CX-WORD NOT = "icmp" AND CX-PRED NOT = SPACES
+                    EXIT PARAGRAPH
+                END-IF
+                *> only if nothing un-folded is nested inside
+                MOVE 0 TO CX-I
+                IF CX-RP - CX-LP > 1
+                    INSPECT LN(CX-LP + 1:CX-RP - CX-LP - 1)
+                        TALLYING CX-I FOR ALL "("
+                END-IF
+                IF CX-I = 0
+                    MOVE CX-WORD TO CX-OPW
+                    MOVE CX-WS TO CX-START
+                    MOVE "Y" TO CX-FOUND
+                END-IF
+                EXIT PARAGRAPH
+            WHEN OTHER
+                EXIT PARAGRAPH
+        END-EVALUATE
+    END-PERFORM.
+
+*> CX-OPW + LN(CX-LP+1 .. CX-RP-1) -> NUM-VAL
+CX-EVAL.
+    COMPUTE CX-CLEN = CX-RP - CX-LP - 1
+    MOVE SPACES TO CX-C
+    IF CX-CLEN > 0
+        MOVE LN(CX-LP + 1:CX-CLEN) TO CX-C
+    END-IF
+    EVALUATE CX-OPW
+        WHEN "getelementptr"
+            MOVE SPACES TO OPND
+            STRING "getelementptr(" DELIMITED BY SIZE
+                   CX-C(1:CX-CLEN) DELIMITED BY SIZE
+                   ")" DELIMITED BY SIZE INTO OPND
+            PERFORM CONST-GEP
+            EXIT PARAGRAPH
+        WHEN "ptrtoint" WHEN "inttoptr" WHEN "bitcast" WHEN "addrspacecast"
+        WHEN "trunc" WHEN "zext" WHEN "sext"
+            *> "T1 value to T2"
+            MOVE 0 TO CX-TO
+            INSPECT CX-C TALLYING CX-TO FOR CHARACTERS BEFORE INITIAL " to "
+            MOVE SPACES TO LW-IN CX-T1 CX-T2
+            MOVE CX-C(1:CX-TO) TO LW-IN
+            UNSTRING LW-IN DELIMITED BY SPACE INTO CX-T1
+            MOVE FUNCTION TRIM(CX-C(CX-TO + 5:)) TO CX-T2
+            PERFORM LAST-WORD
+            PERFORM CX-VALUE
+            MOVE CX-VAL TO CX-R
+            EVALUATE CX-OPW
+                WHEN "trunc"
+                    MOVE CX-T2 TO TY
+                    PERFORM CX-WIDTH
+                    PERFORM CX-WRAP
+                WHEN "zext"
+                    MOVE CX-T1 TO TY
+                    PERFORM CX-WIDTH
+                    COMPUTE CX-R = FUNCTION MOD(CX-R, CX-FULL)
+            END-EVALUATE
+        WHEN OTHER
+            *> "T a, T b"
+            MOVE SPACES TO S2-SRC
+            MOVE CX-CLEN TO S2-LEN
+            MOVE CX-C TO S2-SRC
+            PERFORM SPLIT2
+            IF S2-N NOT = 2
+                MOVE "malformed constant expression" TO FATAL-MSG
+                PERFORM FATAL
+            END-IF
+            MOVE SPACES TO CX-T1
+            UNSTRING S2-ITEM(1) DELIMITED BY SPACE INTO CX-T1
+            MOVE S2-ITEM(2) TO LW-IN
+            PERFORM LAST-WORD
+            PERFORM CX-VALUE
+            MOVE CX-VAL TO CX-V2
+            MOVE S2-ITEM(1) TO LW-IN
+            PERFORM LAST-WORD
+            PERFORM CX-VALUE
+            MOVE CX-VAL TO CX-V1
+            MOVE CX-T1 TO TY
+            PERFORM CX-WIDTH
+            PERFORM CX-ARITH
+    END-EVALUATE
+    MOVE CX-R TO NUM-VAL.
+
+CX-ARITH.
+    EVALUATE CX-OPW
+        WHEN "add"
+            COMPUTE CX-R = CX-V1 + CX-V2
+            PERFORM CX-WRAP
+        WHEN "sub"
+            COMPUTE CX-R = CX-V1 - CX-V2
+            PERFORM CX-WRAP
+        WHEN "mul"
+            COMPUTE CX-R = CX-V1 * CX-V2
+            PERFORM CX-WRAP
+        WHEN "shl"
+            MOVE CX-V1 TO CX-R
+            PERFORM CX-V2 TIMES
+                ADD CX-R TO CX-R
+            END-PERFORM
+            PERFORM CX-WRAP
+        WHEN "lshr" WHEN "ashr"
+            IF CX-OPW = "lshr"
+                COMPUTE CX-R = FUNCTION MOD(CX-V1, CX-FULL)
+            ELSE
+                MOVE CX-V1 TO CX-R
+            END-IF
+            MOVE 1 TO CX-PLACE
+            PERFORM CX-V2 TIMES
+                ADD CX-PLACE TO CX-PLACE
+            END-PERFORM
+            COMPUTE CX-R = FUNCTION INTEGER(CX-R / CX-PLACE)
+            PERFORM CX-WRAP
+        WHEN "and" WHEN "or" WHEN "xor"
+            PERFORM CX-BITWISE
+            PERFORM CX-WRAP
+        WHEN "icmp"
+            IF CX-PRED(1:1) = "u"
+                COMPUTE CX-V1 = FUNCTION MOD(CX-V1, CX-FULL)
+                COMPUTE CX-V2 = FUNCTION MOD(CX-V2, CX-FULL)
+            END-IF
+            MOVE 0 TO CX-R
+            EVALUATE CX-PRED
+                WHEN "eq"  IF CX-V1 = CX-V2 MOVE 1 TO CX-R END-IF
+                WHEN "ne"  IF CX-V1 NOT = CX-V2 MOVE 1 TO CX-R END-IF
+                WHEN "ugt" WHEN "sgt" IF CX-V1 > CX-V2 MOVE 1 TO CX-R END-IF
+                WHEN "uge" WHEN "sge" IF CX-V1 >= CX-V2 MOVE 1 TO CX-R END-IF
+                WHEN "ult" WHEN "slt" IF CX-V1 < CX-V2 MOVE 1 TO CX-R END-IF
+                WHEN "ule" WHEN "sle" IF CX-V1 <= CX-V2 MOVE 1 TO CX-R END-IF
+            END-EVALUATE
+    END-EVALUATE.
+
+*> and/or/xor of CX-V1, CX-V2 at CX-FULL, the slow honest way
+CX-BITWISE.
+    COMPUTE CX-B1 = FUNCTION MOD(CX-V1, CX-FULL)
+    COMPUTE CX-B2 = FUNCTION MOD(CX-V2, CX-FULL)
+    MOVE 0 TO CX-R
+    MOVE 1 TO CX-PLACE
+    PERFORM UNTIL CX-PLACE >= CX-FULL
+        EVALUATE CX-OPW
+            WHEN "and"
+                IF FUNCTION MOD(CX-B1, 2) = 1 AND FUNCTION MOD(CX-B2, 2) = 1
+                    ADD CX-PLACE TO CX-R
+                END-IF
+            WHEN "or"
+                IF FUNCTION MOD(CX-B1, 2) = 1 OR FUNCTION MOD(CX-B2, 2) = 1
+                    ADD CX-PLACE TO CX-R
+                END-IF
+            WHEN "xor"
+                IF FUNCTION MOD(CX-B1, 2) NOT = FUNCTION MOD(CX-B2, 2)
+                    ADD CX-PLACE TO CX-R
+                END-IF
+        END-EVALUATE
+        DIVIDE CX-B1 BY 2 GIVING CX-B1
+        DIVIDE CX-B2 BY 2 GIVING CX-B2
+        ADD CX-PLACE TO CX-PLACE
+    END-PERFORM.
+
+*> TY -> CX-FULL = 2^w, CX-HALF = 2^(w-1)
+CX-WIDTH.
+    PERFORM TYPE-WIDTH
+    MOVE 1 TO CX-FULL
+    PERFORM TW TIMES
+        ADD CX-FULL TO CX-FULL
+    END-PERFORM
+    DIVIDE CX-FULL BY 2 GIVING CX-HALF.
+
+CX-WRAP.
+    IF CX-FULL = 2
+        COMPUTE CX-R = FUNCTION MOD(CX-R, 2)
+    ELSE
+        COMPUTE CX-R = FUNCTION MOD(CX-R + CX-HALF, CX-FULL) - CX-HALF
+    END-IF.
+
+*> LW-OUT (a constant operand) -> CX-VAL
+CX-VALUE.
+    EVALUATE TRUE
+        WHEN LW-OUT(1:1) = "@"
+            MOVE LW-OUT TO LK-NAME
+            PERFORM FIND-GLOBAL
+            IF LK-FOUND = "Y"
+                MOVE LK-VAL TO CX-VAL
+            ELSE
+                PERFORM FIND-FUNC
+                IF FN-T-IDX = 0
+                    MOVE SPACES TO FATAL-MSG
+                    STRING "constant expression names unknown " DELIMITED BY SIZE
+                           LW-OUT DELIMITED BY SPACE INTO FATAL-MSG
+                    PERFORM FATAL
+                END-IF
+                MOVE "Y" TO FN-T-TAKEN(FN-T-IDX)
+                COMPUTE CX-VAL = FN-ID-BASE + FN-T-IDX
+            END-IF
+        WHEN LW-OUT = "null" OR LW-OUT = "undef" OR LW-OUT = "poison"
+          OR LW-OUT = "zeroinitializer" OR LW-OUT = "false"
+            MOVE 0 TO CX-VAL
+        WHEN LW-OUT = "true"
+            MOVE 1 TO CX-VAL
+        WHEN FUNCTION TEST-NUMVAL(LW-OUT) = 0
+            MOVE FUNCTION NUMVAL(LW-OUT) TO CX-VAL
+        WHEN OTHER
+            MOVE SPACES TO FATAL-MSG
+            STRING "unsupported constant-expression operand: " DELIMITED BY SIZE
+                   LW-OUT DELIMITED BY SPACE INTO FATAL-MSG
+            PERFORM FATAL
+    END-EVALUATE.
+
+*> replace LN(CX-START .. CX-RP) with the number in NUM-VAL
+CX-SPLICE.
+    PERFORM ED-NUM
+    MOVE SPACES TO CX-TAIL
+    IF CX-RP < LN-LEN
+        MOVE LN(CX-RP + 1:LN-LEN - CX-RP) TO CX-TAIL
+    END-IF
+    MOVE CX-START TO CX-PTR
+    MOVE SPACES TO LN(CX-START:)
+    STRING NUM-TXT DELIMITED BY SPACE
+           CX-TAIL DELIMITED BY SIZE
+           INTO LN WITH POINTER CX-PTR
+    PERFORM TRIM-LN.
+
 *> Split LN into TOK(1..TOK-N) on spaces and commas, but not inside
 *> (), [], {}, <> or "". Everything after a top-level ';' is a comment.
 TOKENIZE.
@@ -558,7 +1016,7 @@ TOKENIZE.
     PERFORM TB-FLUSH.
 
 TB-APPEND.
-    IF TB-LEN < 2048
+    IF TB-LEN < 8192
         ADD 1 TO TB-LEN
         MOVE CHR TO TB(TB-LEN:1)
     END-IF.
@@ -637,11 +1095,13 @@ END-FUNCTION.
     PERFORM WRITE-OUT
     MOVE "IDENTIFICATION DIVISION." TO E-LINE
     PERFORM WRITE-OUT
+    MOVE FN-NAME TO MG-IN
+    PERFORM MANGLE
     MOVE SPACES TO E-LINE
     STRING "PROGRAM-ID. CFN-" DELIMITED BY SIZE
            FN-COUNT-ED DELIMITED BY SIZE
-           ' AS "c_' DELIMITED BY SIZE
-           FN-NAME DELIMITED BY SPACE
+           ' AS "' DELIMITED BY SIZE
+           MG-OUT DELIMITED BY SPACE
            '" RECURSIVE.' DELIMITED BY SIZE
            INTO E-LINE
     PERFORM WRITE-OUT
@@ -660,7 +1120,7 @@ END-FUNCTION.
     MOVE V-COUNT TO NUM-VAL
     PERFORM ED-NUM
     MOVE SPACES TO E-LINE
-    STRING "   05 V USAGE BINARY-DOUBLE SIGNED OCCURS " DELIMITED BY SIZE
+    STRING "   05 V PIC S9(38) USAGE COMP-3 OCCURS " DELIMITED BY SIZE
            NUM-TXT DELIMITED BY SPACE
            "." DELIMITED BY SIZE INTO E-LINE
     PERFORM WRITE-OUT
@@ -730,10 +1190,16 @@ TRANSLATE-INSTR.
             WHEN "noundef" WHEN "signext" WHEN "zeroext" WHEN "nonnull"
             WHEN "fast" WHEN "nnan" WHEN "ninf" WHEN "nsz" WHEN "arcp"
             WHEN "contract" WHEN "afn" WHEN "reassoc" WHEN "noalias"
+            WHEN "weak"
+            *> atomics: one thread, so "atomic" is just a load or store
+            WHEN "atomic" WHEN "unordered" WHEN "monotonic" WHEN "acquire"
+            WHEN "release" WHEN "acq_rel" WHEN "seq_cst"
                 CONTINUE
             WHEN OTHER
-                ADD 1 TO AN
-                MOVE TOK(K) TO A(AN)
+                IF TOK(K)(1:10) NOT = "syncscope("
+                    ADD 1 TO AN
+                    MOVE TOK(K) TO A(AN)
+                END-IF
         END-EVALUATE
     END-PERFORM
     IF DST NOT = SPACES
@@ -755,6 +1221,13 @@ TRANSLATE-INSTR.
         WHEN "zext" WHEN "sext" WHEN "trunc"
         WHEN "bitcast" WHEN "ptrtoint" WHEN "inttoptr" WHEN "addrspacecast"
             PERFORM DO-CAST
+        WHEN "cmpxchg"
+            PERFORM DO-CMPXCHG
+        WHEN "extractvalue"
+            PERFORM DO-EXTRACTVALUE
+        WHEN "fence"
+            *> one thread, one CPU, one COBOL runtime: nothing to order
+            CONTINUE
         WHEN "freeze"
             MOVE A(2) TO OPND
             PERFORM RESOLVE-OPERAND
@@ -809,6 +1282,10 @@ TRANSLATE-INSTR.
 DO-BINOP.
     MOVE A(1) TO TY
     PERFORM TYPE-WIDTH
+    IF TW > 64 AND (OP = "shl" OR OP = "lshr" OR OP = "ashr")
+        MOVE "shift of an integer wider than 64 bits" TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
     MOVE A(2) TO OPND
     PERFORM RESOLVE-OPERAND
     MOVE OPE TO X1
@@ -873,10 +1350,23 @@ DO-BINOP.
                    INTO EXPR WITH POINTER EXPR-PTR
     END-EVALUATE
     MOVE SPACES TO E-LINE
-    STRING "    COMPUTE TBIG = " DELIMITED BY SIZE
-           EXPR(1:EXPR-PTR - 1) DELIMITED BY SIZE
-           "." DELIMITED BY SIZE INTO E-LINE
-    PERFORM EMIT
+    IF TW > 60
+        *> a 38-digit TBIG can overflow on i64*i64-ish products of wide
+        *> types: never silently
+        STRING "    COMPUTE TBIG = " DELIMITED BY SIZE
+               EXPR(1:EXPR-PTR - 1) DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+        MOVE '        ON SIZE ERROR DISPLAY "cobolc: >38-digit intermediate"'
+            TO E-LINE
+        PERFORM EMIT
+        MOVE "            UPON SYSERR STOP RUN END-COMPUTE." TO E-LINE
+        PERFORM EMIT
+    ELSE
+        STRING "    COMPUTE TBIG = " DELIMITED BY SIZE
+               EXPR(1:EXPR-PTR - 1) DELIMITED BY SIZE
+               "." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+    END-IF
     PERFORM EMIT-WRAP-TBIG.
 
 *> DX = TBIG wrapped into the signed range of width TW.
@@ -905,6 +1395,10 @@ EMIT-WRAP-TBIG.
 DO-BITOP.
     MOVE A(1) TO TY
     PERFORM TYPE-WIDTH
+    IF TW > 64
+        MOVE "bitwise op on an integer wider than 64 bits" TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
     MOVE A(2) TO OPND
     PERFORM RESOLVE-OPERAND
     MOVE OPX TO M1
@@ -1202,6 +1696,128 @@ DO-FCAST.
     END-EVALUATE
     PERFORM EMIT-FOP.
 
+*> ------------------------------------------------- aggregates of two
+*> {T, i1} results (overflow intrinsics, cmpxchg) live in two slots:
+*> element 0 in the value's own slot, element k in "%name#k".
+COMPANION-SLOT.
+    MOVE SPACES TO LK-NAME
+    STRING DST DELIMITED BY SPACE "#1" DELIMITED BY SIZE INTO LK-NAME
+    PERFORM FIND-LOCAL
+    MOVE LK-VAL TO NUM-VAL
+    PERFORM ED-NUM
+    MOVE SPACES TO X3
+    STRING "V(" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+           ")" DELIMITED BY SIZE INTO X3.
+
+*> extractvalue {T, i1} %agg, k
+DO-EXTRACTVALUE.
+    IF A(3) = "0"
+        MOVE A(2) TO OPND
+    ELSE
+        MOVE SPACES TO OPND
+        STRING A(2) DELIMITED BY SPACE "#" DELIMITED BY SIZE
+               A(3) DELIMITED BY SPACE INTO OPND
+    END-IF
+    PERFORM RESOLVE-OPERAND
+    MOVE OPX TO M1
+    PERFORM EMIT-MOVE-M1-DX.
+
+*> cmpxchg ptr p, T cmp, T new ...: single-threaded, so just do it.
+DO-CMPXCHG.
+    MOVE A(3) TO TS-TY
+    PERFORM TYPE-SIZE
+    PERFORM SET-PUN-REGS
+    MOVE M1 TO PN1
+    MOVE M2 TO PN2
+    MOVE SZ-TXT TO PSZ
+    PERFORM COMPANION-SLOT
+    MOVE A(2) TO OPND
+    PERFORM RESOLVE-OPERAND
+    MOVE OPE TO X1
+    MOVE A(4) TO OPND
+    PERFORM RESOLVE-OPERAND
+    MOVE OPE TO X2
+    MOVE A(6) TO OPND
+    PERFORM RESOLVE-OPERAND
+    MOVE OPX TO M1
+    MOVE SPACES TO E-LINE
+    STRING "    MOVE CC-MEM(" DELIMITED BY SIZE X1 DELIMITED BY SPACE
+           " + 1:" DELIMITED BY SIZE PSZ DELIMITED BY SPACE
+           ") TO " DELIMITED BY SIZE PN2 DELIMITED BY SPACE
+           "." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    MOVE SPACES TO E-LINE
+    STRING "    MOVE " DELIMITED BY SIZE PN1 DELIMITED BY SPACE
+           " TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
+           "." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    MOVE SPACES TO E-LINE
+    STRING "    IF " DELIMITED BY SIZE DX DELIMITED BY SPACE
+           " = " DELIMITED BY SIZE X2 DELIMITED BY SPACE INTO E-LINE
+    PERFORM EMIT
+    MOVE SPACES TO E-LINE
+    STRING "        MOVE " DELIMITED BY SIZE M1 DELIMITED BY SPACE
+           " TO " DELIMITED BY SIZE PN1 DELIMITED BY SPACE INTO E-LINE
+    PERFORM EMIT
+    MOVE SPACES TO E-LINE
+    STRING "        MOVE " DELIMITED BY SIZE PN2 DELIMITED BY SPACE
+           " TO CC-MEM(" DELIMITED BY SIZE X1 DELIMITED BY SPACE
+           " + 1:" DELIMITED BY SIZE PSZ DELIMITED BY SPACE
+           ")" DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    MOVE SPACES TO E-LINE
+    STRING "        MOVE 1 TO " DELIMITED BY SIZE X3 DELIMITED BY SPACE
+           " ELSE MOVE 0 TO " DELIMITED BY SIZE X3 DELIMITED BY SPACE
+           " END-IF." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT.
+
+*> llvm.{s,u}{add,sub,mul}.with.overflow.iN -> result and overflow bit
+DO-OVERFLOW.
+    MOVE SPLIT-TY(1) TO TY
+    PERFORM TYPE-WIDTH
+    PERFORM COMPANION-SLOT
+    MOVE SPLIT-VAL(1) TO OPND
+    PERFORM RESOLVE-OPERAND
+    MOVE OPE TO X1
+    MOVE SPLIT-VAL(2) TO OPND
+    PERFORM RESOLVE-OPERAND
+    MOVE OPE TO X2
+    EVALUATE CALLEE(7:3)
+        WHEN "add" MOVE " + " TO COP
+        WHEN "sub" MOVE " - " TO COP
+        WHEN "mul" MOVE " * " TO COP
+    END-EVALUATE
+    MOVE SPACES TO E-LINE
+    IF CALLEE(6:1) = "u"
+        STRING "    COMPUTE TBIG = FUNCTION MOD(" DELIMITED BY SIZE
+               X1 DELIMITED BY SPACE ", " DELIMITED BY SIZE
+               FULL-TXT DELIMITED BY SPACE ")" DELIMITED BY SIZE
+               COP DELIMITED BY SIZE "FUNCTION MOD(" DELIMITED BY SIZE
+               X2 DELIMITED BY SPACE ", " DELIMITED BY SIZE
+               FULL-TXT DELIMITED BY SPACE ")." DELIMITED BY SIZE
+               INTO E-LINE
+        PERFORM EMIT
+        MOVE SPACES TO E-LINE
+        STRING "    IF TBIG < 0 OR TBIG >= " DELIMITED BY SIZE
+               FULL-TXT DELIMITED BY SPACE INTO E-LINE
+    ELSE
+        STRING "    COMPUTE TBIG = " DELIMITED BY SIZE
+               X1 DELIMITED BY SPACE COP DELIMITED BY SIZE
+               X2 DELIMITED BY SPACE "." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+        MOVE SPACES TO E-LINE
+        STRING "    IF TBIG < -" DELIMITED BY SIZE
+               HALF-TXT DELIMITED BY SPACE " OR TBIG >= " DELIMITED BY SIZE
+               HALF-TXT DELIMITED BY SPACE INTO E-LINE
+    END-IF
+    PERFORM EMIT
+    MOVE SPACES TO E-LINE
+    STRING "        MOVE 1 TO " DELIMITED BY SIZE X3 DELIMITED BY SPACE
+           " ELSE MOVE 0 TO " DELIMITED BY SIZE X3 DELIMITED BY SPACE
+           " END-IF." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    PERFORM EMIT-WRAP-TBIG.
+
 *> --------------------------------------------------------------- casts
 *> A = fromT v "to" toT
 DO-CAST.
@@ -1294,6 +1910,10 @@ DO-ALLOCA.
 *> load T, ptr p
 DO-LOAD.
     MOVE A(1) TO TY
+    IF TY(1:1) = "{" OR TY(1:1) = "%"
+        PERFORM DO-AGG-LOAD
+        EXIT PARAGRAPH
+    END-IF
     PERFORM REJECT-AGGREGATE
     *> resolve first: a constant-GEP operand runs TYPE-SIZE itself
     MOVE A(3) TO OPND
@@ -1302,6 +1922,10 @@ DO-LOAD.
     MOVE A(1) TO TS-TY
     PERFORM TYPE-SIZE
     PERFORM SET-PUN-REGS
+    IF M1 = "WIDE"
+        PERFORM EMIT-WIDE-LOAD
+        EXIT PARAGRAPH
+    END-IF
     MOVE SPACES TO E-LINE
     STRING "    MOVE CC-MEM(" DELIMITED BY SIZE X1 DELIMITED BY SPACE
            " + 1:" DELIMITED BY SIZE SZ-TXT DELIMITED BY SPACE
@@ -1317,6 +1941,10 @@ DO-LOAD.
 *> store T v, ptr p
 DO-STORE.
     MOVE A(1) TO TY
+    IF TY(1:1) = "{" OR TY(1:1) = "%"
+        PERFORM DO-AGG-STORE
+        EXIT PARAGRAPH
+    END-IF
     PERFORM REJECT-AGGREGATE
     MOVE A(1) TO TS-TY
     PERFORM TYPE-SIZE
@@ -1328,6 +1956,10 @@ DO-STORE.
     MOVE A(4) TO OPND
     PERFORM RESOLVE-OPERAND
     MOVE OPE TO X1
+    IF M1 = "WIDE"
+        PERFORM EMIT-WIDE-STORE
+        EXIT PARAGRAPH
+    END-IF
     MOVE SPACES TO E-LINE
     STRING "    MOVE " DELIMITED BY SIZE X3 DELIMITED BY SPACE
            " TO " DELIMITED BY SIZE M1 DELIMITED BY SPACE
@@ -1339,6 +1971,146 @@ DO-STORE.
            " + 1:" DELIMITED BY SIZE SZ-TXT DELIMITED BY SPACE
            ")." DELIMITED BY SIZE INTO E-LINE
     PERFORM EMIT.
+
+*> i65..i120 live in 16 bytes: low 64 bits, then the (signed) rest.
+EMIT-WIDE-LOAD.
+    MOVE SPACES TO E-LINE
+    STRING "    MOVE CC-MEM(" DELIMITED BY SIZE X1 DELIMITED BY SPACE
+           " + 1:8) TO T64B." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    MOVE "    COMPUTE TBIG = FUNCTION MOD(T64, 18446744073709551616)." TO E-LINE
+    PERFORM EMIT
+    MOVE SPACES TO E-LINE
+    STRING "    MOVE CC-MEM(" DELIMITED BY SIZE X1 DELIMITED BY SPACE
+           " + 9:8) TO T64B." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    MOVE "    COMPUTE TBIG = TBIG + T64 * 18446744073709551616." TO E-LINE
+    PERFORM EMIT
+    MOVE A(1) TO TY
+    PERFORM TYPE-WIDTH
+    PERFORM EMIT-WRAP-TBIG.
+
+EMIT-WIDE-STORE.
+    MOVE SPACES TO E-LINE
+    STRING "    MOVE " DELIMITED BY SIZE X3 DELIMITED BY SPACE
+           " TO TBIG." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    MOVE "    COMPUTE T64 = FUNCTION MOD(TBIG + 9223372036854775808," TO E-LINE
+    PERFORM EMIT
+    MOVE "        18446744073709551616) - 9223372036854775808." TO E-LINE
+    PERFORM EMIT
+    MOVE SPACES TO E-LINE
+    STRING "    MOVE T64B TO CC-MEM(" DELIMITED BY SIZE X1 DELIMITED BY SPACE
+           " + 1:8)." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    MOVE "    COMPUTE T64 = (TBIG - FUNCTION MOD(TBIG, 18446744073709551616))"
+        TO E-LINE
+    PERFORM EMIT
+    MOVE "        / 18446744073709551616." TO E-LINE
+    PERFORM EMIT
+    MOVE SPACES TO E-LINE
+    STRING "    MOVE T64B TO CC-MEM(" DELIMITED BY SIZE X1 DELIMITED BY SPACE
+           " + 9:8)." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT.
+
+*> A struct-typed SSA value (e.g. the {i32, i1} of an overflow
+*> intrinsic, which reg2mem spills to memory) lives in companion slots:
+*> field 0 in %v, field k in %v#k. Fields must be scalars.
+AG-SETUP.
+    MOVE A(1) TO TS-TY
+    PERFORM TYPE-SIZE
+    MOVE A(1) TO FS-NAME
+    PERFORM FIND-STRUCT
+    MOVE FS-IDX TO AG-S
+    MOVE ST-NF(AG-S) TO AG-NF.
+
+*> AG-F -> field type sized and punned (M1/M2/SZ-TXT), AG-OFF-TXT
+AG-FIELD.
+    MOVE ST-FTY(AG-S, AG-F) TO TY
+    IF TY(1:1) = "{" OR TY(1:1) = "%" OR TY(1:1) = "[" OR TY(1:1) = "<"
+        MOVE "nested aggregate inside a first-class struct value" TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    MOVE TY TO TS-TY
+    PERFORM TYPE-SIZE
+    PERFORM SET-PUN-REGS
+    IF M1 = "WIDE"
+        MOVE "wide integer inside a first-class struct value" TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    MOVE ST-FOFF(AG-S, AG-F) TO NUM-VAL
+    PERFORM ED-NUM
+    MOVE NUM-TXT TO AG-OFF-TXT.
+
+*> slot name for field AG-F of value AG-VAL -> OPND
+AG-SLOT-NAME.
+    MOVE SPACES TO OPND
+    IF AG-F = 1
+        MOVE AG-VAL TO OPND
+    ELSE
+        COMPUTE NUM-VAL = AG-F - 1
+        PERFORM ED-NUM
+        STRING AG-VAL DELIMITED BY SPACE "#" DELIMITED BY SIZE
+               NUM-TXT DELIMITED BY SPACE INTO OPND
+    END-IF.
+
+DO-AGG-LOAD.
+    PERFORM AG-SETUP
+    MOVE A(3) TO OPND
+    PERFORM RESOLVE-OPERAND
+    MOVE OPE TO AG-ADDR
+    MOVE DST TO AG-VAL
+    PERFORM VARYING AG-F FROM 1 BY 1 UNTIL AG-F > AG-NF
+        PERFORM AG-FIELD
+        PERFORM AG-SLOT-NAME
+        PERFORM RESOLVE-OPERAND
+        MOVE OPX TO AG-SLOT
+        MOVE SPACES TO E-LINE
+        STRING "    MOVE CC-MEM(" DELIMITED BY SIZE AG-ADDR DELIMITED BY SPACE
+               " + " DELIMITED BY SIZE AG-OFF-TXT DELIMITED BY SPACE
+               " + 1:" DELIMITED BY SIZE SZ-TXT DELIMITED BY SPACE
+               ") TO " DELIMITED BY SIZE M2 DELIMITED BY SPACE
+               "." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+        MOVE SPACES TO E-LINE
+        STRING "    MOVE " DELIMITED BY SIZE M1 DELIMITED BY SPACE
+               " TO " DELIMITED BY SIZE AG-SLOT DELIMITED BY SPACE
+               "." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+    END-PERFORM.
+
+DO-AGG-STORE.
+    PERFORM AG-SETUP
+    MOVE A(4) TO OPND
+    PERFORM RESOLVE-OPERAND
+    MOVE OPE TO AG-ADDR
+    MOVE A(2) TO AG-VAL
+    IF AG-VAL(1:1) NOT = "%" AND AG-VAL NOT = "undef" AND AG-VAL NOT = "poison"
+       AND AG-VAL NOT = "zeroinitializer"
+        MOVE "storing a struct constant literal (not supported)" TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    PERFORM VARYING AG-F FROM 1 BY 1 UNTIL AG-F > AG-NF
+        PERFORM AG-FIELD
+        IF AG-VAL(1:1) = "%"
+            PERFORM AG-SLOT-NAME
+            PERFORM RESOLVE-OPERAND
+        ELSE
+            MOVE "0" TO OPX
+        END-IF
+        MOVE SPACES TO E-LINE
+        STRING "    MOVE " DELIMITED BY SIZE OPX DELIMITED BY SPACE
+               " TO " DELIMITED BY SIZE M1 DELIMITED BY SPACE
+               "." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+        MOVE SPACES TO E-LINE
+        STRING "    MOVE " DELIMITED BY SIZE M2 DELIMITED BY SPACE
+               " TO CC-MEM(" DELIMITED BY SIZE AG-ADDR DELIMITED BY SPACE
+               " + " DELIMITED BY SIZE AG-OFF-TXT DELIMITED BY SPACE
+               " + 1:" DELIMITED BY SIZE SZ-TXT DELIMITED BY SPACE
+               ")." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+    END-PERFORM.
 
 *> A whole struct/array as one SSA value (clang -O1 mostly uses memcpy
 *> instead, but it can happen).
@@ -1356,6 +2128,7 @@ SET-PUN-REGS.
         WHEN 2 MOVE "T16" TO M1 MOVE "T16B" TO M2 MOVE "2" TO SZ-TXT
         WHEN 4 MOVE "T32" TO M1 MOVE "T32B" TO M2 MOVE "4" TO SZ-TXT
         WHEN 8 MOVE "T64" TO M1 MOVE "T64B" TO M2 MOVE "8" TO SZ-TXT
+        WHEN 16 MOVE "WIDE" TO M1 MOVE "WIDE" TO M2 MOVE "16" TO SZ-TXT
         WHEN OTHER
             MOVE "load/store of a non-scalar type (ROADMAP: aggregates)"
                 TO FATAL-MSG
@@ -1429,6 +2202,22 @@ DO-GEP.
 
 *> ---------------------------------------------------------------- call
 DO-CALL.
+    *> inline assembly: wasm, not COBOL. One idiom is honoured: reading
+    *> the stack pointer, which IS CC-SP.
+    PERFORM VARYING K FROM 1 BY 1 UNTIL K > AN
+        IF A(K) = "asm"
+            MOVE 0 TO K2
+            INSPECT A(K + 1) TALLYING K2 FOR ALL "global.get __stack_pointer"
+            IF K2 > 0 AND DST NOT = SPACES
+                MOVE "CC-SP" TO M1
+                PERFORM EMIT-MOVE-M1-DX
+                EXIT PARAGRAPH
+            END-IF
+            MOVE "inline assembly (it is WebAssembly; we only speak COBOL)"
+                TO FATAL-MSG
+            PERFORM FATAL
+        END-IF
+    END-PERFORM
     MOVE 0 TO K2
     PERFORM VARYING K FROM 1 BY 1 UNTIL K > AN OR K2 > 0
         IF A(K)(1:1) = "@" OR A(K)(1:1) = "%"
@@ -1483,10 +2272,17 @@ DO-CALL.
         PERFORM DO-INTRINSIC
         EXIT PARAGRAPH
     END-IF
-    INSPECT CALLEE REPLACING ALL "." BY "_"
     PERFORM EMIT-ARG-MOVES
+    MOVE SPACES TO LK-NAME
+    STRING "@" DELIMITED BY SIZE CALLEE DELIMITED BY SPACE INTO LK-NAME
+    PERFORM FIND-FUNC
+    IF FN-T-IDX > 0
+        MOVE FN-T-NAME(FN-T-IDX) TO CALLEE
+    END-IF
+    MOVE CALLEE TO MG-IN
+    PERFORM MANGLE
     MOVE SPACES TO E-LINE
-    STRING '    CALL "c_' DELIMITED BY SIZE CALLEE DELIMITED BY SPACE
+    STRING '    CALL "' DELIMITED BY SIZE MG-OUT DELIMITED BY SPACE
            '".' DELIMITED BY SIZE INTO E-LINE
     PERFORM EMIT
     PERFORM EMIT-BYVAL-RESTORE
@@ -1535,7 +2331,7 @@ EMIT-ARG-MOVES.
         MOVE 0 TO BV-POS
         INSPECT SPLIT-FULL(SJ) TALLYING BV-POS
             FOR CHARACTERS BEFORE INITIAL "byval("
-        IF BV-POS < 2048
+        IF BV-POS < 8192
             PERFORM EMIT-BYVAL-COPY
         END-IF
     END-PERFORM
@@ -1748,6 +2544,184 @@ DO-INTRINSIC.
                    OPX DELIMITED BY SPACE " TO TBIG END-IF." DELIMITED BY SIZE
                    INTO E-LINE
             PERFORM EMIT
+            PERFORM EMIT-WRAP-TBIG
+        WHEN CALLEE(1:5) = "llvm." AND CALLEE(10:15) = ".with.overflow."
+            PERFORM DO-OVERFLOW
+        WHEN CALLEE(1:21) = "llvm.threadlocal.addr"
+        WHEN CALLEE(1:12) = "llvm.expect."
+            *> one thread: a thread-local is just a global
+            MOVE SPLIT-VAL(1) TO OPND
+            PERFORM RESOLVE-OPERAND
+            MOVE OPX TO M1
+            PERFORM EMIT-MOVE-M1-DX
+        WHEN CALLEE = "llvm.trap" OR CALLEE = "llvm.debugtrap"
+            MOVE '    DISPLAY "cobolc: llvm.trap (the C program crashed)"'
+                TO E-LINE
+            PERFORM EMIT
+            MOVE "        UPON SYSERR." TO E-LINE
+            PERFORM EMIT
+            MOVE "    MOVE 134 TO RETURN-CODE." TO E-LINE
+            PERFORM EMIT
+            MOVE "    STOP RUN." TO E-LINE
+            PERFORM EMIT
+        WHEN CALLEE(1:22) = "llvm.wasm.memory.size."
+            *> all of CC-MEM, in 64 KiB wasm pages
+            MOVE "64" TO M1
+            PERFORM EMIT-MOVE-M1-DX
+        WHEN CALLEE(1:22) = "llvm.wasm.memory.grow."
+            *> no: the heap is the fixed region __heap_base..__heap_end
+            MOVE "-1" TO M1
+            PERFORM EMIT-MOVE-M1-DX
+        WHEN CALLEE(1:14) = "llvm.stacksave"
+            MOVE "CC-SP" TO M1
+            PERFORM EMIT-MOVE-M1-DX
+        WHEN CALLEE(1:17) = "llvm.stackrestore"
+            MOVE SPLIT-VAL(1) TO OPND
+            PERFORM RESOLVE-OPERAND
+            MOVE SPACES TO E-LINE
+            STRING "    MOVE " DELIMITED BY SIZE OPX DELIMITED BY SPACE
+                   " TO CC-SP." DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
+        WHEN CALLEE(1:13) = "llvm.prefetch"
+            CONTINUE
+        WHEN CALLEE(1:11) = "llvm.bswap."
+            *> byte swap = FUNCTION REVERSE on the punned bytes
+            MOVE SPLIT-TY(1) TO TS-TY
+            PERFORM TYPE-SIZE
+            PERFORM SET-PUN-REGS
+            MOVE M1 TO PN1
+            MOVE M2 TO PN2
+            MOVE SPLIT-VAL(1) TO OPND
+            PERFORM RESOLVE-OPERAND
+            MOVE SPACES TO E-LINE
+            STRING "    MOVE " DELIMITED BY SIZE OPX DELIMITED BY SPACE
+                   " TO " DELIMITED BY SIZE PN1 DELIMITED BY SPACE
+                   "." DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
+            MOVE SPACES TO E-LINE
+            STRING "    MOVE FUNCTION REVERSE(" DELIMITED BY SIZE
+                   PN2 DELIMITED BY SPACE ") TO " DELIMITED BY SIZE
+                   PN2 DELIMITED BY SPACE "." DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
+            MOVE PN1 TO M1
+            PERFORM EMIT-MOVE-M1-DX
+        WHEN CALLEE(1:10) = "llvm.ctlz." OR CALLEE(1:10) = "llvm.cttz."
+          OR CALLEE(1:11) = "llvm.ctpop."
+            MOVE SPLIT-TY(1) TO TY
+            PERFORM TYPE-WIDTH
+            EVALUATE CALLEE(6:4)
+                WHEN "ctlz" MOVE '    MOVE "L" TO BOP-OP.' TO E-LINE
+                WHEN "cttz" MOVE '    MOVE "T" TO BOP-OP.' TO E-LINE
+                WHEN OTHER  MOVE '    MOVE "P" TO BOP-OP.' TO E-LINE
+            END-EVALUATE
+            PERFORM EMIT
+            MOVE SPLIT-VAL(1) TO OPND
+            PERFORM RESOLVE-OPERAND
+            MOVE SPACES TO E-LINE
+            STRING "    MOVE " DELIMITED BY SIZE OPX DELIMITED BY SPACE
+                   " TO BOP-A." DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
+            MOVE TW TO NUM-VAL
+            PERFORM ED-NUM
+            MOVE SPACES TO E-LINE
+            STRING "    MOVE " DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                   " TO BOP-W." DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
+            MOVE '    CALL "cobolc_bitcount" USING BOP-OP BOP-A BOP-W BOP-R.'
+                TO E-LINE
+            PERFORM EMIT
+            MOVE "BOP-R" TO M1
+            PERFORM EMIT-MOVE-M1-DX
+        WHEN CALLEE(1:5) = "llvm." AND CALLEE(10:5) = ".sat."
+            *> saturating add/sub: clamp instead of wrapping
+            MOVE SPLIT-TY(1) TO TY
+            PERFORM TYPE-WIDTH
+            MOVE SPLIT-VAL(1) TO OPND
+            PERFORM RESOLVE-OPERAND
+            MOVE OPE TO X1
+            MOVE SPLIT-VAL(2) TO OPND
+            PERFORM RESOLVE-OPERAND
+            MOVE OPE TO X2
+            IF CALLEE(7:3) = "add" MOVE " + " TO COP ELSE MOVE " - " TO COP END-IF
+            MOVE SPACES TO E-LINE
+            IF CALLEE(6:1) = "u"
+                STRING "    COMPUTE TBIG = FUNCTION MOD(" DELIMITED BY SIZE
+                       X1 DELIMITED BY SPACE ", " DELIMITED BY SIZE
+                       FULL-TXT DELIMITED BY SPACE ")" DELIMITED BY SIZE
+                       COP DELIMITED BY SIZE "FUNCTION MOD(" DELIMITED BY SIZE
+                       X2 DELIMITED BY SPACE ", " DELIMITED BY SIZE
+                       FULL-TXT DELIMITED BY SPACE ")." DELIMITED BY SIZE
+                       INTO E-LINE
+                PERFORM EMIT
+                MOVE "    IF TBIG < 0 MOVE 0 TO TBIG END-IF." TO E-LINE
+                PERFORM EMIT
+                MOVE SPACES TO E-LINE
+                STRING "    IF TBIG >= " DELIMITED BY SIZE FULL-TXT DELIMITED BY SPACE
+                       " COMPUTE TBIG = " DELIMITED BY SIZE
+                       FULL-TXT DELIMITED BY SPACE " - 1 END-IF." DELIMITED BY SIZE
+                       INTO E-LINE
+            ELSE
+                STRING "    COMPUTE TBIG = " DELIMITED BY SIZE
+                       X1 DELIMITED BY SPACE COP DELIMITED BY SIZE
+                       X2 DELIMITED BY SPACE "." DELIMITED BY SIZE INTO E-LINE
+                PERFORM EMIT
+                MOVE SPACES TO E-LINE
+                STRING "    IF TBIG < -" DELIMITED BY SIZE HALF-TXT DELIMITED BY SPACE
+                       " COMPUTE TBIG = 0 - " DELIMITED BY SIZE
+                       HALF-TXT DELIMITED BY SPACE " END-IF." DELIMITED BY SIZE
+                       INTO E-LINE
+                PERFORM EMIT
+                MOVE SPACES TO E-LINE
+                STRING "    IF TBIG >= " DELIMITED BY SIZE HALF-TXT DELIMITED BY SPACE
+                       " COMPUTE TBIG = " DELIMITED BY SIZE
+                       HALF-TXT DELIMITED BY SPACE " - 1 END-IF." DELIMITED BY SIZE
+                       INTO E-LINE
+            END-IF
+            PERFORM EMIT
+            PERFORM EMIT-WRAP-TBIG
+        WHEN CALLEE(1:10) = "llvm.fshl." OR CALLEE(1:10) = "llvm.fshr."
+            *> funnel shift (a rotate when a = b): concatenate a:b, shift,
+            *> keep one word. Done with powers of two, naturally.
+            MOVE SPLIT-TY(1) TO TY
+            PERFORM TYPE-WIDTH
+            MOVE SPLIT-VAL(1) TO OPND
+            PERFORM RESOLVE-OPERAND
+            MOVE OPE TO X1
+            MOVE SPLIT-VAL(2) TO OPND
+            PERFORM RESOLVE-OPERAND
+            MOVE OPE TO X2
+            MOVE SPLIT-VAL(3) TO OPND
+            PERFORM RESOLVE-OPERAND
+            MOVE TW TO NUM-VAL
+            PERFORM ED-NUM
+            *> T64 = shift amount mod width (for fshr: width - that)
+            MOVE SPACES TO E-LINE
+            STRING "    COMPUTE T64 = FUNCTION MOD(" DELIMITED BY SIZE
+                   OPE DELIMITED BY SPACE ", " DELIMITED BY SIZE
+                   NUM-TXT DELIMITED BY SPACE ")." DELIMITED BY SIZE
+                   INTO E-LINE
+            PERFORM EMIT
+            IF CALLEE(10:1) = "r"
+                MOVE SPACES TO E-LINE
+                STRING "    IF T64 NOT = 0 COMPUTE T64 = " DELIMITED BY SIZE
+                       NUM-TXT DELIMITED BY SPACE " - T64 END-IF." DELIMITED BY SIZE
+                       INTO E-LINE
+                PERFORM EMIT
+            END-IF
+            MOVE SPACES TO E-LINE
+            STRING "    COMPUTE TBIG = FUNCTION MOD(FUNCTION MOD(" DELIMITED BY SIZE
+                   X1 DELIMITED BY SPACE ", " DELIMITED BY SIZE
+                   FULL-TXT DELIMITED BY SPACE ") * (2 ** T64), " DELIMITED BY SIZE
+                   FULL-TXT DELIMITED BY SPACE ")" DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
+            MOVE SPACES TO E-LINE
+            STRING "        + FUNCTION INTEGER(FUNCTION MOD(" DELIMITED BY SIZE
+                   X2 DELIMITED BY SPACE ", " DELIMITED BY SIZE
+                   FULL-TXT DELIMITED BY SPACE ") / (2 ** (" DELIMITED BY SIZE
+                   NUM-TXT DELIMITED BY SPACE " - T64)))." DELIMITED BY SIZE
+                   INTO E-LINE
+            PERFORM EMIT
+            *> T64 = 0: the second term is b / 2^w = 0 (floor), as required
             PERFORM EMIT-WRAP-TBIG
         WHEN CALLEE(1:13) = "llvm.va_start"
             *> *ap = the hidden buffer pointer this function was given
@@ -2022,12 +2996,23 @@ PARSE-GLOBAL.
             MOVE K TO K2
         END-IF
     END-PERFORM
-    IF K2 = 0 OR K2 + 2 > TOK-N
-        MOVE "unsupported global (extern data or alias?)" TO FATAL-MSG
+    MOVE "N" TO G-EXT
+    PERFORM VARYING K FROM 3 BY 1 UNTIL K >= K2 OR K2 = 0
+        IF TOK(K) = "external" OR TOK(K) = "extern_weak"
+            MOVE "Y" TO G-EXT
+        END-IF
+    END-PERFORM
+    IF K2 = 0 OR K2 + 1 > TOK-N OR (G-EXT = "N" AND K2 + 2 > TOK-N)
+        MOVE "unsupported global (alias or malformed?)" TO FATAL-MSG
         PERFORM FATAL
     END-IF
     MOVE TOK(K2 + 1) TO G-TY
-    MOVE TOK(K2 + 2) TO G-INIT
+    IF G-EXT = "Y"
+        *> we are the linker now: give it zeroed storage
+        MOVE "zeroinitializer" TO G-INIT
+    ELSE
+        MOVE TOK(K2 + 2) TO G-INIT
+    END-IF
     MOVE 8 TO ALIGN-N
     PERFORM VARYING K FROM K2 BY 1 UNTIL K >= TOK-N
         IF TOK(K) = "align"
@@ -2035,10 +3020,104 @@ PARSE-GLOBAL.
         END-IF
     END-PERFORM.
 
+*> [{ i32 65535, ptr @f, ptr null }, ...] -> CT-TABLE, run before main
+REGISTER-CTORS.
+    MOVE G-INIT TO WK-INIT1
+    PERFORM STRIP-AGGREGATE
+    PERFORM SPLIT-ARGS
+    PERFORM VARYING SJ FROM 1 BY 1 UNTIL SJ > SPLIT-N
+        PERFORM PIECE-REST
+        MOVE WK-VAL TO WK-INIT1
+        PERFORM STRIP-AGGREGATE
+        MOVE PARGS TO S2-SRC
+        MOVE PARGS-LEN TO S2-LEN
+        PERFORM SPLIT2
+        IF CT-N < 64 AND S2-N >= 2
+            ADD 1 TO CT-N
+            MOVE S2-ITEM(1) TO LW-IN
+            PERFORM LAST-WORD
+            MOVE FUNCTION NUMVAL(LW-OUT) TO CT-PRIO(CT-N)
+            MOVE S2-ITEM(2) TO LW-IN
+            PERFORM LAST-WORD
+            MOVE SPACES TO CT-NAME(CT-N)
+            MOVE LW-OUT(2:) TO CT-NAME(CT-N)
+        END-IF
+    END-PERFORM.
+
+RECORD-ALIAS.
+    IF AL-N >= 1024
+        MOVE "more than 1024 aliases" TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    ADD 1 TO AL-N
+    MOVE TOK(1) TO AL-NAME(AL-N)
+    MOVE SPACES TO AL-TGT(AL-N)
+    MOVE "N" TO AL-DONE(AL-N)
+    PERFORM VARYING K FROM TOK-N BY -1 UNTIL K < 3
+        IF TOK(K)(1:1) = "@"
+            MOVE TOK(K) TO AL-TGT(AL-N)
+            EXIT PERFORM
+        END-IF
+    END-PERFORM
+    IF AL-TGT(AL-N) = SPACES
+        MOVE "alias of a constant expression (not supported)" TO FATAL-MSG
+        PERFORM FATAL
+    END-IF.
+
+*> After pass 1: an alias of a function becomes a function-table entry
+*> pointing at it; an alias of data becomes a global at the same address.
+*> Repeat, because aliases can name aliases.
+RESOLVE-ALIASES.
+    MOVE "Y" TO AL-PROGRESS
+    PERFORM UNTIL AL-PROGRESS = "N"
+        MOVE "N" TO AL-PROGRESS
+        PERFORM VARYING AL-I FROM 1 BY 1 UNTIL AL-I > AL-N
+            IF AL-DONE(AL-I) = "N"
+                MOVE AL-TGT(AL-I) TO LK-NAME
+                PERFORM FIND-FUNC
+                IF FN-T-IDX > 0
+                    ADD 1 TO FN-T-N
+                    MOVE AL-NAME(AL-I)(2:) TO FN-T-NAME(FN-T-N)
+                    MOVE "N" TO FN-T-TAKEN(FN-T-N)
+                    MOVE FN-T-DEF(FN-T-IDX) TO FN-T-DEF(FN-T-N)
+                    MOVE FN-T-IDX TO FN-T-ALIAS(FN-T-N)
+                    MOVE "Y" TO AL-DONE(AL-I) AL-PROGRESS
+                ELSE
+                    PERFORM FIND-GLOBAL
+                    IF LK-FOUND = "Y"
+                        ADD 1 TO SYM-N
+                        MOVE SYM-N TO SYM-GN
+                        MOVE AL-NAME(AL-I) TO SYM-NAME(SYM-N)
+                        MOVE "G" TO SYM-KIND(SYM-N)
+                        MOVE LK-VAL TO SYM-VAL(SYM-N)
+                        MOVE "Y" TO AL-DONE(AL-I) AL-PROGRESS
+                    END-IF
+                END-IF
+            END-IF
+        END-PERFORM
+    END-PERFORM.
+
+*> Linker-provided symbols get the addresses our memory map implies.
+PATCH-LINKER-SYMBOLS.
+    COMPUTE HEAP-BASE = GLOBAL-BRK + 16 - FUNCTION MOD(GLOBAL-BRK, 16)
+    PERFORM VARYING K2 FROM 1 BY 1 UNTIL K2 > SYM-GN
+        EVALUATE SYM-NAME(K2)
+            WHEN "@__heap_base" WHEN "@__data_end"
+                MOVE HEAP-BASE TO SYM-VAL(K2)
+            WHEN "@__heap_end" WHEN "@__stack_low"
+                MOVE 3145728 TO SYM-VAL(K2)
+            WHEN "@__stack_high"
+                MOVE 4194304 TO SYM-VAL(K2)
+            WHEN "@__global_base"
+                MOVE 1024 TO SYM-VAL(K2)
+        END-EVALUATE
+    END-PERFORM.
+
 *> pass 1: give the global an address
 ALLOCATE-GLOBAL.
     PERFORM PARSE-GLOBAL
     IF G-SKIP = "Y"
+        PERFORM RECORD-ALIAS
         EXIT PARAGRAPH
     END-IF
     MOVE G-TY TO TS-TY
@@ -2063,6 +3142,10 @@ ALLOCATE-GLOBAL.
 INIT-GLOBAL.
     PERFORM PARSE-GLOBAL
     IF G-SKIP = "Y"
+        EXIT PARAGRAPH
+    END-IF
+    IF TOK(1) = "@llvm.global_ctors"
+        PERFORM REGISTER-CTORS
         EXIT PARAGRAPH
     END-IF
     MOVE TOK(1) TO LK-NAME
@@ -2149,7 +3232,7 @@ INIT-STRUCT-VALUE.
 *> TY = element/field type, WK-VAL = its constant, WK-FADDR = address.
 INIT-FIELD.
     IF TY(1:1) = "[" OR TY(1:1) = "%" OR TY(1:1) = "{" OR TY(1:1) = "<"
-        IF WK-N >= 1024
+        IF WK-N >= 256
             MOVE "global initializer nested too deeply/widely" TO FATAL-MSG
             PERFORM FATAL
         END-IF
@@ -2217,6 +3300,10 @@ PIECE-REST.
 INIT-SCALAR.
     *> fix the width before RESOLVE-OPERAND (constant GEPs clobber TS-SIZE)
     PERFORM SET-PUN-REGS
+    IF M1 = "WIDE"
+        MOVE "initializer for an integer wider than 64 bits" TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
     PERFORM RESOLVE-OPERAND
     MOVE SPACES TO E-LINE
     STRING "    MOVE " DELIMITED BY SIZE OPX DELIMITED BY SPACE
@@ -2444,18 +3531,269 @@ FLOAT-HEX.
     END-PERFORM
     PERFORM DOUBLE-BITS-OUT.
 
-*> "1.500000e+00" -> NUM-VAL. LLVM only prints the decimal form when it
-*> is exact, so GnuCOBOL's decimal-to-double conversion is safe here.
+*> "9.995000e+01" -> NUM-VAL: the correctly rounded double (then as FCTX).
+*> value = D * 10^k with D the digits. k >= 0: D * 5^k exactly, times 2^k.
+*> k < 0: D * 2^100 / 5^-k with the remainder as a sticky bit, times
+*> 2^(-100+k). Then round to nearest even, exactly as softfloat does.
 FLOAT-DEC.
     MOVE FUNCTION UPPER-CASE(OPND) TO FC-STR
-    COMPUTE XF64 = FUNCTION NUMVAL-F(FC-STR)
-    MOVE XF64B TO XI64B
-    IF FC-STR(1:1) = "-" AND XI64 = 0
-        *> NUMVAL-F loses the sign of -0.0
-        MOVE -9223372036854775808 TO XI64
+    MOVE 0 TO DC-S DC-D DC-FD DC-EPOS
+    MOVE "N" TO DC-SEEN-DOT
+    IF FC-STR(1:1) = "-"
+        MOVE 1 TO DC-S
     END-IF
-    COMPUTE FC-U = FUNCTION MOD(XI64, 18446744073709551616)
+    PERFORM VARYING DC-I FROM 1 BY 1 UNTIL DC-I > 64 OR DC-EPOS > 0
+        EVALUATE TRUE
+            WHEN FC-STR(DC-I:1) = "E"
+                MOVE DC-I TO DC-EPOS
+            WHEN FC-STR(DC-I:1) = "."
+                MOVE "Y" TO DC-SEEN-DOT
+            WHEN FC-STR(DC-I:1) >= "0" AND FC-STR(DC-I:1) <= "9"
+                COMPUTE DC-D = DC-D * 10
+                    + FUNCTION ORD(FC-STR(DC-I:1)) - FUNCTION ORD("0")
+                IF DC-SEEN-DOT = "Y"
+                    ADD 1 TO DC-FD
+                END-IF
+        END-EVALUATE
+    END-PERFORM
+    COMPUTE DC-K = FUNCTION NUMVAL(FC-STR(DC-EPOS + 1:)) - DC-FD
+    IF DC-D NOT = 0
+        PERFORM UNTIL FUNCTION MOD(DC-D, 10) NOT = 0
+            DIVIDE DC-D BY 10 GIVING DC-D
+            ADD 1 TO DC-K
+        END-PERFORM
+    END-IF
+    IF DC-D NOT = 0 AND (DC-K > 44 OR DC-K < -27)
+        PERFORM DC-BIG-SEARCH
+        PERFORM DOUBLE-BITS-OUT
+        EXIT PARAGRAPH
+    END-IF
+    MOVE "N" TO DC-STICKY
+    EVALUATE TRUE
+        WHEN DC-D = 0
+            MOVE 0 TO DC-M
+        WHEN DC-K >= 0
+            MOVE DC-D TO DC-M
+            PERFORM DC-K TIMES
+                MULTIPLY 5 BY DC-M
+            END-PERFORM
+            MOVE DC-K TO DC-E
+        WHEN OTHER
+            MOVE 1 TO DC-P5
+            COMPUTE DC-I = 0 - DC-K
+            PERFORM DC-I TIMES
+                MULTIPLY 5 BY DC-P5
+            END-PERFORM
+            COMPUTE DC-N = DC-D * TP2(101)
+            DIVIDE DC-N BY DC-P5 GIVING DC-M REMAINDER DC-R
+            IF DC-R NOT = 0
+                MOVE "Y" TO DC-STICKY
+            END-IF
+            COMPUTE DC-E = DC-K - 100
+    END-EVALUATE
+    PERFORM DC-PACK
     PERFORM DOUBLE-BITS-OUT.
+
+*> Out-of-range exponents (1e-300, 3.3e-27, 4.4e44...): binary-search the
+*> bit pattern for the largest double <= D * 10^k, then compare with the
+*> midpoint to the next one. Comparisons are exact, in a small bignum.
+DC-BIG-SEARCH.
+    MOVE 0 TO BS-LO
+    COMPUTE BS-HI = 9218868437227405312
+    PERFORM UNTIL BS-LO >= BS-HI
+        COMPUTE BS-MID = (BS-LO + BS-HI + 1) / 2
+        MOVE BS-MID TO BS-B
+        PERFORM BITS-TO-ME
+        PERFORM BIG-COMPARE
+        IF CM-RES >= 0
+            MOVE BS-MID TO BS-LO
+        ELSE
+            COMPUTE BS-HI = BS-MID - 1
+        END-IF
+    END-PERFORM
+    *> BS-LO = largest double <= value. Round to nearest, ties to even.
+    MOVE BS-LO TO BS-B
+    PERFORM BITS-TO-ME
+    COMPUTE CM-M = CM-M * 2 + 1
+    SUBTRACT 1 FROM CM-E
+    PERFORM BIG-COMPARE
+    IF CM-RES > 0 OR (CM-RES = 0 AND FUNCTION MOD(BS-LO, 2) = 1)
+        ADD 1 TO BS-LO
+    END-IF
+    COMPUTE FC-U = BS-LO + DC-S * 9223372036854775808.
+
+*> BS-B (positive double bits) -> CM-M, CM-E: value = CM-M * 2^CM-E
+BITS-TO-ME.
+    DIVIDE BS-B BY TP2(53) GIVING DC-EF REMAINDER DC-FR
+    IF DC-EF = 0
+        MOVE DC-FR TO CM-M
+        MOVE -1074 TO CM-E
+    ELSE
+        COMPUTE CM-M = DC-FR + TP2(53)
+        COMPUTE CM-E = DC-EF - 1075
+    END-IF.
+
+*> sign of (DC-D * 10^DC-K) - (CM-M * 2^CM-E) -> CM-RES (-1/0/1).
+*> Both sides scaled to integers: D*10^max(k,0)*2^max(-e,0) against
+*> M*2^max(e,0)*10^max(-k,0).
+BIG-COMPARE.
+    MOVE 1 TO BN-W
+    MOVE DC-D TO BN-X
+    PERFORM BN-SET
+    IF DC-K > 0
+        MOVE DC-K TO BN-N
+        PERFORM BN-MUL-P10
+    END-IF
+    IF CM-E < 0
+        COMPUTE BN-N = 0 - CM-E
+        PERFORM BN-MUL-P2
+    END-IF
+    MOVE 2 TO BN-W
+    MOVE CM-M TO BN-X
+    PERFORM BN-SET
+    IF CM-E > 0
+        MOVE CM-E TO BN-N
+        PERFORM BN-MUL-P2
+    END-IF
+    IF DC-K < 0
+        COMPUTE BN-N = 0 - DC-K
+        PERFORM BN-MUL-P10
+    END-IF
+    PERFORM BN-CMP
+    MOVE BN-C TO CM-RES.
+
+BN-SET.
+    MOVE 0 TO BN-LEN(BN-W)
+    PERFORM UNTIL BN-X = 0
+        ADD 1 TO BN-LEN(BN-W)
+        COMPUTE BN-LIMB(BN-W, BN-LEN(BN-W)) = FUNCTION MOD(BN-X, 1000000000)
+        DIVIDE BN-X BY 1000000000 GIVING BN-X
+    END-PERFORM.
+
+*> number BN-W *= BN-K (BN-K < 2^31)
+BN-MUL-K.
+    MOVE 0 TO BN-CARRY
+    PERFORM VARYING BN-I FROM 1 BY 1 UNTIL BN-I > BN-LEN(BN-W)
+        COMPUTE BN-T = BN-LIMB(BN-W, BN-I) * BN-K + BN-CARRY
+        DIVIDE BN-T BY 1000000000 GIVING BN-CARRY
+            REMAINDER BN-LIMB(BN-W, BN-I)
+    END-PERFORM
+    PERFORM UNTIL BN-CARRY = 0
+        IF BN-LEN(BN-W) >= 64
+            MOVE "bignum overflow converting a float constant" TO FATAL-MSG
+            PERFORM FATAL
+        END-IF
+        ADD 1 TO BN-LEN(BN-W)
+        COMPUTE BN-LIMB(BN-W, BN-LEN(BN-W)) = FUNCTION MOD(BN-CARRY, 1000000000)
+        DIVIDE BN-CARRY BY 1000000000 GIVING BN-CARRY
+    END-PERFORM.
+
+BN-MUL-P2.
+    PERFORM UNTIL BN-N < 29
+        MOVE 536870912 TO BN-K
+        PERFORM BN-MUL-K
+        SUBTRACT 29 FROM BN-N
+    END-PERFORM
+    IF BN-N > 0
+        MOVE TP2(BN-N + 1) TO BN-K
+        PERFORM BN-MUL-K
+    END-IF.
+
+BN-MUL-P10.
+    PERFORM UNTIL BN-N < 9
+        MOVE 1000000000 TO BN-K
+        PERFORM BN-MUL-K
+        SUBTRACT 9 FROM BN-N
+    END-PERFORM
+    IF BN-N > 0
+        MOVE 1 TO BN-K
+        PERFORM BN-N TIMES
+            MULTIPLY 10 BY BN-K
+        END-PERFORM
+        PERFORM BN-MUL-K
+    END-IF.
+
+BN-CMP.
+    MOVE 0 TO BN-C
+    EVALUATE TRUE
+        WHEN BN-LEN(1) > BN-LEN(2)
+            MOVE 1 TO BN-C
+        WHEN BN-LEN(1) < BN-LEN(2)
+            MOVE -1 TO BN-C
+        WHEN OTHER
+            PERFORM VARYING BN-I FROM BN-LEN(1) BY -1 UNTIL BN-I < 1
+                IF BN-LIMB(1, BN-I) > BN-LIMB(2, BN-I)
+                    MOVE 1 TO BN-C
+                    EXIT PERFORM
+                END-IF
+                IF BN-LIMB(1, BN-I) < BN-LIMB(2, BN-I)
+                    MOVE -1 TO BN-C
+                    EXIT PERFORM
+                END-IF
+            END-PERFORM
+    END-EVALUATE.
+
+*> DC-S, DC-M (+sticky), DC-E -> FC-U, unsigned IEEE double bits (RNE)
+DC-PACK.
+    IF DC-M = 0
+        COMPUTE FC-U = DC-S * 9223372036854775808
+        EXIT PARAGRAPH
+    END-IF
+    *> bit length of DC-M by binary search over TP2
+    MOVE 0 TO DC-LO
+    MOVE 126 TO DC-HI
+    PERFORM UNTIL DC-LO >= DC-HI
+        COMPUTE DC-MID = (DC-LO + DC-HI + 1) / 2
+        IF TP2(DC-MID + 1) <= DC-M
+            MOVE DC-MID TO DC-LO
+        ELSE
+            COMPUTE DC-HI = DC-MID - 1
+        END-IF
+    END-PERFORM
+    COMPUTE DC-BL = DC-LO + 1
+    IF DC-STICKY = "Y" AND DC-BL < 56
+        COMPUTE DC-SH = 56 - DC-BL
+        COMPUTE DC-M = DC-M * TP2(DC-SH + 1)
+        SUBTRACT DC-SH FROM DC-E
+        ADD DC-SH TO DC-BL
+    END-IF
+    COMPUTE DC-TOP = DC-E + DC-BL - 1
+    COMPUTE DC-QE = DC-TOP - 52
+    IF DC-QE < -1074
+        MOVE -1074 TO DC-QE
+    END-IF
+    COMPUTE DC-SH = DC-QE - DC-E
+    IF DC-SH > 0
+        IF DC-SH > DC-BL
+            MOVE 0 TO DC-Q
+        ELSE
+            DIVIDE DC-M BY TP2(DC-SH + 1) GIVING DC-Q REMAINDER DC-X
+            MOVE TP2(DC-SH) TO DC-HALF
+            IF DC-X > DC-HALF
+               OR (DC-X = DC-HALF AND (DC-STICKY = "Y"
+                                       OR FUNCTION MOD(DC-Q, 2) = 1))
+                ADD 1 TO DC-Q
+            END-IF
+        END-IF
+    ELSE
+        COMPUTE DC-Q = DC-M * TP2(1 - DC-SH)
+    END-IF
+    IF DC-Q = TP2(54)
+        MOVE TP2(53) TO DC-Q
+        ADD 1 TO DC-QE
+    END-IF
+    IF DC-Q >= TP2(53)
+        COMPUTE DC-EF = DC-QE + 52 + 1023
+        COMPUTE DC-FR = DC-Q - TP2(53)
+        IF DC-EF >= 2047
+            MOVE 2047 TO DC-EF
+            MOVE 0 TO DC-FR
+        END-IF
+    ELSE
+        MOVE 0 TO DC-EF
+        MOVE DC-Q TO DC-FR
+    END-IF
+    COMPUTE FC-U = DC-EF * TP2(53) + DC-FR + DC-S * 9223372036854775808.
 
 *> FC-U = unsigned double bits -> NUM-VAL, as a double or (exactly) as a
 *> float, in canonical signed form.
@@ -2497,6 +3835,37 @@ DOUBLE-BITS-OUT.
             END-IF
     END-EVALUATE
     COMPUTE NUM-VAL = FC-M32 - FC-S * 2147483648.
+
+*> MG-IN (a C/IR function name) -> MG-OUT, the program's external name.
+*>   foo                                   -> c_foo
+*>   __imported_wasi_snapshot_preview1_x   -> wasi_x   (runtime/wasi.cob)
+*>   anything longer than 29 characters    -> c_<first 20>_<8 hex of hash>
+*> GnuCOBOL caps external names at 31 characters; libc does not.
+MANGLE.
+    MOVE MG-IN TO MG-T
+    INSPECT MG-T REPLACING ALL "." BY "_"
+    MOVE SPACES TO MG-OUT
+    COMPUTE MG-L = FUNCTION LENGTH(FUNCTION TRIM(MG-T TRAILING))
+    EVALUATE TRUE
+        WHEN MG-T(1:34) = "__imported_wasi_snapshot_preview1_"
+            STRING "wasi_" DELIMITED BY SIZE MG-T(35:) DELIMITED BY SPACE
+                   INTO MG-OUT
+        WHEN MG-L <= 29
+            STRING "c_" DELIMITED BY SIZE MG-T DELIMITED BY SPACE INTO MG-OUT
+        WHEN OTHER
+            MOVE 0 TO MG-H
+            PERFORM VARYING MG-I FROM 1 BY 1 UNTIL MG-I > MG-L
+                COMPUTE MG-H = FUNCTION MOD(MG-H * 31
+                             + FUNCTION ORD(MG-T(MG-I:1)), 4294967296)
+            END-PERFORM
+            PERFORM VARYING MG-I FROM 8 BY -1 UNTIL MG-I < 1
+                MOVE HEXDIG(FUNCTION MOD(MG-H, 16) + 1:1) TO MG-HEX(MG-I:1)
+                DIVIDE MG-H BY 16 GIVING MG-H
+            END-PERFORM
+            STRING "c_" DELIMITED BY SIZE MG-T(1:20) DELIMITED BY SIZE
+                   "_" DELIMITED BY SIZE MG-HEX DELIMITED BY SIZE
+                   INTO MG-OUT
+    END-EVALUATE.
 
 FIND-LOCAL.
     MOVE "N" TO LK-FOUND
@@ -2553,10 +3922,31 @@ TYPE-WIDTH.
             MOVE "9223372036854775808" TO HALF-TXT
             MOVE "18446744073709551616" TO FULL-TXT
         WHEN OTHER
-            MOVE SPACES TO FATAL-MSG
-            STRING "unsupported integer type: " DELIMITED BY SIZE
-                   TY DELIMITED BY SPACE INTO FATAL-MSG
-            PERFORM FATAL
+            *> any iN up to i120 (38 decimal digits must hold 2^N): clang
+            *> makes i65 for 64-bit overflow checks. Powers by doubling,
+            *> because GnuCOBOL's ** is wrong past about 2^70.
+            IF TY(1:1) NOT = "i" OR FUNCTION TEST-NUMVAL(TY(2:)) NOT = 0
+                MOVE SPACES TO FATAL-MSG
+                STRING "unsupported integer type: " DELIMITED BY SIZE
+                       TY DELIMITED BY SPACE INTO FATAL-MSG
+                PERFORM FATAL
+            END-IF
+            MOVE FUNCTION NUMVAL(TY(2:)) TO TW
+            IF TW < 1 OR TW > 120
+                MOVE SPACES TO FATAL-MSG
+                STRING "integer type too wide for 38 COBOL digits: "
+                       DELIMITED BY SIZE TY DELIMITED BY SPACE INTO FATAL-MSG
+                PERFORM FATAL
+            END-IF
+            MOVE 1 TO TW-BIG
+            PERFORM VARYING TW-I FROM 2 BY 1 UNTIL TW-I > TW
+                ADD TW-BIG TO TW-BIG
+            END-PERFORM
+            MOVE TW-BIG TO TW-ED
+            MOVE FUNCTION TRIM(TW-ED) TO HALF-TXT
+            ADD TW-BIG TO TW-BIG
+            MOVE TW-BIG TO TW-ED
+            MOVE FUNCTION TRIM(TW-ED) TO FULL-TXT
     END-EVALUATE.
 
 *> TS-TY -> TS-SIZE (and SA-ALIGN). Forces struct layout if needed.
@@ -2598,6 +3988,24 @@ SIZE-ALIGN.
             MOVE 4 TO SA-SIZE SA-ALIGN
         WHEN SA-TY = "i64" OR SA-TY = "double"
             MOVE 8 TO SA-SIZE SA-ALIGN
+        WHEN SA-TY(1:1) = "i" AND FUNCTION TEST-NUMVAL(SA-TY(2:)) = 0
+            *> odd widths: round the byte count up to 1/2/4/8/16
+            COMPUTE TW-N = (FUNCTION NUMVAL(SA-TY(2:)) + 7) / 8
+            EVALUATE TRUE
+                WHEN TW-N <= 1  MOVE 1  TO SA-SIZE
+                WHEN TW-N <= 2  MOVE 2  TO SA-SIZE
+                WHEN TW-N <= 4  MOVE 4  TO SA-SIZE
+                WHEN TW-N <= 8  MOVE 8  TO SA-SIZE
+                WHEN TW-N <= 16 MOVE 16 TO SA-SIZE
+                WHEN OTHER
+                    MOVE "integer type wider than 128 bits" TO FATAL-MSG
+                    PERFORM FATAL
+            END-EVALUATE
+            IF SA-SIZE > 8
+                MOVE 8 TO SA-ALIGN
+            ELSE
+                MOVE SA-SIZE TO SA-ALIGN
+            END-IF
         WHEN SA-TY(1:1) = "%" OR SA-TY(1:1) = "{" OR SA-TY(1:2) = "<{"
             MOVE SA-TY TO FS-NAME
             PERFORM FIND-STRUCT
@@ -2742,6 +4150,9 @@ CONST-GEP.
             MOVE LK-VAL TO CG-ADDR
         WHEN LW-OUT = "null"
             MOVE 0 TO CG-ADDR
+        WHEN FUNCTION TEST-NUMVAL(LW-OUT) = 0
+            *> an inner constant expression, already folded to a number
+            MOVE FUNCTION NUMVAL(LW-OUT) TO CG-ADDR
         WHEN OTHER
             MOVE "nested constant expression in getelementptr" TO FATAL-MSG
             PERFORM FATAL
@@ -2915,6 +4326,17 @@ WRITE-PROLOGUE.
     PERFORM WRITE-OUT
     MOVE '    CALL "c_main"' TO E-LINE
     PERFORM WRITE-OUT
+    *> a real libc is linked in: let exit() flush stdio and call proc_exit
+    MOVE "@exit" TO LK-NAME
+    PERFORM FIND-FUNC
+    IF FN-T-IDX > 0
+        IF FN-T-DEF(FN-T-IDX) = "Y"
+            MOVE "    MOVE CC-RET TO CC-ARG(1)" TO E-LINE
+            PERFORM WRITE-OUT
+            MOVE '    CALL "c_exit"' TO E-LINE
+            PERFORM WRITE-OUT
+        END-IF
+    END-IF
     MOVE "    MOVE CC-RET TO RETURN-CODE" TO E-LINE
     PERFORM WRITE-OUT
     MOVE "    STOP RUN." TO E-LINE
@@ -2948,6 +4370,30 @@ WRITE-INIT-PROGRAM.
     STRING "    MOVE " DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
            " TO CC-BRK." DELIMITED BY SIZE INTO E-LINE
     PERFORM WRITE-OUT
+    *> C constructors, lowest priority number first
+    PERFORM VARYING CT-I FROM 2 BY 1 UNTIL CT-I > CT-N
+        MOVE CT-PRIO(CT-I) TO CT-TMP-P
+        MOVE CT-NAME(CT-I) TO CT-TMP-N
+        COMPUTE CT-J = CT-I - 1
+        PERFORM UNTIL CT-J < 1
+            IF CT-PRIO(CT-J) <= CT-TMP-P
+                EXIT PERFORM
+            END-IF
+            MOVE CT-PRIO(CT-J) TO CT-PRIO(CT-J + 1)
+            MOVE CT-NAME(CT-J) TO CT-NAME(CT-J + 1)
+            SUBTRACT 1 FROM CT-J
+        END-PERFORM
+        MOVE CT-TMP-P TO CT-PRIO(CT-J + 1)
+        MOVE CT-TMP-N TO CT-NAME(CT-J + 1)
+    END-PERFORM
+    PERFORM VARYING CT-I FROM 1 BY 1 UNTIL CT-I > CT-N
+        MOVE CT-NAME(CT-I) TO MG-IN
+        PERFORM MANGLE
+        MOVE SPACES TO E-LINE
+        STRING '    CALL "' DELIMITED BY SIZE MG-OUT DELIMITED BY SPACE
+               '"' DELIMITED BY SIZE INTO E-LINE
+        PERFORM WRITE-OUT
+    END-PERFORM
     MOVE "    GOBACK." TO E-LINE
     PERFORM WRITE-OUT
     MOVE "END PROGRAM COBOLC-INIT." TO E-LINE
@@ -2991,11 +4437,11 @@ WRITE-DISPATCH-PROGRAM.
         IF FN-T-TAKEN(FF-I) = "Y"
             COMPUTE NUM-VAL = FN-ID-BASE + FF-I
             PERFORM ED-NUM
-            MOVE FN-T-NAME(FF-I) TO CALLEE
-            INSPECT CALLEE REPLACING ALL "." BY "_"
+            MOVE FN-T-NAME(FF-I) TO MG-IN
+            PERFORM MANGLE
             MOVE SPACES TO E-LINE
             STRING "        WHEN " DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
-                   ' CALL "c_' DELIMITED BY SIZE CALLEE DELIMITED BY SPACE
+                   ' CALL "' DELIMITED BY SIZE MG-OUT DELIMITED BY SPACE
                    '"' DELIMITED BY SIZE INTO E-LINE
             PERFORM WRITE-OUT
         END-IF

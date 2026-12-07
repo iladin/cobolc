@@ -29,6 +29,17 @@ BB-4.
 
 and exits with 42.
 
+## It runs real libc
+
+```sh
+make wasi-libc                      # builds musl (via wasi-libc) as LLVM bitcode, once
+bin/c2cob --wasi hello.c -o hello   # #include <stdio.h> and all
+```
+
+`printf`, `malloc`, `qsort`, `strtod` and the rest are musl's own C code, compiled to COBOL along with
+your program. The bottom of the stack is `runtime/wasi.cob`, the "operating system", where `fd_write`
+`DISPLAY`s the bytes. Hello world is 31,436 lines of COBOL. Its output is byte-identical to glibc.
+
 ## What works
 
 - `int`, `char`, `short`, `long long`, signed and unsigned, with correct wraparound.
@@ -46,8 +57,7 @@ and exits with 42.
 
 ## What doesn't (yet): see [docs/ROADMAP.md](docs/ROADMAP.md)
 
-Real libc via wasi-libc,
-and the stretch goal: running Lua on COBOL.
+The stretch goal: running Lua (or a Forth) on COBOL. Also stdin, files, `setjmp`, and `long double`.
 
 ## Quick start
 
@@ -57,8 +67,8 @@ make test
 bin/c2cob -k tests/06_printf.c -o /tmp/printf && /tmp/printf
 ```
 
-There are no system headers on the wasm32 target (yet), so declare what you use:
-`int printf(const char *, ...);`.
+Without `--wasi`, a small stand-in libc written in COBOL is linked instead, with no headers.
+Declare what you use: `int printf(const char *, ...);`.
 
 ## Performance
 

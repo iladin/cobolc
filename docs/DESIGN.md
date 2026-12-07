@@ -154,6 +154,18 @@ GnuCOBOL's `FLOAT-LONG` arithmetic goes through decimals and isn't IEEE-exact (m
 emits `CALL "cobolc_fop" USING FOP-BLOCK` for every float op. `18_float_exact` checks thousands
 of random operations bit for bit against x86 hardware, and they all match.
 
+## 6e. Being the linker, for wasi-libc
+
+With `--wasi`, cobolc compiles a whole program *including the C library*. That makes it the linker too:
+- It allocates `external` globals and gives linker symbols (`__heap_base`, `__heap_end`, `__stack_high`)
+  addresses that match the memory map: heap from after the globals up to 3 MB, stack from 4 MB down to 3 MB.
+  `wasm.memory.grow` always fails, so dlmalloc lives within that region.
+- It resolves `alias`es, runs `llvm.global_ctors` in `COBOLC-INIT`, and calls `exit()` after `main` so stdio flushes.
+- It folds the constant expressions clang leaves in operands. With no recursion, folding is done by
+  repeatedly rewriting the innermost `( ... )` in the line text.
+- It mangles names to GnuCOBOL's 31-character limit.
+WASI imports, libc's only contact with the "OS", are COBOL programs in `runtime/wasi.cob`.
+
 ## 7. Output file shape
 
 ```
@@ -162,6 +174,9 @@ CFN-0001..n      one per C function
 COBOLC-INIT      global initializers, then sets CC-BRK past the globals
 COBOLC-DISPATCH  EVALUATE CC-FN -> CALL, for indirect calls
 ```
+
+The runtime is linked as `core.o` (bit ops, mem*), `softfloat.o`, and either `libcobolc.o` (stand-in libc)
+or `wasi.o` (WASI syscalls, under the real libc).
 
 The result is linked with `build/libcobolc.o`.
 

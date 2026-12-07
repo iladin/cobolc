@@ -31,6 +31,8 @@ Yes, C comes back out the far end. That is the joke, and it is also how the buil
 make            # build build/cobolc (translator) and build/libcobolc.o (runtime)
 make test       # all tests in tests/ — must pass
 make pending    # tests for unbuilt milestones — expected to fail
+make wasi-libc  # build the real C library (wasi-libc/musl) as bitcode, once (~30 s)
+make test-wasi  # tests/wasi: programs using #include <stdio.h> and the real libc
 bin/c2cob -k foo.c -o foo    # compile one file, keep foo.ll + foo.cob for inspection
 make ouroboros T=tests/03_fib.c   # show the C that cobc generates from our COBOL
 ```
@@ -46,11 +48,14 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
 | `src/cobolc.cob` | The translator: reads `.ll`, writes `.cob`. One big program, paragraphs grouped by concern. |
 | `runtime/cobolc-abi.cpy` | **The ABI.** EXTERNAL memory and "registers" shared by every program. Change it and rebuild everything. |
 | `runtime/softfloat.cob` | IEEE 754 binary32/64 in COBOL integers (`cobolc_fop`), plus exact `%f`. |
-| `runtime/libcobolc.cob` | libc subset in COBOL: `printf`, `puts`, `putchar`, `malloc`, `mem*`, `str*`, `exit`, plus `cobolc_bitop`. |
+| `runtime/core.cob` | Always linked: `cobolc_bitop`, `cobolc_bitcount`, `cobolc_memmove/memset`. |
+| `runtime/wasi.cob` | WASI preview1 syscalls in COBOL, under the real libc (`--wasi`). |
+| `tools/build-wasi-libc.sh` | Builds wasi-libc (pinned) as LLVM bitcode → `build/wasi/`. |
+| `runtime/libcobolc.cob` | Stand-in libc in COBOL (non-`--wasi` builds): `printf`, `puts`, `putchar`, `malloc`, `mem*`, `str*`, `exit`, plus `cobolc_bitop`. |
 | `bin/c2cob` | Driver script for the whole pipeline. |
 | `tests/`, `tests/pending/` | Passing tests, and future milestones. |
 | `docs/DESIGN.md` | How C semantics are mapped onto COBOL. Read it before changing lowering. |
-| `docs/ROADMAP.md` | Milestones, with a concrete plan for each. Real libc via wasi-libc (6) is next. |
+| `docs/ROADMAP.md` | Milestones, with a concrete plan for each. The stretch goal (Lua/Forth on COBOL) is next. |
 | `docs/LLVM-IR-PRIMER.md` | Just enough LLVM IR and C-toolchain background to work on this. |
 
 ## Architecture in one screen
@@ -75,6 +80,10 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
   whether a float literal is `float` or `double`. Set it before resolving any operand that might be a float.
 - **Varargs:** module-defined variadic functions get a hidden buffer pointer (wasm32 layout). libcobolc's
   variadic functions (`printf`) take extras in `CC-ARG`. `DETECT-VARARGS` decides which applies, per call.
+- **Values** are `PIC S9(38) COMP-3` slots, so any `iN` ≤ i120 fits. First-class `{T, i1}` aggregates use companion
+  slots `%v#1`.
+- **Pass 2 folds constant expressions** (`FOLD-CONST-EXPRS`) by rewriting the line text, innermost `( )` first.
+- **Names** go through `MANGLE` (31-character limit; `__imported_wasi_snapshot_preview1_x` → `wasi_x`).
 - **Bitwise ops:** COBOL has none, so `cobolc_bitop` peels bits off with `MOD 2`. i1 logic and `xor x, -1` are inlined.
 
 ## COBOL gotchas already paid for (add to this list)
@@ -110,6 +119,15 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
 - Differential testing beats reasoning: `18_float_exact`'s expected output comes from compiling the same C
   natively (`gcc -ffp-contract=off`). Do the same for any new numeric feature.
 - `PERFORM VARYING X FROM <expression>` is a syntax error. Compute the start into a variable first.
+- **External names max 31 characters.** Always go through `MANGLE`, never `"c_" + name` by hand.
+- More reserved words that bit: `FD` (renamed `FDN`). Also, `PERFORM (expr) TIMES` is invalid, so use a variable.
+- **LLVM's decimal float constants are not exact.** `9.995000e+01` means "the double nearest to that", and
+  GnuCOBOL's `NUMVAL-F` → `FLOAT-LONG` gets it 1 ULP wrong. `FLOAT-DEC` converts with integers (and a bignum
+  for extreme exponents). Found because musl printed `printf("%.1f", 99.95)` as `99.9`.
+- Lines in libc IR exceed 2 KB (the `strerror` table), so lines are 16 KB and tokens 8 KB. Keep any new
+  text buffers at least that big.
+- When adding a libc-level feature, run `bin/c2cob -k --wasi` on a test and grep the `.ll` for every
+  opcode and `@llvm.*` intrinsic up front. That beats one FATAL per run.
 - An `EVALUATE` whose only branch is `WHEN OTHER` is a syntax error in GnuCOBOL. The dispatcher
   always emits `WHEN 0` (NULL) for this reason. (Every test broke the moment that went missing.)
 - `byval` means the callee owns a copy. Pass the original pointer and a callee that writes to its param

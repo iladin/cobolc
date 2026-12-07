@@ -3,11 +3,14 @@
 # stdout must match it byte for byte.
 cd "$(dirname "$0")/.."
 DIR="${1:-tests}"
+FLAGS=()
+[[ "$(basename "$DIR")" == wasi ]] && FLAGS=(--wasi)   # tests/wasi: the real libc
+shopt -s nullglob
 pass=0; fail=0; failed=()
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 for src in "$DIR"/[0-9]*.c; do
     name="$(basename "${src%.c}")"
-    if ! bin/c2cob "$src" -o "$work/$name" 2> "$work/$name.err"; then
+    if ! bin/c2cob "${FLAGS[@]}" "$src" -o "$work/$name" 2> "$work/$name.err"; then
         printf '  %-16s COMPILE FAILED\n' "$name"; sed 's/^/      /' "$work/$name.err" | head -5
         fail=$((fail+1)); failed+=("$name"); continue
     fi
@@ -22,5 +25,6 @@ for src in "$DIR"/[0-9]*.c; do
     else printf '  %-16s FAIL (%s)\n' "$name" "$why"; fail=$((fail+1)); failed+=("$name"); fi
 done
 echo
+if [[ $pass == 0 && $fail == 0 ]]; then echo "No tests in $DIR. (Nothing pending: write the next milestone's test first.)"; exit 0; fi
 if [[ $fail == 0 ]]; then echo "ALL $pass TESTS PASSED. STOP RUN."
 else echo "$pass passed, $fail failed: ${failed[*]}"; exit 1; fi
