@@ -136,19 +136,28 @@ lazily, with a fixpoint, because COBOL paragraphs can't recurse. A GEP step into
 byte offset, a constant the translator knows. A constant GEP used as an operand is folded to a plain address.
 `byval` arguments are copied onto the stack before the call, since the callee owns its copy.
 
+## 6c. Function pointers and the two-pass read
+
+The translator reads the `.ll` file twice (`CLOSE` + `OPEN INPUT`, the COBOL way). Pass 1 learns every
+function name, struct type and global address, and pass 2 emits code, so nothing is ever referenced before it's
+known. A function's address is an ID (`16777216 + n`), and an indirect call goes through `cobolc_dispatch`,
+a generated `EVALUATE CC-FN` that `CALL`s the right program. Function pointers in COBOL are a lookup
+table and a switch statement, which is also how most C programmers first meet vtables.
+
 ## 7. Output file shape
 
 ```
 COBOLC-START     entry: zero memory, set CC-SP, CALL init, CALL "c_main", RETURN-CODE = CC-RET
 CFN-0001..n      one per C function
 COBOLC-INIT      global initializers, then sets CC-BRK past the globals
+COBOLC-DISPATCH  EVALUATE CC-FN -> CALL, for indirect calls
 ```
 
 The result is linked with `build/libcobolc.o`.
 
 ## 8. Where it breaks (and the plan): see ROADMAP.md
 
-The short list: function pointers (need integer function IDs), floats
+The short list: floats
 (`FLOAT-LONG` plus bit-casting), `va_arg`, `setjmp/longjmp`, threads and atomics, and inline asm. The last three
 are out of scope forever. Probably.
 

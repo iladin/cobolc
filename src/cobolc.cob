@@ -106,6 +106,21 @@ WORKING-STORAGE SECTION.
 01 V-COUNT               BINARY-LONG VALUE 0.
 01 GLOBAL-BRK            BINARY-DOUBLE SIGNED VALUE 1024.
 
+*> ---------------------------------------------------- function table
+*> Filled by a first pass over the whole file (globals can point at
+*> functions defined later). A function pointer is FN-ID-BASE + index:
+*> above all of CC-MEM, so it never equals a data address.
+01 FN-TABLE.
+   05 FN-ENTRY OCCURS 4096.
+      10 FN-T-NAME       PIC X(128).
+      10 FN-T-TAKEN      PIC X.
+01 FN-T-N                BINARY-LONG VALUE 0.
+01 FN-T-IDX              BINARY-LONG.
+01 FF-I                  BINARY-LONG.
+01 FN-ID-BASE            BINARY-DOUBLE SIGNED VALUE 16777216.
+01 INDIRECT              PIC X.
+01 CALLEE-VAR            PIC X(128).
+
 *> -------------------------------------------------- instruction parse
 01 DST                   PIC X(128).
 01 OP                    PIC X(64).
@@ -280,6 +295,7 @@ WORKING-STORAGE SECTION.
 01 G-TY                  PIC X(256).
 01 G-INIT                PIC X(2048).
 01 G-ADDR                BINARY-DOUBLE SIGNED.
+01 G-SKIP                PIC X.
 01 G-OFF                 BINARY-DOUBLE SIGNED.
 01 G-ELEM-SIZE           BINARY-DOUBLE SIGNED.
 01 HEXDIG                PIC X(16) VALUE "0123456789ABCDEF".
@@ -307,6 +323,14 @@ MAIN-LINE.
         MOVE 2 TO RETURN-CODE
         STOP RUN
     END-IF
+    *> Pass 1: learn every function name. Pass 2: everything else.
+    *> Reading a file twice to resolve forward references: COBOL has been
+    *> doing this since before linkers were cool.
+    PERFORM SCAN-FUNCTIONS
+    CLOSE IR-FILE
+    OPEN INPUT IR-FILE
+    MOVE "N" TO WS-EOF
+    MOVE 0 TO LINE-NO
     OPEN OUTPUT COB-FILE
     PERFORM WRITE-PROLOGUE
     PERFORM UNTIL WS-EOF = "Y"
@@ -319,6 +343,7 @@ MAIN-LINE.
         END-READ
     END-PERFORM
     PERFORM WRITE-INIT-PROGRAM
+    PERFORM WRITE-DISPATCH-PROGRAM
     CLOSE IR-FILE COB-FILE
     MOVE 0 TO RETURN-CODE
     STOP RUN.
@@ -326,14 +351,73 @@ MAIN-LINE.
 *> =====================================================================
 *> Line dispatch
 *> =====================================================================
-PROCESS-LINE.
+*> Pass 1: functions get IDs, struct types get registered, and every
+*> global gets its address, so pass 2 may reference anything anywhere.
+SCAN-FUNCTIONS.
+    PERFORM UNTIL WS-EOF = "Y"
+        READ IR-FILE INTO LN
+            AT END
+                MOVE "Y" TO WS-EOF
+            NOT AT END
+                ADD 1 TO LINE-NO
+                PERFORM TRIM-LN
+                EVALUATE TRUE
+                    WHEN LN(1:7) = "define " OR LN(1:8) = "declare "
+                        PERFORM TOKENIZE
+                        PERFORM REGISTER-FUNCTION
+                    WHEN LN(1:1) = "%" OR LN(1:1) = "@"
+                        PERFORM NORMALIZE-CONST-GEP
+                        PERFORM TOKENIZE
+                        IF TOK-N >= 4 AND TOK(1)(1:1) = "%" AND TOK(3) = "type"
+                            MOVE TOK(1) TO FS-NAME
+                            MOVE TOK(4) TO RS-BODY
+                            PERFORM REGISTER-STRUCT
+                        END-IF
+                        IF TOK(1)(1:1) = "@"
+                            PERFORM ALLOCATE-GLOBAL
+                        END-IF
+                END-EVALUATE
+        END-READ
+    END-PERFORM.
+
+REGISTER-FUNCTION.
+    PERFORM VARYING K FROM 1 BY 1 UNTIL K > TOK-N
+        IF TOK(K)(1:1) = "@"
+            MOVE 0 TO PP
+            INSPECT TOK(K) TALLYING PP FOR CHARACTERS BEFORE INITIAL "("
+            IF FN-T-N >= 4096
+                MOVE "more than 4096 functions" TO FATAL-MSG
+                PERFORM FATAL
+            END-IF
+            ADD 1 TO FN-T-N
+            MOVE SPACES TO FN-T-NAME(FN-T-N)
+            MOVE TOK(K)(2:PP - 1) TO FN-T-NAME(FN-T-N)
+            MOVE "N" TO FN-T-TAKEN(FN-T-N)
+            EXIT PERFORM
+        END-IF
+    END-PERFORM.
+
+*> LK-NAME "@add" -> FN-T-IDX (0 if not a function)
+FIND-FUNC.
+    MOVE 0 TO FN-T-IDX
+    PERFORM VARYING FF-I FROM 1 BY 1 UNTIL FF-I > FN-T-N
+        IF FN-T-NAME(FF-I) = LK-NAME(2:)
+            MOVE FF-I TO FN-T-IDX
+            EXIT PERFORM
+        END-IF
+    END-PERFORM.
+
+TRIM-LN.
     MOVE 4096 TO LN-LEN
     PERFORM UNTIL LN-LEN = 0
         IF LN(LN-LEN:1) NOT = SPACE
             EXIT PERFORM
         END-IF
         SUBTRACT 1 FROM LN-LEN
-    END-PERFORM
+    END-PERFORM.
+
+PROCESS-LINE.
+    PERFORM TRIM-LN
     IF LN-LEN = 0
         EXIT PARAGRAPH
     END-IF
@@ -350,12 +434,11 @@ PROCESS-LINE.
         WHEN TOK(1) = "}" AND IN-FUNC = "Y"
             PERFORM END-FUNCTION
         WHEN IN-FUNC = "N" AND TOK(1)(1:1) = "@"
-            PERFORM DEFINE-GLOBAL
+            PERFORM INIT-GLOBAL
         WHEN IN-FUNC = "N" AND TOK(1)(1:1) = "%" AND TOK-N >= 4
              AND TOK(3) = "type"
-            MOVE TOK(1) TO FS-NAME
-            MOVE TOK(4) TO RS-BODY
-            PERFORM REGISTER-STRUCT
+            *> registered in pass 1
+            CONTINUE
         WHEN IN-FUNC = "Y" AND LN(1:1) NOT = SPACE
             PERFORM DEFINE-LABEL
         WHEN IN-FUNC = "Y"
@@ -1150,17 +1233,19 @@ DO-CALL.
         MOVE "call without a callee" TO FATAL-MSG
         PERFORM FATAL
     END-IF
-    IF A(K2)(1:1) = "%"
-        MOVE "indirect call / function pointer (ROADMAP: milestone 5)"
-            TO FATAL-MSG
-        PERFORM FATAL
-    END-IF
     MOVE A(K2) TO FN-SIG
     COMPUTE L = FUNCTION LENGTH(FUNCTION TRIM(FN-SIG TRAILING))
     MOVE 0 TO PP
     INSPECT FN-SIG TALLYING PP FOR CHARACTERS BEFORE INITIAL "("
-    MOVE SPACES TO CALLEE
-    MOVE FN-SIG(2:PP - 1) TO CALLEE
+    MOVE SPACES TO CALLEE CALLEE-VAR
+    IF A(K2)(1:1) = "%"
+        *> call through a pointer: %5(i32 6, i32 4)
+        MOVE "Y" TO INDIRECT
+        MOVE FN-SIG(1:PP) TO CALLEE-VAR
+    ELSE
+        MOVE "N" TO INDIRECT
+        MOVE FN-SIG(2:PP - 1) TO CALLEE
+    END-IF
     MOVE SPACES TO PARGS
     COMPUTE PARGS-LEN = L - PP - 2
     IF PARGS-LEN > 0
@@ -1171,6 +1256,20 @@ DO-CALL.
         MOVE "call with more than 32 arguments (CC-ARG has 32 slots)"
             TO FATAL-MSG
         PERFORM FATAL
+    END-IF
+    IF INDIRECT = "Y"
+        PERFORM EMIT-ARG-MOVES
+        MOVE CALLEE-VAR TO OPND
+        PERFORM RESOLVE-OPERAND
+        MOVE SPACES TO E-LINE
+        STRING "    MOVE " DELIMITED BY SIZE OPX DELIMITED BY SPACE
+               " TO CC-FN." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+        MOVE '    CALL "cobolc_dispatch".' TO E-LINE
+        PERFORM EMIT
+        PERFORM EMIT-BYVAL-RESTORE
+        PERFORM EMIT-RET-MOVE
+        EXIT PARAGRAPH
     END-IF
     IF CALLEE(1:5) = "llvm."
         PERFORM DO-INTRINSIC
@@ -1462,10 +1561,12 @@ DO-RET.
 *> Globals
 *> =====================================================================
 *> @name = [linkage...] global|constant T init [, align N]
-DEFINE-GLOBAL.
+PARSE-GLOBAL.
+    MOVE "N" TO G-SKIP
     *> wasm32 emits "@__main_void = hidden alias ..." for main(void)
     PERFORM VARYING K FROM 3 BY 1 UNTIL K > TOK-N
         IF TOK(K) = "alias" OR TOK(K) = "ifunc"
+            MOVE "Y" TO G-SKIP
             EXIT PARAGRAPH
         END-IF
     END-PERFORM
@@ -1486,7 +1587,14 @@ DEFINE-GLOBAL.
         IF TOK(K) = "align"
             MOVE FUNCTION NUMVAL(TOK(K + 1)) TO ALIGN-N
         END-IF
-    END-PERFORM
+    END-PERFORM.
+
+*> pass 1: give the global an address
+ALLOCATE-GLOBAL.
+    PERFORM PARSE-GLOBAL
+    IF G-SKIP = "Y"
+        EXIT PARAGRAPH
+    END-IF
     MOVE G-TY TO TS-TY
     PERFORM TYPE-SIZE
     IF FUNCTION MOD(GLOBAL-BRK, ALIGN-N) NOT = 0
@@ -1503,7 +1611,17 @@ DEFINE-GLOBAL.
     MOVE SYM-N TO SYM-GN
     MOVE TOK(1) TO SYM-NAME(SYM-N)
     MOVE "G" TO SYM-KIND(SYM-N)
-    MOVE G-ADDR TO SYM-VAL(SYM-N)
+    MOVE G-ADDR TO SYM-VAL(SYM-N).
+
+*> pass 2: write its initializer into COBOLC-INIT
+INIT-GLOBAL.
+    PERFORM PARSE-GLOBAL
+    IF G-SKIP = "Y"
+        EXIT PARAGRAPH
+    END-IF
+    MOVE TOK(1) TO LK-NAME
+    PERFORM FIND-GLOBAL
+    MOVE LK-VAL TO G-ADDR
     MOVE "I" TO EMIT-TO
     MOVE 1 TO WK-N
     MOVE G-TY TO WK-TY(1)
@@ -1803,14 +1921,20 @@ RESOLVE-OPERAND.
             MOVE OPND TO LK-NAME
             PERFORM FIND-GLOBAL
             IF LK-FOUND NOT = "Y"
-                MOVE SPACES TO FATAL-MSG
-                STRING "address of " DELIMITED BY SIZE
-                       OPND DELIMITED BY SPACE
-                       " (a function pointer, or a forward global ref):"
-                       DELIMITED BY SIZE
-                       " ROADMAP milestone 5" DELIMITED BY SIZE
-                       INTO FATAL-MSG
-                PERFORM FATAL
+                *> not data: maybe a function, used as a value
+                PERFORM FIND-FUNC
+                IF FN-T-IDX = 0
+                    MOVE SPACES TO FATAL-MSG
+                    STRING "address of " DELIMITED BY SIZE
+                           OPND DELIMITED BY SPACE
+                           " before it is defined (forward global ref:"
+                           DELIMITED BY SIZE
+                           " see ROADMAP paper cuts)" DELIMITED BY SIZE
+                           INTO FATAL-MSG
+                    PERFORM FATAL
+                END-IF
+                MOVE "Y" TO FN-T-TAKEN(FN-T-IDX)
+                COMPUTE LK-VAL = FN-ID-BASE + FN-T-IDX
             END-IF
             MOVE LK-VAL TO NUM-VAL
             PERFORM ED-NUM
@@ -2293,6 +2417,71 @@ WRITE-INIT-PROGRAM.
     MOVE "    GOBACK." TO E-LINE
     PERFORM WRITE-OUT
     MOVE "END PROGRAM COBOLC-INIT." TO E-LINE
+    PERFORM WRITE-OUT.
+
+*> One WHEN per function whose address was taken. RECURSIVE because a
+*> callback may itself call through a pointer while we're still in here.
+WRITE-DISPATCH-PROGRAM.
+    MOVE " " TO E-LINE
+    PERFORM WRITE-OUT
+    MOVE "*> Function pointers: an EVALUATE, as the ancients intended." TO E-LINE
+    PERFORM WRITE-OUT
+    MOVE "IDENTIFICATION DIVISION." TO E-LINE
+    PERFORM WRITE-OUT
+    MOVE 'PROGRAM-ID. COBOLC-DISPATCH AS "cobolc_dispatch" RECURSIVE.'
+        TO E-LINE
+    PERFORM WRITE-OUT
+    MOVE "DATA DIVISION." TO E-LINE
+    PERFORM WRITE-OUT
+    MOVE "WORKING-STORAGE SECTION." TO E-LINE
+    PERFORM WRITE-OUT
+    MOVE 'COPY "cobolc-abi.cpy".' TO E-LINE
+    PERFORM WRITE-OUT
+    MOVE "PROCEDURE DIVISION." TO E-LINE
+    PERFORM WRITE-OUT
+    MOVE "    EVALUATE CC-FN" TO E-LINE
+    PERFORM WRITE-OUT
+    *> also keeps the EVALUATE legal when no address was ever taken
+    MOVE "        WHEN 0" TO E-LINE
+    PERFORM WRITE-OUT
+    MOVE '            DISPLAY "cobolc: call through a NULL function pointer"'
+        TO E-LINE
+    PERFORM WRITE-OUT
+    MOVE "                UPON SYSERR" TO E-LINE
+    PERFORM WRITE-OUT
+    MOVE "            MOVE 139 TO RETURN-CODE" TO E-LINE
+    PERFORM WRITE-OUT
+    MOVE "            STOP RUN" TO E-LINE
+    PERFORM WRITE-OUT
+    PERFORM VARYING FF-I FROM 1 BY 1 UNTIL FF-I > FN-T-N
+        IF FN-T-TAKEN(FF-I) = "Y"
+            COMPUTE NUM-VAL = FN-ID-BASE + FF-I
+            PERFORM ED-NUM
+            MOVE FN-T-NAME(FF-I) TO CALLEE
+            INSPECT CALLEE REPLACING ALL "." BY "_"
+            MOVE SPACES TO E-LINE
+            STRING "        WHEN " DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                   ' CALL "c_' DELIMITED BY SIZE CALLEE DELIMITED BY SPACE
+                   '"' DELIMITED BY SIZE INTO E-LINE
+            PERFORM WRITE-OUT
+        END-IF
+    END-PERFORM
+    MOVE "        WHEN OTHER" TO E-LINE
+    PERFORM WRITE-OUT
+    MOVE '            DISPLAY "cobolc: call through a bad function pointer: "'
+        TO E-LINE
+    PERFORM WRITE-OUT
+    MOVE "                CC-FN UPON SYSERR" TO E-LINE
+    PERFORM WRITE-OUT
+    MOVE "            MOVE 139 TO RETURN-CODE" TO E-LINE
+    PERFORM WRITE-OUT
+    MOVE "            STOP RUN" TO E-LINE
+    PERFORM WRITE-OUT
+    MOVE "    END-EVALUATE" TO E-LINE
+    PERFORM WRITE-OUT
+    MOVE "    GOBACK." TO E-LINE
+    PERFORM WRITE-OUT
+    MOVE "END PROGRAM COBOLC-DISPATCH." TO E-LINE
     PERFORM WRITE-OUT.
 
 FATAL.

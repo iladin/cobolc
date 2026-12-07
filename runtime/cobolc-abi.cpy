@@ -14,6 +14,7 @@
 *>   CC-RET   the return-value "register".
 *>   CC-ARG   the argument "registers". Callee copies them into its
 *>            LOCAL-STORAGE on entry, before doing anything else.
+*>   CC-FN    the function ID for an indirect call (cobolc_dispatch).
 *>
 *> We invented registers. In COBOL. On purpose.
 *>
@@ -26,6 +27,7 @@
     05 CC-SP                 USAGE BINARY-DOUBLE SIGNED.
     05 CC-BRK                USAGE BINARY-DOUBLE SIGNED.
     05 CC-RET                USAGE BINARY-DOUBLE SIGNED.
+    05 CC-FN                 USAGE BINARY-DOUBLE SIGNED.
     05 CC-ARG                USAGE BINARY-DOUBLE SIGNED OCCURS 32.
 *> --- scratch "registers" for punning bytes <-> integers ---------
  01 T8                       USAGE BINARY-CHAR SIGNED.

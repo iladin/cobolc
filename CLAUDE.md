@@ -49,7 +49,7 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
 | `bin/c2cob` | Driver script for the whole pipeline. |
 | `tests/`, `tests/pending/` | Passing tests, and future milestones. |
 | `docs/DESIGN.md` | How C semantics are mapped onto COBOL. Read it before changing lowering. |
-| `docs/ROADMAP.md` | Milestones, with a concrete plan for each. |
+| `docs/ROADMAP.md` | Milestones, with a concrete plan for each. Floats (7) are next. |
 | `docs/LLVM-IR-PRIMER.md` | Just enough LLVM IR and C-toolchain background to work on this. |
 
 ## Architecture in one screen
@@ -63,6 +63,10 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
 - **Functions:** one `RECURSIVE` program per C function, `PROGRAM-ID. CFN-nnnn AS "c_<name>"`.
   Args arrive in `CC-ARG(i)` and the result goes in `CC-RET`. The frame saves `CC-SP` on entry and restores it on `ret`.
   Linking uses `-fstatic-call`, so `CALL "c_fib"` is a direct C call.
+- **Two passes:** pass 1 (`SCAN-FUNCTIONS`) collects function names, struct types and global addresses,
+  and pass 2 generates code. Anything can reference anything, in any order.
+- **Function pointers:** ID = `16777216 + index`. An indirect call sets `CC-FN` and calls the generated
+  `cobolc_dispatch` (an `EVALUATE`, `RECURSIVE`).
 - **Control flow:** basic blocks become paragraphs `BB-<label>`, and `br` becomes `GO TO`. `switch` becomes `EVALUATE`.
   Phi nodes are removed beforehand by `opt -passes=reg2mem`.
 - **Bitwise ops:** COBOL has none, so `cobolc_bitop` peels bits off with `MOD 2`. i1 logic and `xor x, -1` are inlined.
@@ -93,6 +97,8 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
   run mid-iteration use `SPLIT2`, never `SPLIT-ARGS`.
 - LLVM defines struct types in *use* order, not dependency order (`%struct.rect` before `%struct.point`).
   Struct layout is therefore lazy, with a fixpoint over the table.
+- An `EVALUATE` whose only branch is `WHEN OTHER` is a syntax error in GnuCOBOL. The dispatcher
+  always emits `WHEN 0` (NULL) for this reason. (Every test broke the moment that went missing.)
 - `byval` means the callee owns a copy. Pass the original pointer and a callee that writes to its param
   corrupts the caller. (`14_structs_edge` checks this.)
 

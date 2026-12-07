@@ -11,13 +11,13 @@ A milestone is **done** when its test in `tests/pending/` passes and is moved to
 | — | Fake libc: `printf`/`puts`/`malloc` in COBOL | ✅ | `05_hello`, `06_printf` |
 | — | `switch` → `EVALUATE` | ✅ | `10_switch` |
 | 4b | Structs (packed, unions, nested, arrays of, by value) | ✅ | `12_structs_malloc`, `13_structs_local`, `14_structs_edge` |
-| 5 | **Function pointers** | ⬜ next | `pending/22_funcptr` |
-| 7 | Floats | ⬜ | `pending/23_float` |
+| 5 | Function pointers, callbacks, vtables | ✅ | `15_funcptr`, `16_callbacks` |
+| 7 | **Floats** | ⬜ next | `pending/23_float` |
 | 8 | Defining variadic functions | ⬜ | `pending/24_varargs` |
 | 6 | **Real libc via wasi-libc** (the punchline) | ⬜ | `pending/30_wasi_hello` |
 | 9 | Stretch: Lua or a tiny Forth running on COBOL | ⬜ | — |
 
-(Numbers follow the original plan. Order of work: 5 → 7 → 8 → 6 → 9, because wasi-libc needs
+(Numbers follow the original plan. Order of work: 7 → 8 → 6 → 9, because wasi-libc needs
 structs, function pointers, floats in printf, and va_arg.)
 
 ---
@@ -39,20 +39,19 @@ structs, function pointers, floats in printf, and va_arg.)
 - Still FATAL: whole-aggregate SSA values (`load %struct.P`, `extractvalue`, `insertvalue`).
   Clang -O1 uses memcpy instead, so these are rare. Add them if a real program needs them.
 
-## 5. Function pointers
+## 5. Function pointers ✅ (done, notes for posterity)
 
-**What fails:** `@add` used as a value, and `call i32 %5(i32 6, i32 4)`.
-
-**Plan:** give every defined function an integer ID. Use IDs well above any real address, or tag them, so
-that `(void*)f != (void*)&global`.
-- `@f` as an operand → its ID literal. That requires knowing all functions up front, because a global
-  initializer can reference a function defined later. Options: a pre-pass that reads the file twice
-  (`CLOSE`/`OPEN` again, which is very COBOL), or resolve symbols lazily by emitting a placeholder and patching in
-  `COBOLC-INIT` at the end.
-- Indirect call → `MOVE id TO CC-FN` then `CALL "cobolc_dispatch"`. The translator emits a dispatch program at
-  the end: `EVALUATE CC-FN WHEN 1 CALL "c_add" WHEN 2 CALL "c_mul" ...`.
-- Alternative: GnuCOBOL `PROGRAM-POINTER` and `SET ... TO ENTRY "c_add"`. That's more native but harder to
-  store in `CC-MEM` (it's a real machine pointer, 64-bit), so the EVALUATE table is the recommended route.
+- **Two passes over the `.ll` file.** Pass 1 records every `define`/`declare` name, registers struct
+  types, and assigns every global its address. Pass 2 generates code. That makes forward references
+  (a global table pointing at functions or strings defined later) just work.
+- A function pointer is `16777216 + index`. That's above all of `CC-MEM`, so it never equals a data address, and
+  NULL is still 0.
+- `call %5(args)` → args into `CC-ARG`, `MOVE V(5) TO CC-FN`, `CALL "cobolc_dispatch"`.
+- `cobolc_dispatch` is generated last: one `WHEN id CALL "c_name"` per function whose address was
+  taken (including libcobolc functions like `putchar`), `WHEN 0` → "NULL function pointer", and
+  `WHEN OTHER` → "bad function pointer". Both exit 139, segfault-style. It's `RECURSIVE`, because a callback
+  can call through a pointer while the dispatcher is still active.
+- `GnuCOBOL PROGRAM-POINTER` was rejected: those are real 64-bit machine addresses and can't live in `CC-MEM`.
 
 ## 7. Floats
 
@@ -116,8 +115,6 @@ The punchline: `#include <stdio.h>`, a real `printf`, and the whole libc compile
 ## Known paper cuts (small, good first tasks)
 
 - `alloca` inside loops leaks stack until return (clang puts static allocas in the entry block, so this is rare).
-- Forward global references (`@a = global ptr @b` with `@b` defined later) → FATAL. Fix with lazy
-  patching in `COBOLC-INIT`.
 - Tokens over 2048 chars (huge string literals) get truncated. Lines over 4096 chars too.
 - Constant GEPs *nested* in constant GEPs, and other constant expressions (`ptrtoint (ptr @x to i32)`,
   `add (...)`) → FATAL. Single-level constant GEPs work.
