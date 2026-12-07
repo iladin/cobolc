@@ -50,7 +50,7 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
 | `bin/c2cob` | Driver script for the whole pipeline. |
 | `tests/`, `tests/pending/` | Passing tests, and future milestones. |
 | `docs/DESIGN.md` | How C semantics are mapped onto COBOL. Read it before changing lowering. |
-| `docs/ROADMAP.md` | Milestones, with a concrete plan for each. Variadic definitions (8) are next. |
+| `docs/ROADMAP.md` | Milestones, with a concrete plan for each. Real libc via wasi-libc (6) is next. |
 | `docs/LLVM-IR-PRIMER.md` | Just enough LLVM IR and C-toolchain background to work on this. |
 
 ## Architecture in one screen
@@ -73,6 +73,8 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
 - **Floats:** raw IEEE bits in `V()`. All arithmetic is in `runtime/softfloat.cob` (exact integer softfloat,
   round-to-nearest-even), called as `CALL "cobolc_fop" USING FOP-BLOCK`. `FCTX` tells `RESOLVE-OPERAND`
   whether a float literal is `float` or `double`. Set it before resolving any operand that might be a float.
+- **Varargs:** module-defined variadic functions get a hidden buffer pointer (wasm32 layout). libcobolc's
+  variadic functions (`printf`) take extras in `CC-ARG`. `DETECT-VARARGS` decides which applies, per call.
 - **Bitwise ops:** COBOL has none, so `cobolc_bitop` peels bits off with `MOD 2`. i1 logic and `xor x, -1` are inlined.
 
 ## COBOL gotchas already paid for (add to this list)
@@ -107,6 +109,7 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
 - LLVM prints `float` constants as **double** hex bits (`0x4049800000000000` is 59.0f). Convert them exactly.
 - Differential testing beats reasoning: `18_float_exact`'s expected output comes from compiling the same C
   natively (`gcc -ffp-contract=off`). Do the same for any new numeric feature.
+- `PERFORM VARYING X FROM <expression>` is a syntax error. Compute the start into a variable first.
 - An `EVALUATE` whose only branch is `WHEN OTHER` is a syntax error in GnuCOBOL. The dispatcher
   always emits `WHEN 0` (NULL) for this reason. (Every test broke the moment that went missing.)
 - `byval` means the callee owns a copy. Pass the original pointer and a callee that writes to its param

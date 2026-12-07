@@ -114,12 +114,24 @@ WORKING-STORAGE SECTION.
    05 FN-ENTRY OCCURS 4096.
       10 FN-T-NAME       PIC X(128).
       10 FN-T-TAKEN      PIC X.
+      10 FN-T-DEF        PIC X.
 01 FN-T-N                BINARY-LONG VALUE 0.
 01 FN-T-IDX              BINARY-LONG.
 01 FF-I                  BINARY-LONG.
 01 FN-ID-BASE            BINARY-DOUBLE SIGNED VALUE 16777216.
 01 INDIRECT              PIC X.
 01 CALLEE-VAR            PIC X(128).
+*> varargs: for variadic functions defined in this module the caller
+*> packs the extra arguments into a stack buffer (wasm32 layout: natural
+*> alignment) and passes its address as a hidden last argument.
+01 VA-MODE               PIC X.
+01 VA-NFIX               BINARY-LONG.
+01 VA-FIRST              BINARY-LONG.
+01 VA-DOTS               BINARY-LONG.
+01 VA-OFF                BINARY-DOUBLE SIGNED.
+01 VA-TOTAL              BINARY-DOUBLE SIGNED.
+01 VA-SIZE               BINARY-DOUBLE SIGNED.
+01 VA-ALIGN              BINARY-DOUBLE SIGNED.
 
 *> -------------------------------------------------- instruction parse
 01 DST                   PIC X(128).
@@ -423,6 +435,11 @@ REGISTER-FUNCTION.
             MOVE SPACES TO FN-T-NAME(FN-T-N)
             MOVE TOK(K)(2:PP - 1) TO FN-T-NAME(FN-T-N)
             MOVE "N" TO FN-T-TAKEN(FN-T-N)
+            IF LN(1:7) = "define "
+                MOVE "Y" TO FN-T-DEF(FN-T-N)
+            ELSE
+                MOVE "N" TO FN-T-DEF(FN-T-N)
+            END-IF
             EXIT PERFORM
         END-IF
     END-PERFORM.
@@ -589,11 +606,11 @@ START-FUNCTION.
     PERFORM SPLIT-ARGS
     PERFORM VARYING SJ FROM 1 BY 1 UNTIL SJ > SPLIT-N
         IF SPLIT-VAL(SJ) = "..."
-            MOVE "defining a variadic function: needs va_arg (ROADMAP)"
-                TO FATAL-MSG
-            PERFORM FATAL
+            *> variadic: the caller's hidden buffer pointer arrives here
+            MOVE "%__va" TO OPND
+        ELSE
+            MOVE SPLIT-VAL(SJ) TO OPND
         END-IF
-        MOVE SPLIT-VAL(SJ) TO OPND
         PERFORM RESOLVE-OPERAND
         MOVE SJ TO NUM-VAL
         PERFORM ED-NUM
@@ -1446,6 +1463,7 @@ DO-CALL.
             TO FATAL-MSG
         PERFORM FATAL
     END-IF
+    PERFORM DETECT-VARARGS
     IF INDIRECT = "Y"
         PERFORM EMIT-ARG-MOVES
         MOVE CALLEE-VAR TO OPND
@@ -1461,6 +1479,7 @@ DO-CALL.
         EXIT PARAGRAPH
     END-IF
     IF CALLEE(1:5) = "llvm."
+        MOVE "N" TO VA-MODE
         PERFORM DO-INTRINSIC
         EXIT PARAGRAPH
     END-IF
@@ -1476,6 +1495,39 @@ DO-CALL.
 *> byval arguments: the callee must get its OWN copy. Copy each into a
 *> fresh slot on the emulated stack first (CC-SP is saved, and restored
 *> after the call by EMIT-BYVAL-RESTORE), then load the CC-ARGs.
+*> A call whose function type has "..." passes varargs in a buffer if the
+*> callee is ours (defined here, or reached through a pointer). Calls to
+*> libcobolc's own printf etc. keep passing them in CC-ARG.
+DETECT-VARARGS.
+    MOVE "N" TO VA-MODE
+    PERFORM VARYING K FROM 1 BY 1 UNTIL K >= K2
+        IF A(K)(1:1) = "("
+            MOVE 0 TO VA-DOTS
+            INSPECT A(K) TALLYING VA-DOTS FOR ALL "..."
+            IF VA-DOTS > 0
+                COMPUTE L = FUNCTION LENGTH(FUNCTION TRIM(A(K) TRAILING))
+                MOVE SPACES TO S2-SRC
+                COMPUTE S2-LEN = L - 2
+                MOVE A(K)(2:S2-LEN) TO S2-SRC
+                PERFORM SPLIT2
+                COMPUTE VA-NFIX = S2-N - 1
+                IF INDIRECT = "Y"
+                    MOVE "Y" TO VA-MODE
+                ELSE
+                    MOVE SPACES TO LK-NAME
+                    STRING "@" DELIMITED BY SIZE CALLEE DELIMITED BY SPACE
+                           INTO LK-NAME
+                    PERFORM FIND-FUNC
+                    IF FN-T-IDX > 0
+                        IF FN-T-DEF(FN-T-IDX) = "Y"
+                            MOVE "Y" TO VA-MODE
+                        END-IF
+                    END-IF
+                END-IF
+            END-IF
+        END-IF
+    END-PERFORM.
+
 EMIT-ARG-MOVES.
     MOVE "N" TO BV-ANY
     PERFORM VARYING SJ FROM 1 BY 1 UNTIL SJ > SPLIT-N
@@ -1487,7 +1539,13 @@ EMIT-ARG-MOVES.
             PERFORM EMIT-BYVAL-COPY
         END-IF
     END-PERFORM
+    IF VA-MODE = "Y"
+        PERFORM EMIT-VA-BUFFER
+    END-IF
     PERFORM VARYING SJ FROM 1 BY 1 UNTIL SJ > SPLIT-N
+        IF VA-MODE = "Y" AND SJ > VA-NFIX
+            EXIT PERFORM CYCLE
+        END-IF
         IF BV-REF(SJ) NOT = SPACES
             MOVE BV-REF(SJ) TO OPX
         ELSE
@@ -1502,9 +1560,76 @@ EMIT-ARG-MOVES.
                " TO CC-ARG(" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
                ")." DELIMITED BY SIZE INTO E-LINE
         PERFORM EMIT
+    END-PERFORM
+    IF VA-MODE = "Y"
+        COMPUTE NUM-VAL = VA-NFIX + 1
+        PERFORM ED-NUM
+        MOVE SPACES TO E-LINE
+        STRING "    MOVE CC-SP TO CC-ARG(" DELIMITED BY SIZE
+               NUM-TXT DELIMITED BY SPACE ")." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+    END-IF.
+
+*> Lay the variadic arguments out like wasm32 does (each at its natural
+*> alignment), carve the buffer off the stack, and store them into it.
+EMIT-VA-BUFFER.
+    PERFORM SAVE-SP-ONCE
+    COMPUTE VA-FIRST = VA-NFIX + 1
+    MOVE 0 TO VA-OFF
+    PERFORM VARYING SJ FROM VA-FIRST BY 1 UNTIL SJ > SPLIT-N
+        PERFORM VA-SLOT
+        ADD VA-SIZE TO VA-OFF
+    END-PERFORM
+    COMPUTE VA-TOTAL = VA-OFF + 16 - FUNCTION MOD(VA-OFF, 16)
+    MOVE VA-TOTAL TO NUM-VAL
+    PERFORM ED-NUM
+    MOVE SPACES TO E-LINE
+    STRING "    SUBTRACT " DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+           " FROM CC-SP." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    MOVE "    COMPUTE CC-SP = CC-SP - FUNCTION MOD(CC-SP, 16)." TO E-LINE
+    PERFORM EMIT
+    MOVE 0 TO VA-OFF
+    PERFORM VARYING SJ FROM VA-FIRST BY 1 UNTIL SJ > SPLIT-N
+        PERFORM VA-SLOT
+        *> width first: resolving a constant GEP would clobber TS-SIZE
+        MOVE VA-SIZE TO TS-SIZE
+        PERFORM SET-PUN-REGS
+        MOVE SPLIT-TY(SJ) TO FCTX
+        MOVE SPLIT-VAL(SJ) TO OPND
+        PERFORM RESOLVE-OPERAND
+        MOVE SPACES TO E-LINE
+        STRING "    MOVE " DELIMITED BY SIZE OPX DELIMITED BY SPACE
+               " TO " DELIMITED BY SIZE M1 DELIMITED BY SPACE
+               "." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+        MOVE VA-OFF TO NUM-VAL
+        PERFORM ED-NUM
+        MOVE SPACES TO E-LINE
+        STRING "    MOVE " DELIMITED BY SIZE M2 DELIMITED BY SPACE
+               " TO CC-MEM(CC-SP + " DELIMITED BY SIZE
+               NUM-TXT DELIMITED BY SPACE " + 1:" DELIMITED BY SIZE
+               SZ-TXT DELIMITED BY SPACE ")." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+        ADD VA-SIZE TO VA-OFF
     END-PERFORM.
 
-EMIT-BYVAL-COPY.
+*> size/alignment of vararg SJ; VA-OFF aligned up for it
+VA-SLOT.
+    MOVE SPLIT-TY(SJ) TO TS-TY
+    PERFORM TYPE-SIZE
+    MOVE TS-SIZE TO VA-SIZE
+    MOVE SA-ALIGN TO VA-ALIGN
+    IF VA-SIZE > 8
+        MOVE "aggregate passed through ... (not supported)" TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    IF FUNCTION MOD(VA-OFF, VA-ALIGN) NOT = 0
+        COMPUTE VA-OFF = VA-OFF + VA-ALIGN - FUNCTION MOD(VA-OFF, VA-ALIGN)
+    END-IF.
+
+*> save CC-SP (once per call) so EMIT-BYVAL-RESTORE can pop everything
+SAVE-SP-ONCE.
     IF BV-ANY = "N"
         MOVE "Y" TO BV-ANY
         MOVE LINE-NO TO NUM-VAL
@@ -1522,7 +1647,10 @@ EMIT-BYVAL-COPY.
         STRING "    MOVE CC-SP TO " DELIMITED BY SIZE BV-SAVE DELIMITED BY SPACE
                "." DELIMITED BY SIZE INTO E-LINE
         PERFORM EMIT
-    END-IF
+    END-IF.
+
+EMIT-BYVAL-COPY.
+    PERFORM SAVE-SP-ONCE
     MOVE SPACES TO BV-TY
     UNSTRING SPLIT-FULL(SJ)(BV-POS + 7:) DELIMITED BY ")" INTO BV-TY
     MOVE SPLIT-VAL(SJ) TO OPND
@@ -1621,6 +1749,61 @@ DO-INTRINSIC.
                    INTO E-LINE
             PERFORM EMIT
             PERFORM EMIT-WRAP-TBIG
+        WHEN CALLEE(1:13) = "llvm.va_start"
+            *> *ap = the hidden buffer pointer this function was given
+            MOVE "%__va" TO OPND
+            PERFORM RESOLVE-OPERAND
+            MOVE OPX TO M1
+            MOVE SPLIT-VAL(1) TO OPND
+            PERFORM RESOLVE-OPERAND
+            MOVE SPACES TO E-LINE
+            STRING "    MOVE " DELIMITED BY SIZE M1 DELIMITED BY SPACE
+                   " TO T32." DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
+            MOVE SPACES TO E-LINE
+            STRING "    MOVE T32B TO CC-MEM(" DELIMITED BY SIZE
+                   OPE DELIMITED BY SPACE " + 1:4)." DELIMITED BY SIZE
+                   INTO E-LINE
+            PERFORM EMIT
+        WHEN CALLEE(1:13) = "llvm.ptrmask."
+            *> p & mask (va_arg uses it to align for doubles)
+            MOVE '    MOVE "A" TO BOP-OP.' TO E-LINE
+            PERFORM EMIT
+            MOVE SPLIT-VAL(1) TO OPND
+            PERFORM RESOLVE-OPERAND
+            MOVE SPACES TO E-LINE
+            STRING "    MOVE " DELIMITED BY SIZE OPX DELIMITED BY SPACE
+                   " TO BOP-A." DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
+            MOVE SPLIT-VAL(2) TO OPND
+            PERFORM RESOLVE-OPERAND
+            MOVE SPACES TO E-LINE
+            STRING "    MOVE " DELIMITED BY SIZE OPX DELIMITED BY SPACE
+                   " TO BOP-B." DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
+            MOVE "    MOVE 32 TO BOP-W." TO E-LINE
+            PERFORM EMIT
+            MOVE '    CALL "cobolc_bitop" USING BOP-OP BOP-A BOP-B BOP-W BOP-R.'
+                TO E-LINE
+            PERFORM EMIT
+            MOVE SPACES TO E-LINE
+            STRING "    MOVE BOP-R TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
+                   "." DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
+        WHEN CALLEE(1:11) = "llvm.va_end"
+            CONTINUE
+        WHEN CALLEE(1:12) = "llvm.va_copy"
+            MOVE SPLIT-VAL(1) TO OPND
+            PERFORM RESOLVE-OPERAND
+            MOVE OPE TO X1
+            MOVE SPLIT-VAL(2) TO OPND
+            PERFORM RESOLVE-OPERAND
+            MOVE SPACES TO E-LINE
+            STRING "    MOVE CC-MEM(" DELIMITED BY SIZE OPE DELIMITED BY SPACE
+                   " + 1:4) TO CC-MEM(" DELIMITED BY SIZE
+                   X1 DELIMITED BY SPACE " + 1:4)." DELIMITED BY SIZE
+                   INTO E-LINE
+            PERFORM EMIT
         WHEN CALLEE(1:10) = "llvm.fabs."
             MOVE SPLIT-TY(1) TO TY FCTX
             PERFORM FTYPE-WIDTH

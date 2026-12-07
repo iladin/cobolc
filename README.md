@@ -37,6 +37,7 @@ and exits with 42.
 - Pointers, pointer arithmetic, and local and global arrays (multi-dimensional too).
 - `float` and `double`, **bit-exact IEEE 754**, implemented in COBOL integer arithmetic because COBOL's own floats
   are decimal approximations. Verified against x86 hardware on thousands of random operations.
+- Variadic functions (`stdarg.h`: `va_arg`, `va_copy`, `va_list` forwarding).
 - Function pointers, callbacks and vtables (an indirect call is an `EVALUATE` that `CALL`s the right program).
 - Structs and unions: nested, packed, arrays of structs, passed and returned by value, and statically initialized.
 - Global variables and string literals.
@@ -45,7 +46,7 @@ and exits with 42.
 
 ## What doesn't (yet): see [docs/ROADMAP.md](docs/ROADMAP.md)
 
-Defining variadic functions, real libc via wasi-libc,
+Real libc via wasi-libc,
 and the stretch goal: running Lua on COBOL.
 
 ## Quick start

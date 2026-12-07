@@ -98,9 +98,10 @@ PROGRAM-ID. CFN-0001 AS "c_fib" RECURSIVE.
 - Frame: `FRAME-SP` (LOCAL-STORAGE) saves `CC-SP` on entry, and `ret` restores it, which pops every
   `alloca` of the call at once.
 - `cobc -fstatic-call` makes literal `CALL`s direct C calls, so no dynamic loader is involved.
-- Calls to external functions (`printf`) resolve to `c_printf` in `libcobolc`. Variadic *calls* need
-  nothing special: the extra args just occupy more `CC-ARG` slots. Variadic *definitions* (`va_arg`)
-  are a ROADMAP item.
+- Calls to external functions (`printf`) resolve to `c_printf` in `libcobolc`, and their variadic extras just occupy
+  more `CC-ARG` slots. Variadic functions *defined in the program* use the wasm32 convention instead: the
+  caller packs the extras into an aligned stack buffer and passes its address as a hidden last argument,
+  which `va_start` hands to clang's own `va_arg` code.
 
 ## 5. Control flow
 

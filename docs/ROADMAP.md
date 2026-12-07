@@ -13,11 +13,11 @@ A milestone is **done** when its test in `tests/pending/` passes and is moved to
 | 4b | Structs (packed, unions, nested, arrays of, by value) | ✅ | `12_structs_malloc`, `13_structs_local`, `14_structs_edge` |
 | 5 | Function pointers, callbacks, vtables | ✅ | `15_funcptr`, `16_callbacks` |
 | 7 | Floats: IEEE 754 softfloat in COBOL, bit-exact vs x86 | ✅ | `17_float`, `18_float_exact` |
-| 8 | **Defining variadic functions** | ⬜ next | `pending/24_varargs` |
-| 6 | **Real libc via wasi-libc** (the punchline) | ⬜ | `pending/30_wasi_hello` |
+| 8 | Defining variadic functions (`va_arg`, `va_copy`, `va_list` forwarding) | ✅ | `19_varargs`, `20_varargs_mixed` |
+| 6 | **Real libc via wasi-libc** (the punchline) | ⬜ next | `pending/30_wasi_hello` |
 | 9 | Stretch: Lua or a tiny Forth running on COBOL | ⬜ | — |
 
-(Numbers follow the original plan. Order of work: 8 → 6 → 9, because wasi-libc needs
+(Numbers follow the original plan. Order of work: 6 → 9, because wasi-libc needs
 structs, function pointers, floats in printf, and va_arg.)
 
 ---
@@ -77,18 +77,21 @@ ERROR instead of infinity. So it became **softfloat in COBOL** (`runtime/softflo
   `fma` (fused), rounding modes other than nearest, `half`/`fp128`/`x86_fp80`, floor/ceil/round
   intrinsics, `%e`/`%g`.
 
-## 8. Defining variadic functions
+## 8. Defining variadic functions ✅ (done, notes for posterity)
 
-On wasm32, clang lowers `va_arg` itself: the **caller** packs the varargs into a buffer in memory and
-passes its pointer as a hidden final argument. Clang does this when it generates IR for the call
-site, so check the IR for calls to variadic functions *defined in the same file*. `va_start` becomes
-`llvm.va_start`, and `va_arg` becomes plain loads from the buffer.
-
-**Plan:** look at the IR for `pending/24_varargs.c`. Probably: accept `...` in `define`, map
-`llvm.va_start(ptr %ap)` to "store the hidden last arg into %ap", and make `llvm.va_end` a no-op. Note:
-our *calls* into `libcobolc`'s `c_printf` pass varargs as extra `CC-ARG`s instead. That mismatch is fine
-until wasi-libc's real printf replaces ours (milestone 6), and then the call-site convention must match
-what clang emitted.
+clang on wasm32 lowers `va_arg` itself (pointer bumps, plus `llvm.ptrmask` to align for doubles), but leaves
+the *caller's* half to the backend. That's us. So:
+- **Callee:** `define ... (T %0, ...)` reads one extra hidden argument, the buffer pointer, into `%__va`.
+  `llvm.va_start(ap)` stores it into `*ap`, `va_copy` copies the 4-byte `va_list`, and `va_end` is a no-op.
+- **Caller:** if the call's function type has `...` and the callee is defined in this module (or called
+  through a pointer), the variadic args are laid out on the stack at natural wasm32 alignment
+  (an `int` then a `double` leaves 4 bytes of padding), and the buffer address is passed after the fixed args.
+  `CC-SP` is restored after the call (shared with the byval machinery).
+- Calls to libcobolc's own variadic functions (`printf`) still pass extras in `CC-ARG`, since that's that
+  runtime's ABI. When wasi-libc's `printf` is compiled in, it's "defined in this module" and gets the
+  buffer ABI automatically.
+- `20_varargs_mixed` is differential against native gcc: mixed types, `va_copy`, `va_list` forwarding,
+  a variadic call through a pointer, and a hand-written printf.
 
 ## 6. Real libc via wasi-libc
 
