@@ -72,8 +72,15 @@ fi
 [[ $KEEP == 1 ]] && cp "$WORK/$base.cob" "$(dirname "$OUT")/"
 
 # 4. COBOL -> C -> machine code. The ouroboros closes.
-"$COBC" -x -free -fstatic-call -I "$ROOT/runtime" -o "$OUT" \
-    "$WORK/$base.cob" "${RUNTIME[@]}" 2> "$WORK/cobc.err" || {
+#    The generated code is compiled as an object (-c): with -x, GnuCOBOL caps
+#    program names at 31 characters, and C names deserve all 63.
+"$COBC" -c -free -fstatic-call -frelax-syntax-checks -I "$ROOT/runtime" \
+    -o "$WORK/$base.o" "$WORK/$base.cob" 2> "$WORK/cobc.err" || {
     grep -v -e '_FORTIFY_SOURCE' -e 'location of the previous definition' "$WORK/cobc.err" >&2
+    exit 1
+}
+"$COBC" -x -free -o "$OUT" "$ROOT/runtime/cobolc-main.cob" "$WORK/$base.o" "${RUNTIME[@]}" \
+    2> "$WORK/link.err" || {
+    grep -v -e '_FORTIFY_SOURCE' -e 'location of the previous definition' "$WORK/link.err" >&2
     exit 1
 }

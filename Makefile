@@ -1,6 +1,6 @@
 # COBOLC build. `make test` is the only command that matters.
 COBC     ?= cobc
-CFLAGS_C := -free -fstatic-call -I runtime
+CFLAGS_C := -free -fstatic-call -frelax-syntax-checks -I runtime
 
 all: build/cobolc build/libcobolc.o build/softfloat.o build/core.o build/wasi.o
 
@@ -37,7 +37,7 @@ test: all
 ouroboros: all
 	@mkdir -p build/ouroboros
 	bin/c2cob -k $(T) -o build/ouroboros/$(notdir $(T:.c=))
-	cd build/ouroboros && $(COBC) -C -free -fstatic-call -I ../../runtime $(notdir $(T:.c=)).cob
+	cd build/ouroboros && $(COBC) -C -free -fstatic-call -frelax-syntax-checks -I ../../runtime $(notdir $(T:.c=)).cob
 	@echo "C in:  $(T) ($$(wc -l < $(T)) lines)"
 	@echo "C out: build/ouroboros/$(notdir $(T:.c=)).c ($$(cat build/ouroboros/$(notdir $(T:.c=))*.c* | wc -l) lines)"
 

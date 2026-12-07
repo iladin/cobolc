@@ -9,13 +9,12 @@
 *> DISPLAYs it. Every byte of "Hello, world" passes through here.
 *>
 *> Args arrive in CC-ARG, pointers index CC-MEM, the result is an errno
-*> in CC-RET (0 = success). cobolc renames the imports from
-*> __imported_wasi_snapshot_preview1_<x> to wasi_<x> (31-char limit). WASI errno values: 8 EBADF, 52 ENOSYS,
+*> in CC-RET (0 = success). Program names are the C names, plus c_. WASI errno values: 8 EBADF, 52 ENOSYS,
 *> 70 ESPIPE.
 *> =====================================================================
 
 IDENTIFICATION DIVISION.
-PROGRAM-ID. W-FDN-WRITE AS "wasi_fd_write".
+PROGRAM-ID. W-FDN-WRITE AS "c___imported_wasi_snapshot_preview1_fd_write".
 DATA DIVISION.
 WORKING-STORAGE SECTION.
 COPY "cobolc-abi.cpy".
@@ -55,7 +54,7 @@ PROCEDURE DIVISION.
 END PROGRAM W-FDN-WRITE.
 
 IDENTIFICATION DIVISION.
-PROGRAM-ID. W-FDN-READ AS "wasi_fd_read".
+PROGRAM-ID. W-FDN-READ AS "c___imported_wasi_snapshot_preview1_fd_read".
 DATA DIVISION.
 WORKING-STORAGE SECTION.
 COPY "cobolc-abi.cpy".
@@ -68,7 +67,7 @@ PROCEDURE DIVISION.
 END PROGRAM W-FDN-READ.
 
 IDENTIFICATION DIVISION.
-PROGRAM-ID. W-FDN-SEEK AS "wasi_fd_seek".
+PROGRAM-ID. W-FDN-SEEK AS "c___imported_wasi_snapshot_preview1_fd_seek".
 DATA DIVISION.
 WORKING-STORAGE SECTION.
 COPY "cobolc-abi.cpy".
@@ -79,7 +78,7 @@ PROCEDURE DIVISION.
 END PROGRAM W-FDN-SEEK.
 
 IDENTIFICATION DIVISION.
-PROGRAM-ID. W-FDN-CLOSE AS "wasi_fd_close".
+PROGRAM-ID. W-FDN-CLOSE AS "c___imported_wasi_snapshot_preview1_fd_close".
 DATA DIVISION.
 WORKING-STORAGE SECTION.
 COPY "cobolc-abi.cpy".
@@ -89,7 +88,7 @@ PROCEDURE DIVISION.
 END PROGRAM W-FDN-CLOSE.
 
 IDENTIFICATION DIVISION.
-PROGRAM-ID. W-FDN-FDSTAT-GET AS "wasi_fd_fdstat_get".
+PROGRAM-ID. W-FDN-FDSTAT-GET AS "c___imported_wasi_snapshot_preview1_fd_fdstat_get".
 DATA DIVISION.
 WORKING-STORAGE SECTION.
 COPY "cobolc-abi.cpy".
@@ -108,7 +107,7 @@ PROCEDURE DIVISION.
 END PROGRAM W-FDN-FDSTAT-GET.
 
 IDENTIFICATION DIVISION.
-PROGRAM-ID. W-FDN-PRESTAT-GET AS "wasi_fd_prestat_get".
+PROGRAM-ID. W-FDN-PRESTAT-GET AS "c___imported_wasi_snapshot_preview1_fd_prestat_get".
 DATA DIVISION.
 WORKING-STORAGE SECTION.
 COPY "cobolc-abi.cpy".
@@ -119,7 +118,7 @@ PROCEDURE DIVISION.
 END PROGRAM W-FDN-PRESTAT-GET.
 
 IDENTIFICATION DIVISION.
-PROGRAM-ID. W-FDN-PRESTAT-DIR-NAME AS "wasi_fd_prestat_dir_name".
+PROGRAM-ID. W-FDN-PRESTAT-DIR-NAME AS "c___imported_wasi_snapshot_preview1_fd_prestat_dir_name".
 DATA DIVISION.
 WORKING-STORAGE SECTION.
 COPY "cobolc-abi.cpy".
@@ -129,7 +128,7 @@ PROCEDURE DIVISION.
 END PROGRAM W-FDN-PRESTAT-DIR-NAME.
 
 IDENTIFICATION DIVISION.
-PROGRAM-ID. W-ENVIRON-SIZES-GET AS "wasi_environ_sizes_get".
+PROGRAM-ID. W-ENVIRON-SIZES-GET AS "c___imported_wasi_snapshot_preview1_environ_sizes_get".
 DATA DIVISION.
 WORKING-STORAGE SECTION.
 COPY "cobolc-abi.cpy".
@@ -142,7 +141,7 @@ PROCEDURE DIVISION.
 END PROGRAM W-ENVIRON-SIZES-GET.
 
 IDENTIFICATION DIVISION.
-PROGRAM-ID. W-ENVIRON-GET AS "wasi_environ_get".
+PROGRAM-ID. W-ENVIRON-GET AS "c___imported_wasi_snapshot_preview1_environ_get".
 DATA DIVISION.
 WORKING-STORAGE SECTION.
 COPY "cobolc-abi.cpy".
@@ -152,7 +151,7 @@ PROCEDURE DIVISION.
 END PROGRAM W-ENVIRON-GET.
 
 IDENTIFICATION DIVISION.
-PROGRAM-ID. W-ARGS-SIZES-GET AS "wasi_args_sizes_get".
+PROGRAM-ID. W-ARGS-SIZES-GET AS "c___imported_wasi_snapshot_preview1_args_sizes_get".
 DATA DIVISION.
 WORKING-STORAGE SECTION.
 COPY "cobolc-abi.cpy".
@@ -165,7 +164,7 @@ PROCEDURE DIVISION.
 END PROGRAM W-ARGS-SIZES-GET.
 
 IDENTIFICATION DIVISION.
-PROGRAM-ID. W-ARGS-GET AS "wasi_args_get".
+PROGRAM-ID. W-ARGS-GET AS "c___imported_wasi_snapshot_preview1_args_get".
 DATA DIVISION.
 WORKING-STORAGE SECTION.
 COPY "cobolc-abi.cpy".
@@ -175,7 +174,7 @@ PROCEDURE DIVISION.
 END PROGRAM W-ARGS-GET.
 
 IDENTIFICATION DIVISION.
-PROGRAM-ID. W-RANDOM-GET AS "wasi_random_get".
+PROGRAM-ID. W-RANDOM-GET AS "c___imported_wasi_snapshot_preview1_random_get".
 DATA DIVISION.
 WORKING-STORAGE SECTION.
 COPY "cobolc-abi.cpy".
@@ -195,7 +194,7 @@ PROCEDURE DIVISION.
 END PROGRAM W-RANDOM-GET.
 
 IDENTIFICATION DIVISION.
-PROGRAM-ID. W-CLOCK-TIME-GET AS "wasi_clock_time_get".
+PROGRAM-ID. W-CLOCK-TIME-GET AS "c___imported_wasi_snapshot_preview1_clock_time_get".
 DATA DIVISION.
 WORKING-STORAGE SECTION.
 COPY "cobolc-abi.cpy".
@@ -208,7 +207,7 @@ PROCEDURE DIVISION.
 END PROGRAM W-CLOCK-TIME-GET.
 
 IDENTIFICATION DIVISION.
-PROGRAM-ID. W-POLL-ONEOFF AS "wasi_poll_oneoff".
+PROGRAM-ID. W-POLL-ONEOFF AS "c___imported_wasi_snapshot_preview1_poll_oneoff".
 DATA DIVISION.
 WORKING-STORAGE SECTION.
 COPY "cobolc-abi.cpy".
@@ -218,7 +217,7 @@ PROCEDURE DIVISION.
 END PROGRAM W-POLL-ONEOFF.
 
 IDENTIFICATION DIVISION.
-PROGRAM-ID. W-SCHED-YIELD AS "wasi_sched_yield".
+PROGRAM-ID. W-SCHED-YIELD AS "c___imported_wasi_snapshot_preview1_sched_yield".
 DATA DIVISION.
 WORKING-STORAGE SECTION.
 COPY "cobolc-abi.cpy".
@@ -228,7 +227,7 @@ PROCEDURE DIVISION.
 END PROGRAM W-SCHED-YIELD.
 
 IDENTIFICATION DIVISION.
-PROGRAM-ID. W-PROC-EXIT AS "wasi_proc_exit".
+PROGRAM-ID. W-PROC-EXIT AS "c___imported_wasi_snapshot_preview1_proc_exit".
 DATA DIVISION.
 WORKING-STORAGE SECTION.
 COPY "cobolc-abi.cpy".

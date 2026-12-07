@@ -163,7 +163,8 @@ With `--wasi`, cobolc compiles a whole program *including the C library*. That m
 - It resolves `alias`es, runs `llvm.global_ctors` in `COBOLC-INIT`, and calls `exit()` after `main` so stdio flushes.
 - It folds the constant expressions clang leaves in operands. With no recursion, folding is done by
   repeatedly rewriting the innermost `( ... )` in the line text.
-- It mangles names to GnuCOBOL's 31-character limit.
+- It keeps C names: `foo` is program `c_foo`. That needs GnuCOBOL's 63-character limit, which only applies to
+  code compiled `-c -frelax-syntax-checks` (not `-x`). So the executable's `main` is a separate stub.
 WASI imports, libc's only contact with the "OS", are COBOL programs in `runtime/wasi.cob`.
 
 ## 7. Output file shape

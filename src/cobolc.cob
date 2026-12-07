@@ -340,7 +340,7 @@ WORKING-STORAGE SECTION.
 01 CT-TMP-N              PIC X(128).
 01 G-EXT                 PIC X.
 01 HEAP-BASE             BINARY-DOUBLE SIGNED.
-*> C name -> external program name (GnuCOBOL allows 31 characters)
+*> C name -> external program name ("c_" + name, up to 63 characters)
 01 MG-IN                 PIC X(128).
 01 AG-S                  BINARY-LONG.
 *> @a = alias ..., ptr @b   (musl's weak_alias(), everywhere)
@@ -362,9 +362,6 @@ WORKING-STORAGE SECTION.
 01 MG-T                  PIC X(128).
 01 MG-OUT                PIC X(64).
 01 MG-L                  BINARY-LONG.
-01 MG-I                  BINARY-LONG.
-01 MG-H                  BINARY-DOUBLE SIGNED.
-01 MG-HEX                PIC X(8).
 01 BV-ANY                PIC X.
 01 BV-SAVE               PIC X(64).
 01 BV-POS                BINARY-LONG.
@@ -3836,36 +3833,24 @@ DOUBLE-BITS-OUT.
     END-EVALUATE
     COMPUTE NUM-VAL = FC-M32 - FC-S * 2147483648.
 
-*> MG-IN (a C/IR function name) -> MG-OUT, the program's external name.
-*>   foo                                   -> c_foo
-*>   __imported_wasi_snapshot_preview1_x   -> wasi_x   (runtime/wasi.cob)
-*>   anything longer than 29 characters    -> c_<first 20>_<8 hex of hash>
-*> GnuCOBOL caps external names at 31 characters; libc does not.
+*> MG-IN (a C/IR function name) -> MG-OUT, the program's external name:
+*> "c_" + the C name ('.' -> '_', C symbols can't have dots). The prefix
+*> keeps COBOL's c_printf from colliding with the host glibc's printf when
+*> cobc links. GnuCOBOL allows 63 characters only for code compiled with
+*> -c -frelax-syntax-checks (-x forces 31), which is why bin/c2cob links
+*> the generated object through a tiny separate main.
 MANGLE.
     MOVE MG-IN TO MG-T
     INSPECT MG-T REPLACING ALL "." BY "_"
-    MOVE SPACES TO MG-OUT
     COMPUTE MG-L = FUNCTION LENGTH(FUNCTION TRIM(MG-T TRAILING))
-    EVALUATE TRUE
-        WHEN MG-T(1:34) = "__imported_wasi_snapshot_preview1_"
-            STRING "wasi_" DELIMITED BY SIZE MG-T(35:) DELIMITED BY SPACE
-                   INTO MG-OUT
-        WHEN MG-L <= 29
-            STRING "c_" DELIMITED BY SIZE MG-T DELIMITED BY SPACE INTO MG-OUT
-        WHEN OTHER
-            MOVE 0 TO MG-H
-            PERFORM VARYING MG-I FROM 1 BY 1 UNTIL MG-I > MG-L
-                COMPUTE MG-H = FUNCTION MOD(MG-H * 31
-                             + FUNCTION ORD(MG-T(MG-I:1)), 4294967296)
-            END-PERFORM
-            PERFORM VARYING MG-I FROM 8 BY -1 UNTIL MG-I < 1
-                MOVE HEXDIG(FUNCTION MOD(MG-H, 16) + 1:1) TO MG-HEX(MG-I:1)
-                DIVIDE MG-H BY 16 GIVING MG-H
-            END-PERFORM
-            STRING "c_" DELIMITED BY SIZE MG-T(1:20) DELIMITED BY SIZE
-                   "_" DELIMITED BY SIZE MG-HEX DELIMITED BY SIZE
-                   INTO MG-OUT
-    END-EVALUATE.
+    IF MG-L > 61
+        MOVE SPACES TO FATAL-MSG
+        STRING "function name over 61 characters (GnuCOBOL stops at 63): "
+               DELIMITED BY SIZE MG-T DELIMITED BY SPACE INTO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    MOVE SPACES TO MG-OUT
+    STRING "c_" DELIMITED BY SIZE MG-T DELIMITED BY SPACE INTO MG-OUT.
 
 FIND-LOCAL.
     MOVE "N" TO LK-FOUND
@@ -4306,7 +4291,7 @@ WRITE-PROLOGUE.
     PERFORM WRITE-OUT
     MOVE "IDENTIFICATION DIVISION." TO E-LINE
     PERFORM WRITE-OUT
-    MOVE "PROGRAM-ID. COBOLC-START." TO E-LINE
+    MOVE 'PROGRAM-ID. COBOLC-START AS "cobolc_start".' TO E-LINE
     PERFORM WRITE-OUT
     MOVE "DATA DIVISION." TO E-LINE
     PERFORM WRITE-OUT

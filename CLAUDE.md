@@ -83,7 +83,7 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
 - **Values** are `PIC S9(38) COMP-3` slots, so any `iN` ≤ i120 fits. First-class `{T, i1}` aggregates use companion
   slots `%v#1`.
 - **Pass 2 folds constant expressions** (`FOLD-CONST-EXPRS`) by rewriting the line text, innermost `( )` first.
-- **Names** go through `MANGLE` (31-character limit; `__imported_wasi_snapshot_preview1_x` → `wasi_x`).
+- **Names:** a C function `foo` is COBOL program `c_foo`, the same name on both sides, via `MANGLE`.
 - **Bitwise ops:** COBOL has none, so `cobolc_bitop` peels bits off with `MOD 2`. i1 logic and `xor x, -1` are inlined.
 
 ## COBOL gotchas already paid for (add to this list)
@@ -119,7 +119,10 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
 - Differential testing beats reasoning: `18_float_exact`'s expected output comes from compiling the same C
   natively (`gcc -ffp-contract=off`). Do the same for any new numeric feature.
 - `PERFORM VARYING X FROM <expression>` is a syntax error. Compute the start into a variable first.
-- **External names max 31 characters.** Always go through `MANGLE`, never `"c_" + name` by hand.
+- **Program names: 31 characters with `cobc -x`, 63 with `-c -frelax-syntax-checks`** (see `cobc_check_valid_name`
+  in GnuCOBOL's cobc.c; `-fword-length` does *not* affect it). So generated code and the runtime are compiled `-c`, and
+  the executable's `main` is the separate `runtime/cobolc-main.cob`. Libc's longest name is 57 characters. Always
+  go through `MANGLE` (it FATALs past 61).
 - More reserved words that bit: `FD` (renamed `FDN`). Also, `PERFORM (expr) TIMES` is invalid, so use a variable.
 - **LLVM's decimal float constants are not exact.** `9.995000e+01` means "the double nearest to that", and
   GnuCOBOL's `NUMVAL-F` → `FLOAT-LONG` gets it 1 ULP wrong. `FLOAT-DEC` converts with integers (and a bignum

@@ -111,8 +111,9 @@ functions: 17,934 lines of IR → 31,436 lines of COBOL. It runs in 11 ms.
   our memory map (`__heap_base` = after globals, `__heap_end` = 3 MB, `__stack_high` = 4 MB).
   `alias` (musl's `weak_alias`, everywhere) resolves to the target function or address.
   `llvm.global_ctors` run in `COBOLC-INIT`, before `main`. The driver calls `exit()` so stdio flushes.
-- **Names**: GnuCOBOL caps external names at 31 characters, and libc doesn't care. `MANGLE` turns
-  `__imported_wasi_snapshot_preview1_fd_write` into `wasi_fd_write`, and other long names into `c_<20 chars>_<hash>`.
+- **Names**: GnuCOBOL caps program names at 31 characters under `cobc -x`, but at 63 with
+  `-c -frelax-syntax-checks`. So generated code is compiled `-c` and linked through a stub `main`, and every C
+  function keeps its name (`c_` + name, e.g. `c___imported_wasi_snapshot_preview1_fd_write`). Libc's longest is 57.
 - **Wider integers**: clang emits `i65` for 64-bit multiply-overflow checks. SSA slots are now
   `PIC S9(38) COMP-3`, so any `iN` up to `i120` works (wrap, compare, 16-byte loads/stores).
   Bitwise ops and shifts above 64 bits → FATAL, and a TBIG overflow is a runtime error, never silent.
