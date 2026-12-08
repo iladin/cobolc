@@ -12,7 +12,7 @@ COBSRC="$(realpath $OURO/src/gnucobol3-3.1.2)"
 CPP="-I$COBSRC -I$(realpath $OURO/cob-build) -I$(realpath $OURO/include) -D_WASI_EMULATED_SIGNAL"
 pass=0; fail=0; failed=()
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
-for src in tests/ouroboros/[0-9]*.cob; do
+for src in tests/ouroboros/${ONLY:-[0-9]*}.cob; do
     name="$(basename "${src%.cob}")"
     if ! (cobc -x -C -free -o "$work/$name.c" "$src" 2> "$work/$name.err" &&
           COBOLC_CPPFLAGS="$CPP" bin/c2cob --wasi --mem=32M "$work/$name.c" $OURO/libcob/*.bc \

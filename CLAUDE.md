@@ -40,6 +40,7 @@ bin/c2cob foo.c bar.cob -o foo   # link hand-written COBOL in (C <-> COBOL inter
 make ouroboros T=tests/03_fib.c   # show the C that cobc generates from our COBOL
 make bench      # timings vs native (bench/*.c); make bench-lua adds Lua. History: docs/BENCH.md
 make libcob-bc test-ouroboros   # libcob+GMP as bitcode; COBOL -> cobc C -> cobolc -> COBOL (tests/ouroboros)
+make stage2     # cobolc compiles cobolc: stage 1 and stage 2 must translate tests/03_fib.c identically (~4 min)
 make freedoom test-doom   # DOOM on COBOL: 60 frames of Freedoom's demo, framebuffer hash vs native
 ```
 
@@ -190,6 +191,23 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
 - `bin/c2cob -k foo.c` writes `foo.cob` next to it, which **overwrites a hand-written `foo.cob`**. Compile COBOL sources'
   C from a scratch directory (`tests/ouroboros/run.sh` does).
 - `bin/c2cob` also takes `.bc` and `.a` (bitcode archives) inputs; they are llvm-linked in on the `--wasi` path.
+- **The IR is read as text, so string constants can look like IR.** cobolc's own IR has `c"blockaddress(\00"`. Text
+  scanners must skip `"..."` (LLVM writes a quote inside a string as `\22`, so raw quotes toggle). `37_ir_in_strings`.
+- **Names are longer than you think.** Clang's phi splitting makes `%.ph.ph.ph…` 2,700 characters deep and labels like
+  `.splitsplitsplit…_crit_edge`. SSA names over 121 characters become 100 characters + `~` + two hashes (`SHORTEN-SN`),
+  and paragraph names over 56 the same way (`MAKE-PARA`): `SYM-NAME` holds 128 and COBOL words stop at 63. Cut
+  instead, they collided *silently* (`38_many_labels`).
+- **Tokens are 8 KB and 64 per line; anything longer FATALs** (an `indirectbr` reads its list from `LN` by `TOK-POS`).
+  cobc's C has one `goto *` target per `PERFORM` return point: 9,873 bytes of targets in the translator itself.
+- **Cross-compiling libcob:** configure can't run test programs, so it *assumed* `long` is 64-bit and left
+  `#define COB_LI_IS_LL $COB_LI_IS_LL` in `config.h` (defined, so `#ifdef` is true). On wasm32 every decimal → 64-bit
+  binary move then kept 32 bits. `build-libcob-bc.sh` fixes it and fails on any leftover `$placeholder`.
+  `tests/ouroboros/03_wide` checks it.
+- **libcob reads `errno` after a successful `fopen`**, and wasi-libc leaves `ENOTTY` there (its isatty probe). libcob is
+  built with `-Dfopen=cobolc_shim_fopen` (`shim.c`). WASI has no file locks, so `ac_cv_func_fcntl=no`.
+- **Under `--wasi`, `main(argc, argv)` gets real arguments** (`cobolc_start` calls libc's `__main_void`, which calls
+  `args_get` in `W-ARGV`). The environment holds only the variables named in `$COBOLC_ENV`. Paths are relative to the
+  preopened `.`, so absolute paths fail. Tests can have `NAME.args` and `NAME.env` (`wasi/08_argv`).
 - `byval` means the callee owns a copy. Pass the original pointer and a callee that writes to its param
   corrupts the caller. (`14_structs_edge` checks this.)
 

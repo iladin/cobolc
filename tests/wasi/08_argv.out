@@ -1,0 +1,7 @@
+argc=4
+argv[1]=[tests/03_fib.ll]
+argv[2]=[-o]
+argv[3]=[hello]
+COBOLC_TEST_VAR=six times seven
+COBOLC_HIDDEN=(unset)
+argv[0] set: 1, argv[argc] NULL: 1

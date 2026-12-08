@@ -13,51 +13,113 @@
 *> Files and stdin/stdout live in W-FS, at the end; ENOSYS stubs after it.
 *> =====================================================================
 
+*> argv and the environment. COBOL can read its arguments (DISPLAY n UPON
+*> ARGUMENT-NUMBER positions the cursor, ACCEPT ... FROM ARGUMENT-VALUE
+*> reads argv[n]) but cannot list its environment, so environ holds only
+*> the variables named in $COBOLC_ENV (space-separated, default: none).
+*> Arguments lose trailing spaces; PIC X has no other way to say "shorter".
+*> One program, one ENTRY per call, so the walk is written once.
 IDENTIFICATION DIVISION.
-PROGRAM-ID. W-ENVIRON-SIZES-GET AS "c___imported_wasi_snapshot_preview1_environ_sizes_get".
+PROGRAM-ID. W-ARGV.
 DATA DIVISION.
 WORKING-STORAGE SECTION.
 COPY "cobolc-abi.cpy".
+01 WA-MODE    PIC X.
+01 WA-WHAT    PIC X.
+01 WA-N       USAGE BINARY-LONG SIGNED.
+01 WA-I       USAGE BINARY-LONG SIGNED.
+01 WA-L       USAGE BINARY-LONG SIGNED.
+01 WA-COUNT   USAGE BINARY-LONG SIGNED.
+01 WA-BYTES   USAGE BINARY-LONG SIGNED.
+01 WA-PV      USAGE BINARY-DOUBLE SIGNED.
+01 WA-BUF     USAGE BINARY-DOUBLE SIGNED.
+01 WA-TXT     PIC X(8192).
+01 WA-NAMES   PIC X(1024).
+01 WA-NAME    PIC X(256).
+01 WA-VAL     PIC X(7900).
+01 WA-PTR     USAGE BINARY-LONG SIGNED.
+01 WA-OK      PIC X.
 PROCEDURE DIVISION.
-    MOVE 0 TO T32
-    MOVE T32B TO CC-MEM(CC-ARG(1) + 1:4)
-    MOVE T32B TO CC-MEM(CC-ARG(2) + 1:4)
-    MOVE 0 TO CC-RET
     GOBACK.
-END PROGRAM W-ENVIRON-SIZES-GET.
 
-IDENTIFICATION DIVISION.
-PROGRAM-ID. W-ENVIRON-GET AS "c___imported_wasi_snapshot_preview1_environ_get".
-DATA DIVISION.
-WORKING-STORAGE SECTION.
-COPY "cobolc-abi.cpy".
-PROCEDURE DIVISION.
-    MOVE 0 TO CC-RET
-    GOBACK.
-END PROGRAM W-ENVIRON-GET.
+ENTRY "c___imported_wasi_snapshot_preview1_args_sizes_get".
+    MOVE "A" TO WA-WHAT. MOVE "S" TO WA-MODE. PERFORM WALK. GOBACK.
+ENTRY "c___imported_wasi_snapshot_preview1_args_get".
+    MOVE "A" TO WA-WHAT. MOVE "G" TO WA-MODE. PERFORM WALK. GOBACK.
+ENTRY "c___imported_wasi_snapshot_preview1_environ_sizes_get".
+    MOVE "E" TO WA-WHAT. MOVE "S" TO WA-MODE. PERFORM WALK. GOBACK.
+ENTRY "c___imported_wasi_snapshot_preview1_environ_get".
+    MOVE "E" TO WA-WHAT. MOVE "G" TO WA-MODE. PERFORM WALK. GOBACK.
 
-IDENTIFICATION DIVISION.
-PROGRAM-ID. W-ARGS-SIZES-GET AS "c___imported_wasi_snapshot_preview1_args_sizes_get".
-DATA DIVISION.
-WORKING-STORAGE SECTION.
-COPY "cobolc-abi.cpy".
-PROCEDURE DIVISION.
-    MOVE 0 TO T32
-    MOVE T32B TO CC-MEM(CC-ARG(1) + 1:4)
-    MOVE T32B TO CC-MEM(CC-ARG(2) + 1:4)
-    MOVE 0 TO CC-RET
-    GOBACK.
-END PROGRAM W-ARGS-SIZES-GET.
+*> sizes: CC-ARG(1) <- count, CC-ARG(2) <- bytes. get: CC-ARG(1) is the
+*> pointer array (4-byte wasm32 pointers), CC-ARG(2) the string buffer.
+WALK.
+    MOVE 0 TO WA-COUNT WA-BYTES
+    MOVE CC-ARG(1) TO WA-PV
+    MOVE CC-ARG(2) TO WA-BUF
+    IF WA-WHAT = "A"
+        ACCEPT WA-N FROM ARGUMENT-NUMBER
+        PERFORM VARYING WA-I FROM 0 BY 1 UNTIL WA-I > WA-N
+            DISPLAY WA-I UPON ARGUMENT-NUMBER
+            MOVE SPACES TO WA-TXT
+            ACCEPT WA-TXT FROM ARGUMENT-VALUE
+            PERFORM PUT-STRING
+        END-PERFORM
+    ELSE
+        MOVE SPACES TO WA-NAMES
+        ACCEPT WA-NAMES FROM ENVIRONMENT "COBOLC_ENV"
+            ON EXCEPTION MOVE SPACES TO WA-NAMES
+        END-ACCEPT
+        MOVE 1 TO WA-PTR
+        PERFORM UNTIL WA-PTR > 1024
+            MOVE SPACES TO WA-NAME
+            UNSTRING WA-NAMES DELIMITED BY ALL SPACE INTO WA-NAME
+                WITH POINTER WA-PTR
+            END-UNSTRING
+            IF WA-NAME NOT = SPACES
+                MOVE "Y" TO WA-OK
+                MOVE SPACES TO WA-VAL
+                ACCEPT WA-VAL FROM ENVIRONMENT WA-NAME
+                    ON EXCEPTION MOVE "N" TO WA-OK
+                END-ACCEPT
+                IF WA-OK = "Y"
+                    MOVE SPACES TO WA-TXT
+                    STRING FUNCTION TRIM(WA-NAME) "=" DELIMITED BY SIZE
+                        WA-VAL DELIMITED BY SIZE INTO WA-TXT
+                    END-STRING
+                    PERFORM PUT-STRING
+                END-IF
+            END-IF
+        END-PERFORM
+    END-IF
+    IF WA-MODE = "S"
+        MOVE WA-COUNT TO T32
+        MOVE T32B TO CC-MEM(CC-ARG(1) + 1:4)
+        MOVE WA-BYTES TO T32
+        MOVE T32B TO CC-MEM(CC-ARG(2) + 1:4)
+    END-IF
+    MOVE 0 TO CC-RET.
 
-IDENTIFICATION DIVISION.
-PROGRAM-ID. W-ARGS-GET AS "c___imported_wasi_snapshot_preview1_args_get".
-DATA DIVISION.
-WORKING-STORAGE SECTION.
-COPY "cobolc-abi.cpy".
-PROCEDURE DIVISION.
-    MOVE 0 TO CC-RET
-    GOBACK.
-END PROGRAM W-ARGS-GET.
+*> WA-TXT (trailing spaces trimmed) as one NUL-terminated string
+PUT-STRING.
+    IF WA-TXT = SPACES
+        MOVE 0 TO WA-L
+    ELSE
+        COMPUTE WA-L = FUNCTION LENGTH(FUNCTION TRIM(WA-TXT TRAILING))
+    END-IF
+    IF WA-MODE = "G"
+        MOVE WA-BUF TO T32
+        MOVE T32B TO CC-MEM(WA-PV + 1:4)
+        ADD 4 TO WA-PV
+        IF WA-L > 0
+            MOVE WA-TXT(1:WA-L) TO CC-MEM(WA-BUF + 1:WA-L)
+        END-IF
+        MOVE X"00" TO CC-MEM(WA-BUF + WA-L + 1:1)
+        COMPUTE WA-BUF = WA-BUF + WA-L + 1
+    END-IF
+    ADD 1 TO WA-COUNT
+    COMPUTE WA-BYTES = WA-BYTES + WA-L + 1.
+END PROGRAM W-ARGV.
 
 IDENTIFICATION DIVISION.
 PROGRAM-ID. W-RANDOM-GET AS "c___imported_wasi_snapshot_preview1_random_get".

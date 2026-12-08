@@ -3,6 +3,8 @@
 # stdout must match it byte for byte. If tests/NAME.in exists, it is stdin;
 # a directory tests/NAME.files/ is copied into the test's scratch dir, and
 # tests/NAME.cob (hand-written COBOL) is linked into the program.
+# tests/NAME.args holds command-line arguments (one line, split on spaces) and
+# tests/NAME.env holds KEY=VALUE lines added to the environment.
 # Each test runs in its own empty scratch directory.
 cd "$(dirname "$0")/.."
 DIR="${1:-tests}"
@@ -28,7 +30,9 @@ for src in "$DIR"/[0-9]*.c; do
     mkdir -p "$work/$name.cwd"
     # data files: everything in tests/NAME.files/ is copied into the scratch dir
     [[ -d "$DIR/$name.files" ]] && cp -r "$DIR/$name.files/." "$work/$name.cwd/"
-    (cd "$work/$name.cwd" && "$work/$name" < "$input" > "$work/$name.stdout" 2> "$work/$name.stderr"); rc=$?
+    args=(); [[ -f "$DIR/$name.args" ]] && read -ra args < "$DIR/$name.args"
+    envs=(); [[ -f "$DIR/$name.env" ]] && mapfile -t envs < "$DIR/$name.env"
+    (cd "$work/$name.cwd" && env "${envs[@]}" "$work/$name" "${args[@]}" < "$input" > "$work/$name.stdout" 2> "$work/$name.stderr"); rc=$?
     ok=1; why=""
     [[ $rc == 42 ]] || { ok=0; why="exit $rc, wanted 42"; }
     if [[ -f "$DIR/$name.out" ]] && ! cmp -s "$DIR/$name.out" "$work/$name.stdout"; then

@@ -63,6 +63,7 @@ WORKING-STORAGE SECTION.
 01 TOK-TABLE.
    05 TOK                PIC X(8192) OCCURS 64.
 01 TOK-N                 BINARY-LONG.
+01 TOK-OVER              PIC X.
 *> where each token sits in LN, at full length (TOK() truncates at 8 KB)
 01 TOK-POS-TABLE.
    05 TOK-POS            BINARY-LONG OCCURS 64.
@@ -98,10 +99,10 @@ WORKING-STORAGE SECTION.
 01 HN-ACC                BINARY-DOUBLE SIGNED.
 01 HN-I                  BINARY-LONG.
 01 HN-L                  BINARY-LONG.
-01 HN-SAVE               PIC X(128).
+01 HN-SAVE               PIC X(256).
 01 SYM-N                 BINARY-LONG VALUE 0.
 01 SYM-GN                BINARY-LONG VALUE 0.
-01 LK-NAME               PIC X(128).
+01 LK-NAME               PIC X(256).
 01 LK-FOUND              PIC X.
 01 LK-VAL                BINARY-DOUBLE SIGNED.
 
@@ -180,11 +181,14 @@ WORKING-STORAGE SECTION.
 01 VA-ALIGN              BINARY-DOUBLE SIGNED.
 
 *> -------------------------------------------------- instruction parse
-01 DST                   PIC X(128).
+01 DST                   PIC X(256).
 01 OP                    PIC X(64).
 01 P                     BINARY-LONG.
 01 ARG-TABLE.
    05 A                  PIC X(8192) OCCURS 64.
+*> A(n) came from TOK(A-K(n)): long operands are read from LN by position
+01 A-K-TABLE.
+   05 A-K                BINARY-LONG OCCURS 64.
 01 AN                    BINARY-LONG.
 01 K                     BINARY-LONG.
 01 K2                    BINARY-LONG.
@@ -374,10 +378,11 @@ WORKING-STORAGE SECTION.
 01 BA-I                  BINARY-LONG.
 01 BA-J                  BINARY-LONG.
 01 BA-K                  BINARY-LONG.
+01 BA-INSTR             PIC X.
 01 BA-CNT                BINARY-LONG.
 01 BA-ARGS               PIC X(512).
 01 IB-OPX                PIC X(256).
-01 IB-TXT                PIC X(8192).
+01 IB-TXT                PIC X(262144).
 01 IB-LEN                BINARY-LONG.
 01 IB-N                  BINARY-LONG.
 01 IB-SEQ                BINARY-LONG VALUE 0.
@@ -556,6 +561,11 @@ WORKING-STORAGE SECTION.
 01 NUM-TXT               PIC X(32).
 01 SZ-TXT                PIC X(32).
 01 AL-TXT                PIC X(32).
+01 SN-BUF                PIC X(8192).
+01 MP-L                  BINARY-LONG.
+01 MP-I                  BINARY-LONG.
+01 MP-H1                 PIC 9(10).
+01 MP-H2                 PIC 9(10).
 01 PARA                  PIC X(80).
 01 PARA2                 PIC X(80).
 01 PR-IN                 PIC X(8192).
@@ -1128,7 +1138,7 @@ CX-SPLICE.
 *> (), [], {}, <> or "". Everything after a top-level ';' is a comment.
 TOKENIZE.
     MOVE 0 TO TOK-N TB-LEN DEPTH
-    MOVE "N" TO IN-Q
+    MOVE "N" TO IN-Q TOK-OVER
     PERFORM VARYING CI FROM 1 BY 1 UNTIL CI > LN-LEN
         MOVE LN(CI:1) TO CHR
         EVALUATE TRUE
@@ -1175,6 +1185,8 @@ TB-FLUSH.
             MOVE TB(1:TB-LEN) TO TOK(TOK-N)
             MOVE TB-START TO TOK-POS(TOK-N)
             MOVE TB-LEN TO TOK-LEN(TOK-N)
+        ELSE
+            MOVE "Y" TO TOK-OVER
         END-IF
         MOVE 0 TO TB-LEN
     END-IF.
@@ -1339,7 +1351,27 @@ MAKE-PARA.
     END-IF
     INSPECT PR-IN REPLACING ALL "." BY "-"
     MOVE SPACES TO PARA
-    STRING "BB-" DELIMITED BY SIZE PR-IN DELIMITED BY SPACE INTO PARA.
+    STRING "BB-" DELIMITED BY SIZE PR-IN DELIMITED BY SPACE INTO PARA
+    *> COBOL words stop at 63 characters, and LLVM's labels don't (a
+    *> computed goto made ".splitsplitsplitsplitsplitsplitsplitsplitsplit
+    *> split_crit_edge"). Long ones keep 30 characters plus two hashes of
+    *> the whole name; a collision would be a duplicate paragraph, which
+    *> cobc rejects, so it can't be silently wrong.
+    MOVE 0 TO MP-L
+    INSPECT PR-IN TALLYING MP-L FOR CHARACTERS BEFORE INITIAL SPACE
+    IF MP-L > 56
+        MOVE 7 TO MP-H1
+        MOVE 11 TO MP-H2
+        PERFORM VARYING MP-I FROM 1 BY 1 UNTIL MP-I > MP-L
+            COMPUTE MP-H1 = FUNCTION MOD(MP-H1 * 257
+                + FUNCTION ORD(PR-IN(MP-I:1)), 1000000007)
+            COMPUTE MP-H2 = FUNCTION MOD(MP-H2 * 131
+                + FUNCTION ORD(PR-IN(MP-I:1)), 998244353)
+        END-PERFORM
+        MOVE SPACES TO PARA
+        STRING "BB-" DELIMITED BY SIZE PR-IN(1:30) DELIMITED BY SIZE
+               "-" MP-H1 "-" MP-H2 DELIMITED BY SIZE INTO PARA
+    END-IF.
 
 *> =====================================================================
 *> Instructions
@@ -1348,7 +1380,13 @@ TRANSLATE-INSTR.
     MOVE "double" TO FCTX
     MOVE "N" TO INS-NSW
     IF TOK-N >= 2 AND TOK(2) = "="
-        MOVE TOK(1) TO DST
+        IF TOK-LEN(1) <= 121
+            MOVE TOK(1) TO DST
+        ELSE
+            MOVE TOK(1) TO SN-BUF
+            PERFORM SHORTEN-SN
+            MOVE LK-NAME TO DST
+        END-IF
         MOVE 3 TO P
     ELSE
         MOVE SPACES TO DST
@@ -1361,7 +1399,17 @@ TRANSLATE-INSTR.
         ADD 1 TO P
     END-IF
     MOVE 0 TO AN
+    *> tokens past the 64th, or longer than TOK's 8 KB, would be lost
+    *> silently (an indirectbr's target list once was: ROADMAP 23)
+    IF TOK-OVER = "Y"
+        MOVE "instruction with more than 64 operands" TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
     PERFORM VARYING K FROM P BY 1 UNTIL K > TOK-N
+        IF TOK-LEN(K) > 8192 AND OP NOT = "indirectbr"
+            MOVE "operand longer than 8 KB" TO FATAL-MSG
+            PERFORM FATAL
+        END-IF
         EVALUATE TOK(K)
             WHEN "nsw"
                 MOVE "Y" TO INS-NSW
@@ -1379,6 +1427,7 @@ TRANSLATE-INSTR.
                 IF TOK(K)(1:10) NOT = "syncscope("
                     ADD 1 TO AN
                     MOVE TOK(K) TO A(AN)
+                    MOVE K TO A-K(AN)
                 END-IF
         END-EVALUATE
     END-PERFORM
@@ -3580,9 +3629,15 @@ NORMALIZE-BLOCKADDR.
     IF BA-CNT = 0
         EXIT PARAGRAPH
     END-IF
+    *> not inside a string: the translator's own IR has c"blockaddress(\00".
+    *> LLVM writes a quote inside a string as \22, so raw quotes toggle.
     MOVE 1 TO BA-I
+    MOVE "N" TO BA-INSTR
     PERFORM UNTIL BA-I > LN-LEN - 13
-        IF LN(BA-I:13) = "blockaddress("
+        IF LN(BA-I:1) = '"'
+            IF BA-INSTR = "N" MOVE "Y" TO BA-INSTR ELSE MOVE "N" TO BA-INSTR END-IF
+        END-IF
+        IF BA-INSTR = "N" AND LN(BA-I:13) = "blockaddress("
             COMPUTE BA-J = BA-I + 13
             PERFORM UNTIL BA-J > LN-LEN
                 IF LN(BA-J:1) = ")"
@@ -3645,8 +3700,14 @@ DO-INDIRECTBR.
     MOVE A(2) TO OPND
     PERFORM RESOLVE-OPERAND
     MOVE OPX TO IB-OPX
-    MOVE A(3) TO IB-TXT
-    COMPUTE IB-LEN = FUNCTION LENGTH(FUNCTION TRIM(IB-TXT TRAILING))
+    *> the target list, at full length: one per PERFORM return point in
+    *> cobc's C, which made 9,873 bytes of it in the translator itself
+    MOVE TOK-LEN(A-K(3)) TO IB-LEN
+    IF IB-LEN > 262144
+        MOVE "indirectbr target list over 256 KB (ROADMAP 13)" TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    MOVE LN(TOK-POS(A-K(3)):IB-LEN) TO IB-TXT
     MOVE 0 TO IB-N
     MOVE 1 TO BA-I
     PERFORM UNTIL BA-I > IB-LEN
@@ -4020,8 +4081,12 @@ ALLOCATE-GLOBAL.
     END-IF
     MOVE GLOBAL-BRK TO G-ADDR
     ADD TS-SIZE TO GLOBAL-BRK
-    IF GLOBAL-BRK > 2097152
-        MOVE "globals exceed 2 MB of CC-MEM" TO FATAL-MSG
+    IF GLOBAL-BRK > MEM-HEAP-END
+        MOVE "globals do not fit below the stack: raise c2cob --mem" TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    IF TOK-LEN(1) > 128
+        MOVE "global name over 128 characters" TO FATAL-MSG
         PERFORM FATAL
     END-IF
     ADD 1 TO SYM-N
@@ -4421,7 +4486,12 @@ RESOLVE-OPERAND.
     END-IF
     EVALUATE TRUE
         WHEN OPND(1:1) = "%"
-            MOVE OPND TO LK-NAME
+            IF OPND(122:1) = SPACE
+                MOVE OPND TO LK-NAME
+            ELSE
+                MOVE OPND TO SN-BUF
+                PERFORM SHORTEN-SN
+            END-IF
             PERFORM FIND-LOCAL
             MOVE LK-VAL TO NUM-VAL
             PERFORM ED-NUM
@@ -4842,6 +4912,11 @@ MANGLE.
 
 FIND-LOCAL.
     MOVE "N" TO LK-FOUND
+    *> (built names, such as DST "#1" for a long DST)
+    IF LK-NAME(122:1) NOT = SPACE
+        MOVE LK-NAME TO SN-BUF
+        PERFORM SHORTEN-SN
+    END-IF
     PERFORM HASH-NAME
     IF LH-GEN(HN-H) = FN-COUNT
         MOVE LH-HEAD(HN-H) TO K2
@@ -4870,6 +4945,36 @@ FIND-LOCAL.
         MOVE SYM-N TO LH-HEAD(HN-H)
         MOVE V-COUNT TO LK-VAL
     END-IF.
+
+*> SYM-NAME holds 128 characters, and clang's phi splitting makes local
+*> names like %.ph.ph.ph.ph... (900 deep: 2,700 characters). Cut at 128,
+*> they all became one SSA value, silently. Names longer than 121 are kept
+*> as their first 100 characters, "~" (which no LLVM name contains) and two
+*> hashes of the whole name. SN-BUF (up to 8 KB, a whole token) -> LK-NAME.
+SHORTEN-SN.
+    MOVE 0 TO MP-L
+    INSPECT SN-BUF TALLYING MP-L FOR CHARACTERS BEFORE INITIAL SPACE
+    IF MP-L <= 121
+        MOVE SN-BUF TO LK-NAME
+        EXIT PARAGRAPH
+    END-IF
+    IF MP-L >= 8192
+        MOVE "SSA value name of 8 KB or more" TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    MOVE 7 TO MP-H1
+    MOVE 11 TO MP-H2
+    PERFORM VARYING MP-I FROM 1 BY 1 UNTIL MP-I > MP-L
+        COMPUTE MP-H1 = FUNCTION MOD(MP-H1 * 257
+            + FUNCTION ORD(SN-BUF(MP-I:1)), 1000000007)
+        COMPUTE MP-H2 = FUNCTION MOD(MP-H2 * 131
+            + FUNCTION ORD(SN-BUF(MP-I:1)), 998244353)
+    END-PERFORM
+    MOVE SPACES TO LK-NAME
+    MOVE SN-BUF(1:100) TO LK-NAME(1:100)
+    MOVE "~" TO LK-NAME(101:1)
+    MOVE MP-H1 TO LK-NAME(102:10)
+    MOVE MP-H2 TO LK-NAME(112:10).
 
 FIND-GLOBAL.
     *> index any globals added since last time (they are only appended)
@@ -5350,14 +5455,25 @@ WRITE-PROLOGUE.
     MOVE '    CALL "cobolc_init_globals"' TO E-LINE
     PERFORM WRITE-OUT
     *> main(void) is @main; on wasm32, main(int argc, char **argv) is
-    *> @__main_argc_argv. Either way argc = 0 and argv points into the
-    *> NULL guard (always zero), so argv[0] is NULL, as C requires.
+    *> @__main_argc_argv. With the real libc, its @__main_void fetches the
+    *> arguments (args_get, W-ARGV in wasi.cob) and calls main with them.
+    *> Without it, argc = 0 and argv points into the NULL guard (always
+    *> zero), so argv[0] is NULL, as C requires.
     MOVE "    MOVE 0 TO CC-ARG(1)" TO E-LINE
     PERFORM WRITE-OUT
     MOVE "    MOVE 1020 TO CC-ARG(2)" TO E-LINE
     PERFORM WRITE-OUT
     MOVE "@main" TO LK-NAME
     PERFORM FIND-FUNC
+    IF FN-T-IDX = 0
+        MOVE "@__main_void" TO LK-NAME
+        PERFORM FIND-FUNC
+        IF FN-T-IDX > 0
+            IF FN-T-DEF(FN-T-IDX) NOT = "Y"
+                MOVE 0 TO FN-T-IDX
+            END-IF
+        END-IF
+    END-IF
     IF FN-T-IDX = 0
         MOVE "@__main_argc_argv" TO LK-NAME
         PERFORM FIND-FUNC

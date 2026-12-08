@@ -42,9 +42,9 @@ benchmarks are only comparable on one machine, which is why milestone 12 records
 | 20 | The Lua test suite ✅ | 13, 15, 16, 18 | a chosen subset of `lua-5.4.7-tests` passes | `wasi/05_lua_suite` |
 | 21 | COBOL ⇄ C interop ✅ | — | C calls a COBOL money routine; COBOL calls C's `qsort` | `27_interop` |
 | 22 | Capstone: DOOM ✅ | 14, 16, 18 | a Freedoom demo plays to the end in ASCII; exit 42 | `wasi/06_doom` |
-| 23 | Ouroboros²: cobolc compiles cobolc (stage A ✅) | 14, 18, 19 | the translator, via cobc's C, via cobolc, translates `03_fib` identically | `selfhost/` |
+| 23 | Ouroboros²: cobolc compiles cobolc ✅ | 14, 18, 19 | the translator, via cobc's C, via cobolc, translates `03_fib` identically | `make stage2` |
 
-Milestones 11–22 are done. The rest add their pending tests when they start (CLAUDE.md, rule 4).
+Milestones 11–23 are done. The rest add their pending tests when they start (CLAUDE.md, rule 4).
 
 ---
 
@@ -371,10 +371,25 @@ emits bitcode and does an honest link check against musl, so `configure` detects
 GnuCOBOL. This required dynamic `alloca` (VLAs, `36_vla`) and a `MANGLE` rule: C names ending in `_` or `_module_init`
 get an `_x` suffix, because cobc defines those names itself for every program.
 
-**Stage 2, open:** cobc's C for `src/cobolc.cob` is 22k lines and calls 96 libcob functions, all present. The blocker is
-memory: the translator's static tables are about 214 MB, and `CC-MEM` tops out at 256 MB, which also has to hold libcob,
-GMP's heap and the stack. Next step: a build of the translator with smaller tables (a `copy replacing` size
-knob), enough for `03_fib`.
+**Stage 2, done:** `make stage2` (`tools/ouroboros/stage2.sh`, ~4 min). `src/cobolc.cob` with smaller tables
+(sed: 20,000-line body and init buffers, 32,768 symbols, bound checks shrunk with them) goes through `cobc -x -C`
+(22.7k lines of C, 96 libcob functions), then through `c2cob --wasi --mem=256M` with libcob, GMP and musl: 12 MB of
+COBOL, 2.2 million lines of C from cobc, a 35 MB executable. That translator, given `03_fib.ll`, writes the same 162
+lines as stage 1. So do the other 31 tests that need no flags or extra files (`make stage2 T="tests/1*.c"`), floats and varargs included,
+at about 400× stage 1's time (`18_float_exact`: 0.18 s → 72 s).
+
+Getting there fixed eight real bugs, most of them silent:
+
+| bug | found as | now |
+|---|---|---|
+| `indirectbr` lists over 8 KB were cut (cobc's C: one `goto *` target per `PERFORM` return, 9,873 bytes) | "computed goto to a bad label address" | read from the line by position; tokens over 8 KB or past 64 FATAL |
+| SSA names over 128 characters collided (`%.ph.ph.ph…`, 2,700 characters) | segfault in `38_many_labels` | hashed (`SHORTEN-SN`) |
+| block labels over 63 characters (`.splitsplit…_crit_edge`) | cobc error | hashed (`MAKE-PARA`) |
+| `blockaddress(` inside a string constant parsed as IR | FATAL on cobolc's own IR | scanner skips strings (`37_ir_in_strings`) |
+| globals capped at 2 MB | FATAL | anything below the stack |
+| libcob's `config.h` assumed 64-bit `long` (cross-compiling) | π became 1413754129 | fixed in the build (`ouroboros/03_wide`) |
+| libcob read `errno` after a successful `fopen`; WASI has no `fcntl` locks | file status 30 | shim, `ac_cv_func_fcntl=no` |
+| `argv` was always empty under `--wasi` | the translator had no input file | `args_get`/`environ_get` in COBOL (`wasi/08_argv`) |
 
 ---
 

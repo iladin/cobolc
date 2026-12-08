@@ -113,8 +113,9 @@ if [[ $WASI == 1 ]]; then
         esac
     done
     # 2. link the whole libc, then keep only what main() can reach
+    #    (__main_void is libc's start: it fetches argv, then calls __main_argc_argv)
     "$LLVM_LINK" "${BCS[@]}" "$WASI_DIR/libc.bc" -o "$WORK/$base.linked.bc"
-    "$OPT" -passes='internalize,globaldce' -internalize-public-api-list=main,__main_argc_argv,exit \
+    "$OPT" -passes='internalize,globaldce' -internalize-public-api-list=main,__main_argc_argv,__main_void,exit \
         "$WORK/$base.linked.bc" -o "$WORK/$base.raw.bc"
     "$OPT" -passes=reg2mem -S "$WORK/$base.raw.bc" -o "$WORK/$base.ll"
     RUNTIME=("$RT/core.o" "$RT/softfloat.o" "$RT/wasi.o")

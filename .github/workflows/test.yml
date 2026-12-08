@@ -67,3 +67,5 @@ jobs:
         run: make test-doom
       - name: Ouroboros (COBOL -> cobc's C -> cobolc, with libcob and GMP compiled to COBOL)
         run: make libcob-bc test-ouroboros
+      - name: Stage 2 (cobolc, compiled by itself, translates 03_fib identically)
+        run: make stage2

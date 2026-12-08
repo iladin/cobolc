@@ -84,3 +84,7 @@ build/ouro/libcob/common.bc: build/wasi/libc.bc tools/build-libcob-bc.sh tools/o
 
 test-ouroboros: all build/wasi/libc.bc build/ouro/libcob/common.bc
 	@tests/ouroboros/run.sh
+
+# ROADMAP 23: the translator, via cobc's C, via itself. T= picks the tests.
+stage2: all build/wasi/libc.bc build/ouro/libcob/common.bc
+	@tools/ouroboros/stage2.sh $(or $(T),tests/03_fib.c)

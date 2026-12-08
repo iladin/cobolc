@@ -25,11 +25,15 @@ mkdir -p "$SRC" "$OUT/lib" "$OUT/include" "$OUT/libcob"
 
 # 1. sources
 if [[ ! -d "$SRC/gnucobol3-3.1.2" ]] || ! ls -d "$SRC"/gmp-6.3.0* >/dev/null 2>&1; then
-    if ! grep -qs "deb-src" /etc/apt/sources.list.d/ubuntu.sources; then
-        sudo sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources
+    if ! (cd "$SRC" && apt-get source -qq gnucobol3 gmp > "$OUT/apt-source.log" 2>&1); then
+        # no deb-src configured: add one for this release, then retry
+        . /etc/os-release
+        printf 'Types: deb-src\nURIs: http://archive.ubuntu.com/ubuntu\nSuites: %s %s-updates\nComponents: main universe\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' \
+            "$VERSION_CODENAME" "$VERSION_CODENAME" | sudo tee /etc/apt/sources.list.d/cobolc-src.sources > /dev/null
         sudo apt-get update -qq
+        (cd "$SRC" && apt-get source -qq gnucobol3 gmp > "$OUT/apt-source.log" 2>&1) ||
+            { cat "$OUT/apt-source.log" >&2; echo "build-libcob-bc: apt-get source failed (see above)" >&2; exit 1; }
     fi
-    (cd "$SRC" && apt-get source -qq gnucobol3 gmp > /dev/null 2>&1)
 fi
 GMPSRC="$(ls -d "$SRC"/gmp-6.3.0*/ | head -1)"
 COBSRC="$SRC/gnucobol3-3.1.2"
@@ -55,10 +59,23 @@ rm -rf "$OUT/cob-build" && mkdir -p "$OUT/cob-build"
 (cd "$OUT/cob-build" && "$COBSRC/configure" --host=wasm32-unknown-none --build=x86_64-pc-linux-gnu \
     --disable-shared --enable-static --disable-nls --without-db --without-curses --without-xml2 \
     --without-json --with-dl --with-math=gmp CC="$WCC" CPPFLAGS="-I$OUT/include" \
-    LDFLAGS="-L$OUT/lib" LIBS="-lshim" AR=llvm-ar NM=llvm-nm RANLIB=llvm-ranlib > cfg.log 2>&1)
+    LDFLAGS="-L$OUT/lib" LIBS="-lshim" AR=llvm-ar NM=llvm-nm RANLIB=llvm-ranlib \
+    ac_cv_func_fcntl=no > cfg.log 2>&1)
+# configure can't run test programs when cross-compiling, so it *assumes*
+# long is 64 bits and leaves "#define COB_LI_IS_LL $COB_LI_IS_LL" behind.
+# On wasm32, long is 32 bits: say so, or every move of a decimal into a
+# 64-bit binary field keeps 32 bits (mpz_get_ui). Any other $placeholder fails.
+sed -i -e 's|^#define COB_LI_IS_LL .*|/* #undef COB_LI_IS_LL (wasm32: long is 32 bits) */|' \
+       -e 's|^#define COB_32_BIT_LONG .*|#define COB_32_BIT_LONG 1|' "$OUT/cob-build/config.h"
+if grep -n '\$' "$OUT/cob-build/config.h"; then
+    echo "build-libcob-bc: unsubstituted configure values in config.h (above)" >&2; exit 1
+fi
+# WASI has no file locks (fcntl exists for F_GETFL only), hence fcntl=no above.
+# libcob reads errno after a *successful* fopen; wasi-libc's isatty probe
+# leaves ENOTTY there, so fopen goes through the shim, which restores errno.
 for f in call cobgetopt common fileio intrinsic mlio move numeric reportio screenio strings termio; do
     "$WCC" -c -DHAVE_CONFIG_H -I"$OUT/cob-build" -I"$COBSRC" -I"$COBSRC/lib" -I"$OUT/cob-build/lib" \
         -I"$OUT/include" -DLOCALEDIR=\"/usr/share/locale\" -Wno-error=implicit-function-declaration \
-        "$COBSRC/libcob/$f.c" -o "$OUT/libcob/$f.bc"
+        -Dfopen=cobolc_shim_fopen "$COBSRC/libcob/$f.c" -o "$OUT/libcob/$f.bc"
 done
 echo "libcob bitcode: $OUT/libcob ($(ls "$OUT"/libcob/*.bc | wc -l) files), GMP: $OUT/lib/libgmp.a"

@@ -29,3 +29,16 @@ void (*signal(int sig, void (*handler)(int)))(int) { (void)sig; (void)handler; r
 #include <unistd.h>
 pid_t getpid(void) { return 1; }
 char *getlogin(void) { return NULL; }
+
+/* libcob does `fp = fopen(...); switch (errno) { case 0: ...` and calls any
+ * other errno a failure, even when fp is fine. wasi-libc's fopen probes
+ * isatty for line buffering and leaves ENOTTY behind on success (which C
+ * allows). libcob is compiled with -Dfopen=cobolc_shim_fopen. */
+#include <errno.h>
+#include <stdio.h>
+FILE *cobolc_shim_fopen(const char *path, const char *mode) {
+    int saved = errno;
+    FILE *f = fopen(path, mode);
+    if (f) errno = saved;
+    return f;
+}

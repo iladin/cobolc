@@ -1,0 +1,3 @@
+blockaddress(@main, %bb)
+getelementptr (i8, ptr @x, i32 1) indirectbr ptr %p, [label %a]
+ptrtoint (ptr blockaddress(

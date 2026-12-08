@@ -86,6 +86,11 @@ A 16-line COBOL hello world comes out as COBOL again, about 17,000 times longer,
 `UNSTRING`, `INSPECT`, `SEARCH` and edited pictures. All of that decimal arithmetic is GMP's C, running as COBOL,
 and the output matches native GnuCOBOL byte for byte.
 
+Then the snake eats its tail: `make stage2` compiles **cobolc itself** this way. Its COBOL becomes 22.7k lines of C
+through cobc, which cobolc (with libcob, GMP and musl) turns into 12 MB of COBOL, which cobc turns into 2.2 million
+lines of C. The resulting translator is a COBOL program, compiled from C, generated from COBOL, by itself. It
+translates the C test programs in `tests/` to exactly the same COBOL as the original, about 400 times more slowly.
+
 ## It runs real libc
 
 ```sh
