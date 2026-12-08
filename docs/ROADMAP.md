@@ -36,15 +36,15 @@ benchmarks are only comparable on one machine, which is why milestone 12 records
 | 14 | Memory beyond 4 MB ✅ | — | `24_bigmem` passes; `c2cob --mem=N` | `24_bigmem` |
 | 15 | stdin, byte-exact ✅ | — | `25_stdin` passes | `25_stdin` (+ `.in`) |
 | 16 | Files ✅ | 15 | `26_files` passes | `26_files` |
-| 17 | Speed I: bitwise ops without `MOD 2` | 12 | `fnv` ≤ 1.0 s (from 6.6), `08_bits` still exact | bench |
-| 18 | Speed II: arithmetic and calls | 12, 17 | `fib` ≤ 0.25 s (from 0.68), Lua ≤ 4 s (from 9.7) | bench |
+| 17 | Speed I: bitwise ops without `MOD 2` ✅ | 12 | `fnv` ≤ 1.0 s (from 6.6), `08_bits` still exact | `27_bits_exact` |
+| 18 | Speed II: arithmetic and calls | 12, 17 | `fib` ≤ 0.25 s (from 0.66), Lua ≤ 1.5 s (from 3.1) | bench |
 | 19 | Csmith differential fuzzing | 11 | 1,000 consecutive seeds agree with native | regression tests per bug |
 | 20 | The Lua test suite | 13, 15, 16, 18 | a chosen subset of `lua-5.4.7-tests` passes | `wasi/05_lua_suite` |
 | 21 | COBOL ⇄ C interop | — | C calls a COBOL money routine; COBOL calls C's `qsort` | `27_interop` |
 | 22 | Capstone: DOOM | 14, 16, 18 | a Freedoom demo plays to the end in ASCII; exit 42 | `wasi/06_doom` |
 | 23 | Ouroboros²: cobolc compiles cobolc | 14, 18, 19 | the translator, via cobc's C, via cobolc, translates `03_fib` identically | `selfhost/` |
 
-Milestones 11–16 are done. The rest add their pending tests when they start (CLAUDE.md, rule 4).
+Milestones 11–17 are done. The rest add their pending tests when they start (CLAUDE.md, rule 4).
 
 ---
 
@@ -198,6 +198,15 @@ stay exact. Add a differential bitwise test (random operands, hash, native `.out
 
 **Target:** `fnv` ≤ 1.0 s (from 6.6 s in `docs/BENCH.md`'s baseline).
 
+**Done:** `fnv` 6.6 s → **0.44 s**, and Lua 9.7 s → **3.1 s**, with option 1. `and`/`or`/`xor` (and `ptrmask`)
+`MOVE` both values into `BOP-A`/`BOP-B` and `CALL "CBL_AND"`/`"CBL_OR"`/`"CBL_XOR"` inline. Canonical values
+are sign-extended to 64 bits, so the result needs no wrap. `cobolc_bitop` is gone. The byte table wasn't needed.
+
+**And a real bug, found by the safety net first.** `27_bits_exact` (every op and shift at 8/16/32/64 bits, signed and
+unsigned, against native) failed *before* any change: cobc constant-folds `2 ** <literal>` in a signed 64-bit
+integer, so `2 ** 63` is -2^63 and every `x >> 63` on an i64 was wrong. Literal shift amounts now become
+exact numbers (`SHIFT-POWER`). That one fix is the whole "constant shifts" item above.
+
 ## 18. Speed II: arithmetic and calls
 
 Profile first (milestone 12's recipe). Candidates, cheapest first:
@@ -212,7 +221,8 @@ Profile first (milestone 12's recipe). Candidates, cheapest first:
   Measure what libcob does per `CALL` of a `RECURSIVE` program before deciding anything.
 - **`cobc -O`** for small programs (with `-O0` kept for Lua-sized ones, which made GCC run out of memory).
 
-**Targets:** `fib` ≤ 0.25 s (from 0.68 s); Lua ≤ 4 s (from 9.7 s), on the BENCH.md baseline machine. Correctness first: every change runs the full suite,
+**Targets:** `fib` ≤ 0.25 s (from 0.66 s); Lua ≤ 1.5 s (from 3.1 s after milestone 17; the original target, 4 s, fell
+to milestone 17 alone), on the BENCH.md baseline machine. Correctness first: every change runs the full suite,
 and `18_float_exact` must stay bit-exact.
 
 ## 19. Csmith differential fuzzing

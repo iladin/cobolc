@@ -54,5 +54,20 @@ That points milestone 18 at binary slots, and milestone 17 at fewer operations p
 | lua (wasi/04_lua) | 9.714 s | 0.002 s |
 | lua build (c2cob, all stages) | 101.4 s | |
 
+## 2026-12-08: milestone 17, bitwise ops via CBL_AND/OR/XOR
+
+Same machine. `and`/`or`/`xor` pun into 8-byte buffers and call GnuCOBOL's byte routines instead of a MOD-2 loop.
+
+| benchmark | before | after | |
+|---|---|---|---|
+| arith | 0.480 s | 0.472 s | |
+| fib | 0.676 s | 0.657 s | |
+| fnv | 6.621 s | **0.441 s** | 15× |
+| harmonic | 0.445 s | 0.460 s | |
+| lua (wasi/04_lua) | 9.714 s | **3.083 s** | 3.2× |
+| lua build | 101.4 s | 90.2 s | |
+
+An `xor` is now cheaper than an `add` (`fnv` < `arith`): the add's wrap goes through packed decimal.
+
 (The ROADMAP's first numbers, 1.0–1.2 s for `fib` and 10.7 s for `fnv`, were taken while the machine was busy.
 That's why this table records the machine and why it's best of 3.)

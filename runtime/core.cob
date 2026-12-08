@@ -1,68 +1,12 @@
 >>SOURCE FORMAT IS FREE
 *> =====================================================================
 *> core.cob -- helpers every cobolc program needs, libc or no libc.
-*>   cobolc_bitop     AND/OR/XOR by arithmetic
 *>   cobolc_bitcount  ctlz / cttz / ctpop
 *>   cobolc_memmove   llvm.memcpy / llvm.memmove
 *>   cobolc_memset    llvm.memset
+*> (AND/OR/XOR used to live here as cobolc_bitop, a MOD-2 loop. The
+*> translator now calls GnuCOBOL's CBL_AND/CBL_OR/CBL_XOR inline.)
 *> =====================================================================
-
-*> ---------------------------------------------------------------------
-*> cobolc_bitop: AND / OR / XOR without bitwise operators.
-*> Peels bits off with MOD 2 and halving. Slow. Honest. Period-correct.
-*> ---------------------------------------------------------------------
-IDENTIFICATION DIVISION.
-PROGRAM-ID. RT-BITOP AS "cobolc_bitop".
-DATA DIVISION.
-WORKING-STORAGE SECTION.
-01 FULL     PIC S9(38) COMP-3.
-01 UA       PIC S9(38) COMP-3.
-01 UB       PIC S9(38) COMP-3.
-01 RES      PIC S9(38) COMP-3.
-01 PLACE    PIC S9(38) COMP-3.
-01 BA       PIC S9(1)  COMP-3.
-01 BB       PIC S9(1)  COMP-3.
-01 BIT-ON   PIC X.
-LINKAGE SECTION.
-01 L-OP     PIC X.
-01 L-A      USAGE BINARY-DOUBLE SIGNED.
-01 L-B      USAGE BINARY-DOUBLE SIGNED.
-01 L-W      USAGE BINARY-LONG SIGNED.
-01 L-R      USAGE BINARY-DOUBLE SIGNED.
-PROCEDURE DIVISION USING L-OP L-A L-B L-W L-R.
-    COMPUTE FULL = 2 ** L-W
-    COMPUTE UA = FUNCTION MOD(L-A, FULL)
-    COMPUTE UB = FUNCTION MOD(L-B, FULL)
-    MOVE 0 TO RES
-    MOVE 1 TO PLACE
-    PERFORM L-W TIMES
-        IF UA = 0 AND UB = 0
-            EXIT PERFORM
-        END-IF
-        COMPUTE BA = FUNCTION MOD(UA, 2)
-        COMPUTE BB = FUNCTION MOD(UB, 2)
-        MOVE "N" TO BIT-ON
-        EVALUATE L-OP
-            WHEN "A"
-                IF BA = 1 AND BB = 1 MOVE "Y" TO BIT-ON END-IF
-            WHEN "O"
-                IF BA = 1 OR BB = 1 MOVE "Y" TO BIT-ON END-IF
-            WHEN "X"
-                IF BA NOT = BB MOVE "Y" TO BIT-ON END-IF
-        END-EVALUATE
-        IF BIT-ON = "Y"
-            ADD PLACE TO RES
-        END-IF
-        COMPUTE UA = (UA - BA) / 2
-        COMPUTE UB = (UB - BB) / 2
-        MULTIPLY 2 BY PLACE
-    END-PERFORM
-    IF L-W > 1 AND RES * 2 >= FULL
-        SUBTRACT FULL FROM RES
-    END-IF
-    MOVE RES TO L-R
-    GOBACK.
-END PROGRAM RT-BITOP.
 
 *> ---------------------------------------------------------------------
 *> memmove(dst, src, n) -- byte loop, direction-aware. Also memcpy for

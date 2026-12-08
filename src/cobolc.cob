@@ -1508,8 +1508,9 @@ EMIT-WRAP-TBIG.
 
 *> --------------------------------------------- and / or / xor
 *> COBOL has no bitwise operators on numbers. i1 gets IF statements,
-*> "xor x, -1" (bitwise NOT) is -1 - x, and everything else goes to
-*> cobolc_bitop, which peels bits off with DIVIDE BY 2 like it's 1959.
+*> "xor x, -1" (bitwise NOT) is -1 - x, and everything else is a call to
+*> GnuCOBOL's byte-buffer routines. (Until milestone 17 it was cobolc_bitop,
+*> which peeled bits off with DIVIDE BY 2 like it was 1959.)
 DO-BITOP.
     MOVE A(1) TO TY
     PERFORM TYPE-WIDTH
@@ -1557,12 +1558,11 @@ DO-BITOP.
                    "." DELIMITED BY SIZE INTO E-LINE
             PERFORM EMIT
         WHEN OTHER
-            EVALUATE OP
-                WHEN "and" MOVE '    MOVE "A" TO BOP-OP.' TO E-LINE
-                WHEN "or"  MOVE '    MOVE "O" TO BOP-OP.' TO E-LINE
-                WHEN "xor" MOVE '    MOVE "X" TO BOP-OP.' TO E-LINE
-            END-EVALUATE
-            PERFORM EMIT
+            *> GnuCOBOL's CBL_AND / CBL_OR / CBL_XOR combine byte buffers:
+            *> target := source op target. Both values are canonical
+            *> (sign-extended to 64 bits), and and/or/xor of sign-extended
+            *> values is sign-extended, so the result needs no wrap. 8.6x
+            *> faster than peeling bits with MOD 2 (bench/fnv).
             MOVE SPACES TO E-LINE
             STRING "    MOVE " DELIMITED BY SIZE M1 DELIMITED BY SPACE
                    " TO BOP-A." DELIMITED BY SIZE INTO E-LINE
@@ -1571,17 +1571,17 @@ DO-BITOP.
             STRING "    MOVE " DELIMITED BY SIZE M2 DELIMITED BY SPACE
                    " TO BOP-B." DELIMITED BY SIZE INTO E-LINE
             PERFORM EMIT
-            MOVE TW TO NUM-VAL
-            PERFORM ED-NUM
-            MOVE SPACES TO E-LINE
-            STRING "    MOVE " DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
-                   " TO BOP-W." DELIMITED BY SIZE INTO E-LINE
+            EVALUATE OP
+                WHEN "and"
+                    MOVE '    CALL "CBL_AND" USING BOP-A BOP-B BY VALUE 8.' TO E-LINE
+                WHEN "or"
+                    MOVE '    CALL "CBL_OR" USING BOP-A BOP-B BY VALUE 8.' TO E-LINE
+                WHEN "xor"
+                    MOVE '    CALL "CBL_XOR" USING BOP-A BOP-B BY VALUE 8.' TO E-LINE
+            END-EVALUATE
             PERFORM EMIT
-            MOVE '    CALL "cobolc_bitop" USING BOP-OP BOP-A BOP-B BOP-W BOP-R.'
-                TO E-LINE
-            PERFORM EMIT
             MOVE SPACES TO E-LINE
-            STRING "    MOVE BOP-R TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
+            STRING "    MOVE BOP-B TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
                    "." DELIMITED BY SIZE INTO E-LINE
             PERFORM EMIT
     END-EVALUATE.
@@ -2960,8 +2960,6 @@ DO-INTRINSIC.
             PERFORM EMIT
         WHEN CALLEE(1:13) = "llvm.ptrmask."
             *> p & mask (va_arg uses it to align for doubles)
-            MOVE '    MOVE "A" TO BOP-OP.' TO E-LINE
-            PERFORM EMIT
             MOVE SPLIT-VAL(1) TO OPND
             PERFORM RESOLVE-OPERAND
             MOVE SPACES TO E-LINE
@@ -2974,13 +2972,10 @@ DO-INTRINSIC.
             STRING "    MOVE " DELIMITED BY SIZE OPX DELIMITED BY SPACE
                    " TO BOP-B." DELIMITED BY SIZE INTO E-LINE
             PERFORM EMIT
-            MOVE "    MOVE 32 TO BOP-W." TO E-LINE
-            PERFORM EMIT
-            MOVE '    CALL "cobolc_bitop" USING BOP-OP BOP-A BOP-B BOP-W BOP-R.'
-                TO E-LINE
+            MOVE '    CALL "CBL_AND" USING BOP-A BOP-B BY VALUE 8.' TO E-LINE
             PERFORM EMIT
             MOVE SPACES TO E-LINE
-            STRING "    MOVE BOP-R TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
+            STRING "    MOVE BOP-B TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
                    "." DELIMITED BY SIZE INTO E-LINE
             PERFORM EMIT
         WHEN CALLEE(1:11) = "llvm.va_end"

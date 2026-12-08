@@ -51,10 +51,10 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
 | `src/cobolc.cob` | The translator: reads `.ll`, writes `.cob`. One big program, paragraphs grouped by concern. |
 | `runtime/cobolc-abi.cpy` | **The ABI.** EXTERNAL memory and "registers" shared by every program. Change it and rebuild everything. |
 | `runtime/softfloat.cob` | IEEE 754 binary32/64 in COBOL integers (`cobolc_fop`), plus exact `%f`. |
-| `runtime/core.cob` | Always linked: `cobolc_bitop`, `cobolc_bitcount`, `cobolc_memmove/memset`. |
+| `runtime/core.cob` | Always linked: `cobolc_bitcount`, `cobolc_memmove/memset`, longjmp. |
 | `runtime/wasi.cob` | WASI preview1 syscalls in COBOL, under the real libc (`--wasi`). Files and stdio are `W-FS` (one program, an `ENTRY` per call, the fd table in its working storage). |
 | `tools/build-wasi-libc.sh` | Builds wasi-libc (pinned) as LLVM bitcode → `build/wasi/`. |
-| `runtime/libcobolc.cob` | Stand-in libc in COBOL (non-`--wasi` builds): `printf`, `puts`, `putchar`, `malloc`, `mem*`, `str*`, `exit`, plus `cobolc_bitop`. |
+| `runtime/libcobolc.cob` | Stand-in libc in COBOL (non-`--wasi` builds): `printf`, `puts`, `putchar`, `malloc`, `mem*`, `str*`, `exit`. |
 | `bin/c2cob` | Driver script for the whole pipeline. |
 | `tests/`, `tests/pending/` | Passing tests, and future milestones. |
 | `docs/DESIGN.md` | How C semantics are mapped onto COBOL. Read it before changing lowering. |
@@ -93,7 +93,8 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
 - **setjmp/longjmp:** longjmp raises `CC-LJ-ACTIVE`, every CALL is followed by a check → `LJ-CHECK` catches it
   (frame ID + site match, then `GO TO SJ-RESUME-k`) or `GOBACK`s. Only in modules that use setjmp.
 - **Symbols are hashed** (`HASH-NAME`): locals stamped with `FN-COUNT`, globals indexed lazily.
-- **Bitwise ops:** COBOL has none, so `cobolc_bitop` peels bits off with `MOD 2`. i1 logic and `xor x, -1` are inlined.
+- **Bitwise ops:** COBOL has none on numbers, so `and`/`or`/`xor` pun both values into `BOP-A`/`BOP-B` (8 bytes) and
+  `CALL "CBL_AND"`/`"CBL_OR"`/`"CBL_XOR"`, GnuCOBOL's byte-buffer routines. i1 logic and `xor x, -1` are inlined.
 
 ## COBOL gotchas already paid for (add to this list)
 

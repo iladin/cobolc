@@ -64,7 +64,7 @@ your program. stdin works (byte-exact), and so do files in the current directory
 `tests/wasi/04_lua.c` compiles the entire Lua 5.4.7 interpreter, plus musl, to **353,809 lines of COBOL**.
 A Lua script with closures, metatables, coroutines and `pcall`/`error` runs on it, and the output is identical to native.
 `pcall` is built on `setjmp`/`longjmp`, which cobolc implements as a flag and a lot of `GOBACK`s.
-It takes 15 seconds. Lua's `return 6 * 7` is the process exit code.
+It takes 3 seconds. Lua's `return 6 * 7` is the process exit code.
 
 ## Three languages deep
 
@@ -90,9 +90,9 @@ Declare what you use: `int printf(const char *, ...);`.
 
 ## Performance
 
-`fib(25)`: **0.68 s** via COBOL, 0.002 s native. About 300× slower, which is honestly better than expected.
-One `xor` costs ten times the rest of a loop, because COBOL has no bitwise operators. `make bench` and
-[docs/BENCH.md](docs/BENCH.md) have the numbers.
+`fib(25)`: **0.66 s** via COBOL, 0.002 s native. About 300× slower, which is honestly better than expected.
+COBOL has no bitwise operators; `xor` is GnuCOBOL's `CBL_XOR` on an 8-byte buffer. The Lua script runs in 3 s.
+`make bench` and [docs/BENCH.md](docs/BENCH.md) have the numbers.
 
 ## Why
 
