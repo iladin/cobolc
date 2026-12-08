@@ -39,12 +39,12 @@ benchmarks are only comparable on one machine, which is why milestone 12 records
 | 17 | Speed I: bitwise ops without `MOD 2` ✅ | 12 | `fnv` ≤ 1.0 s (from 6.6), `08_bits` still exact | `27_bits_exact` |
 | 18 | Speed II: arithmetic and calls ✅ | 12, 17 | `fib` ≤ 0.25 s (from 0.66), Lua ≤ 1.5 s (from 3.1) | bench |
 | 19 | Csmith differential fuzzing ✅ (see notes) | 11 | 1,000 consecutive seeds agree with native | regression tests per bug |
-| 20 | The Lua test suite | 13, 15, 16, 18 | a chosen subset of `lua-5.4.7-tests` passes | `wasi/05_lua_suite` |
+| 20 | The Lua test suite ✅ | 13, 15, 16, 18 | a chosen subset of `lua-5.4.7-tests` passes | `wasi/05_lua_suite` |
 | 21 | COBOL ⇄ C interop | — | C calls a COBOL money routine; COBOL calls C's `qsort` | `27_interop` |
 | 22 | Capstone: DOOM | 14, 16, 18 | a Freedoom demo plays to the end in ASCII; exit 42 | `wasi/06_doom` |
 | 23 | Ouroboros²: cobolc compiles cobolc | 14, 18, 19 | the translator, via cobc's C, via cobolc, translates `03_fib` identically | `selfhost/` |
 
-Milestones 11–19 are done. The rest add their pending tests when they start (CLAUDE.md, rule 4).
+Milestones 11–20 are done. The rest add their pending tests when they start (CLAUDE.md, rule 4).
 
 ---
 
@@ -280,6 +280,26 @@ and the speed of milestone 18 (the suite runs for seconds natively). Start with 
 C-API tests (`ltests`): `bisect.lua`, `sort.lua`, `strings.lua`, `closure.lua`, `nextvar.lua`, `utf8.lua`,
 `math.lua`. Vendor the chosen files under `third_party/lua-tests` with its license, and write a
 `wasi/05_lua_suite.c` that runs them and returns 42 when all pass.
+
+**Done** (`wasi/07_lua_suite`): **18 files of Lua 5.4.7's own suite pass on COBOL** in one Lua state, about 4.5
+minutes: `sort strings closure nextvar utf8 math goto vararg literals bitwise tpack events pm coroutine errors
+attrib db big`, with the suite's `_soft` and `_port` switches. The files are vendored unmodified, with their
+license, in `07_lua_suite.files/`, which `run.sh` now copies into the test's scratch dir. They're read through
+`fopen` → `path_open` → `CBL_OPEN_FILE`, so this also exercises milestone 16. Not included: `calls`,
+`constructs`, `locals` (slow on COBOL), `gc` (fails natively here too), and the C-API ones (`api`, `code`: need `ltests`).
+
+What it took. Every item was wrong before, and most were silent:
+- **Speculative shifts.** clang turns `y >= 64 ? 0 : x << y` into a `shl` and a `select`, so a shift by 64 or more
+  is poison that nobody uses. COBOL computed `x * 2^y` for real and overflowed, or spent forever on `2^huge`. Out-of-
+  range variable shift amounts now give 0 without arithmetic. This also fixed Csmith seed 464, the fuzzing timeout. [`34_shift_poison`]
+- **`umul.with.overflow.i64`** computed `ua * ub` (up to 2^128, past 38 digits, no `ON SIZE ERROR`), and 64-bit
+  rotates (`fshl`) computed `(x mod 2^64) * 2^k`. [`32_overflow_intrinsics`] The 38-digit guard now names the function.
+- **The C stack.** Every C call is a COBOL `CALL`, and cobc's frames for big functions are big, so Lua's
+  C-stack-overflow tests segfaulted at 8 MB. `cobolc-main.cob` raises the soft stack limit to the hard limit
+  (`getrlimit`/`setrlimit`, called from COBOL).
+- Platform, not compiler: musl's `setlocale("pt_BR")` succeeds without changing anything, so the host makes
+  `os.setlocale` refuse locales other than `C`, like glibc does for missing ones. wasi-libc declares `tmpfile` but
+  doesn't define it; the host provides one that fails.
 
 ## 21. COBOL ⇄ C interop
 

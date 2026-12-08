@@ -110,7 +110,7 @@ fi
     grep -v -e '_FORTIFY_SOURCE' -e 'location of the previous definition' "$WORK/cobc.err" >&2
     exit 1
 }
-"$COBC" -x -free -o "$OUT" "$ROOT/runtime/cobolc-main.cob" "$WORK/$base.o" "${RUNTIME[@]}" \
+"$COBC" -x -free -fstatic-call -o "$OUT" "$ROOT/runtime/cobolc-main.cob" "$WORK/$base.o" "${RUNTIME[@]}" \
     2> "$WORK/link.err" || {
     grep -v -e '_FORTIFY_SOURCE' -e 'location of the previous definition' "$WORK/link.err" >&2
     exit 1

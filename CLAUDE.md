@@ -173,6 +173,10 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
   (`COMPUTE` without `ON SIZE ERROR` truncates). clang makes these for bitfield containers.
 - **Fuzz:** `tools/fuzz.sh` (Csmith). Reduce a failure with creduce, and make the interestingness test run the native
   build under `gcc -m32 -fsanitize=address,undefined`, or creduce "fixes" it with out-of-bounds reads.
+- **clang computes shifts speculatively**: a `shl` by >= the width can be poison that a `select` throws away. Never
+  compute it (`x * 2^y` overflows, `2^huge` takes forever); `DO-BINOP` guards variable amounts.
+- **Deep C recursion needs more than 8 MB** here (cobc's frames are big). `cobolc-main.cob` raises the stack limit.
+- **Tests with data files:** `tests/NAME.files/` is copied into the scratch dir (`wasi/07_lua_suite`).
 - `byval` means the callee owns a copy. Pass the original pointer and a callee that writes to its param
   corrupts the caller. (`14_structs_edge` checks this.)
 

@@ -63,6 +63,8 @@ your program. stdin works (byte-exact), and so do files in the current directory
 
 `tests/wasi/04_lua.c` compiles the entire Lua 5.4.7 interpreter, plus musl, to **353,809 lines of COBOL**.
 A Lua script with closures, metatables, coroutines and `pcall`/`error` runs on it, and the output is identical to native.
+**18 files of Lua's own test suite pass on it** (`tests/wasi/07_lua_suite`): strings, math, coroutines, errors, `goto`,
+UTF-8, the debug library and more, read from disk through COBOL's byte-stream file routines.
 `pcall` is built on `setjmp`/`longjmp`, which cobolc implements as a flag and a lot of `GOBACK`s.
 It takes 1.2 seconds. Lua's `return 6 * 7` is the process exit code.
 

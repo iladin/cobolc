@@ -518,6 +518,11 @@ WORKING-STORAGE SECTION.
 01 OW-SB-TXT             PIC X(8).
 01 P2-TXT                PIC X(80).
 01 P2Q-TXT               PIC X(80).
+01 SH-GUARD              PIC X.
+01 SH-SEQ                BINARY-LONG VALUE 0.
+01 SH-SEQ-TXT            PIC X(12).
+01 SH-AMT                PIC X(64).
+01 UM-MAX                PIC X(48).
 01 IW-TY                 PIC X(1024).
 01 IW                    PIC X.
 01 CALL-RTY              PIC X(1024).
@@ -1469,7 +1474,49 @@ IS-WIDE-TY.
 
 *> --------------------------------------------------- integer binops
 *> A(1)=type A(2)=lhs A(3)=rhs.  Result -> TBIG -> wrapped into DX.
+*> A shift by a *variable* amount that is >= the width (or negative) is
+*> poison in LLVM, and clang computes such shifts speculatively (Lua's
+*> luaV_shiftl: "y >= 64 ? 0 : x << y" becomes a shl and a select). COBOL
+*> would really compute x * 2^y and overflow, or spend forever on 2^huge,
+*> so out-of-range amounts give 0 and skip the arithmetic.
 DO-BINOP.
+    MOVE "N" TO SH-GUARD
+    IF OP = "shl" OR OP = "lshr" OR OP = "ashr"
+        MOVE A(3) TO OPND
+        PERFORM RESOLVE-OPERAND
+        IF NOT (OPE(1:1) IS NUMERIC AND FUNCTION TEST-NUMVAL(OPE) = 0)
+            MOVE OPE TO SH-AMT
+            MOVE A(1) TO TY
+            PERFORM TYPE-WIDTH
+            MOVE TW TO NUM-VAL
+            PERFORM ED-NUM
+            ADD 1 TO SH-SEQ
+            MOVE "Y" TO SH-GUARD
+            MOVE SPACES TO E-LINE
+            STRING "    IF " DELIMITED BY SIZE SH-AMT DELIMITED BY SPACE
+                   " < 0 OR " DELIMITED BY SIZE SH-AMT DELIMITED BY SPACE
+                   " >= " DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                   " MOVE 0 TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
+                   INTO E-LINE
+            PERFORM EMIT
+            MOVE SH-SEQ TO NUM-VAL
+            PERFORM ED-NUM
+            MOVE NUM-TXT TO SH-SEQ-TXT
+            MOVE SPACES TO E-LINE
+            STRING "        GO TO SH-" DELIMITED BY SIZE SH-SEQ-TXT DELIMITED BY SPACE
+                   " END-IF." DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
+        END-IF
+    END-IF
+    PERFORM DO-BINOP-BODY
+    IF SH-GUARD = "Y"
+        MOVE SPACES TO E-LINE
+        STRING "SH-" DELIMITED BY SIZE SH-SEQ-TXT DELIMITED BY SPACE
+               "." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+    END-IF.
+
+DO-BINOP-BODY.
     MOVE A(1) TO TY
     PERFORM TYPE-WIDTH
     *> shifts of wide integers (i65..i120, clang's bitfield containers)
@@ -1596,11 +1643,7 @@ DO-BINOP.
         STRING "    COMPUTE TBIG = " DELIMITED BY SIZE
                EXPR(1:EXPR-PTR - 1) DELIMITED BY SIZE INTO E-LINE
         PERFORM EMIT
-        MOVE '        ON SIZE ERROR DISPLAY "cobolc: >38-digit intermediate"'
-            TO E-LINE
-        PERFORM EMIT
-        MOVE "            UPON SYSERR STOP RUN END-COMPUTE." TO E-LINE
-        PERFORM EMIT
+        PERFORM EMIT-SIZE-ERROR
     ELSE
         STRING "    COMPUTE TBIG = " DELIMITED BY SIZE
                EXPR(1:EXPR-PTR - 1) DELIMITED BY SIZE
@@ -2080,6 +2123,40 @@ DO-OVERFLOW.
         WHEN "mul" MOVE " * " TO COP
     END-EVALUATE
     MOVE SPACES TO E-LINE
+    IF CALLEE(6:1) = "u" AND CALLEE(7:3) = "mul" AND TW >= 32
+        *> ua * ub can reach 2^(2w): past 38 digits for w = 64. Overflow
+        *> iff ua > 0 and ub > (2^w - 1) / ua; the low w bits are those of
+        *> the signed product, which fits (|a*b| <= 2^126).
+        MOVE TP2(TW + 1) TO P2-ED
+        COMPUTE P2-K = 0
+        MOVE FUNCTION TRIM(P2-ED) TO UM-MAX
+        *> 2^w - 1, as text, computed here (cobc would fold "2^w - 1" in 64 bits)
+        PERFORM DEC-TEXT
+        STRING "    IF FUNCTION MOD(" DELIMITED BY SIZE X1 DELIMITED BY SPACE
+               ", " DELIMITED BY SIZE FULL-TXT DELIMITED BY SPACE
+               ") NOT = 0 AND FUNCTION MOD(" DELIMITED BY SIZE
+               X2 DELIMITED BY SPACE ", " DELIMITED BY SIZE
+               FULL-TXT DELIMITED BY SPACE ") >" DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+        MOVE SPACES TO E-LINE
+        STRING "        FUNCTION INTEGER(" DELIMITED BY SIZE
+               UM-MAX DELIMITED BY SPACE " / FUNCTION MOD(" DELIMITED BY SIZE
+               X1 DELIMITED BY SPACE ", " DELIMITED BY SIZE
+               FULL-TXT DELIMITED BY SPACE "))" DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+        MOVE SPACES TO E-LINE
+        STRING "        MOVE 1 TO " DELIMITED BY SIZE X3 DELIMITED BY SPACE
+               " ELSE MOVE 0 TO " DELIMITED BY SIZE X3 DELIMITED BY SPACE
+               " END-IF." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+        MOVE SPACES TO E-LINE
+        STRING "    COMPUTE TBIG = " DELIMITED BY SIZE X1 DELIMITED BY SPACE
+               " * " DELIMITED BY SIZE X2 DELIMITED BY SPACE INTO E-LINE
+        PERFORM EMIT
+        PERFORM EMIT-SIZE-ERROR
+        PERFORM EMIT-WRAP-TBIG
+        EXIT PARAGRAPH
+    END-IF
     IF CALLEE(6:1) = "u"
         STRING "    COMPUTE TBIG = FUNCTION MOD(" DELIMITED BY SIZE
                X1 DELIMITED BY SPACE ", " DELIMITED BY SIZE
@@ -2093,10 +2170,12 @@ DO-OVERFLOW.
         STRING "    IF TBIG < 0 OR TBIG >= " DELIMITED BY SIZE
                FULL-TXT DELIMITED BY SPACE INTO E-LINE
     ELSE
+        *> a wide signed product can pass 38 digits: loudly, never silently
         STRING "    COMPUTE TBIG = " DELIMITED BY SIZE
                X1 DELIMITED BY SPACE COP DELIMITED BY SIZE
-               X2 DELIMITED BY SPACE "." DELIMITED BY SIZE INTO E-LINE
+               X2 DELIMITED BY SPACE INTO E-LINE
         PERFORM EMIT
+        PERFORM EMIT-SIZE-ERROR
         MOVE SPACES TO E-LINE
         STRING "    IF TBIG < -" DELIMITED BY SIZE
                HALF-TXT DELIMITED BY SPACE " OR TBIG >= " DELIMITED BY SIZE
@@ -2109,6 +2188,30 @@ DO-OVERFLOW.
            " END-IF." DELIMITED BY SIZE INTO E-LINE
     PERFORM EMIT
     PERFORM EMIT-WRAP-TBIG.
+
+*> ends the COMPUTE in E-LINE's predecessor: a TBIG overflow stops the
+*> program, naming the function (the C name, as far as 40 characters go)
+EMIT-SIZE-ERROR.
+    MOVE SPACES TO E-LINE
+    STRING '        ON SIZE ERROR DISPLAY "cobolc: >38-digit intermediate in '
+           DELIMITED BY SIZE FN-NAME(1:40) DELIMITED BY SPACE
+           '"' DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    MOVE "            UPON SYSERR STOP RUN END-COMPUTE." TO E-LINE
+    PERFORM EMIT.
+
+*> UM-MAX (decimal digits of a power of two, no sign) -> the number minus 1
+DEC-TEXT.
+    MOVE FUNCTION LENGTH(FUNCTION TRIM(UM-MAX)) TO P2-K
+    PERFORM UNTIL P2-K < 1
+        IF UM-MAX(P2-K:1) = "0"
+            MOVE "9" TO UM-MAX(P2-K:1)
+            SUBTRACT 1 FROM P2-K
+        ELSE
+            MOVE FUNCTION CHAR(FUNCTION ORD(UM-MAX(P2-K:1)) - 1) TO UM-MAX(P2-K:1)
+            EXIT PERFORM
+        END-IF
+    END-PERFORM.
 
 *> --------------------------------------------------------------- casts
 *> A = fromT v "to" toT
@@ -3190,10 +3293,12 @@ DO-INTRINSIC.
                 PERFORM EMIT
             END-IF
             MOVE SPACES TO E-LINE
-            STRING "    COMPUTE TBIG = FUNCTION MOD(FUNCTION MOD(" DELIMITED BY SIZE
-                   X1 DELIMITED BY SPACE ", " DELIMITED BY SIZE
-                   FULL-TXT DELIMITED BY SPACE ") * (2 ** T64), " DELIMITED BY SIZE
-                   FULL-TXT DELIMITED BY SPACE ")" DELIMITED BY SIZE INTO E-LINE
+            *> (a mod 2^(w-k)) * 2^k, not (a mod 2^w) * 2^k: for an i64 the
+            *> latter reaches 2^127, past TBIG's 38 digits, silently.
+            STRING "    COMPUTE TBIG = FUNCTION MOD(" DELIMITED BY SIZE
+                   X1 DELIMITED BY SPACE ", (2 ** (" DELIMITED BY SIZE
+                   NUM-TXT DELIMITED BY SPACE " - T64))) * (2 ** T64)" DELIMITED BY SIZE
+                   INTO E-LINE
             PERFORM EMIT
             MOVE SPACES TO E-LINE
             STRING "        + FUNCTION INTEGER(FUNCTION MOD(" DELIMITED BY SIZE

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Every test is a C program that must exit 42. If tests/NAME.out exists,
-# stdout must match it byte for byte. If tests/NAME.in exists, it is stdin.
+# stdout must match it byte for byte. If tests/NAME.in exists, it is stdin;
+# a directory tests/NAME.files/ is copied into the test's scratch dir.
 # Each test runs in its own empty scratch directory.
 cd "$(dirname "$0")/.."
 DIR="${1:-tests}"
@@ -22,6 +23,8 @@ for src in "$DIR"/[0-9]*.c; do
     # stdin is NAME.in if present (else empty); cwd is a scratch dir, so file tests can't litter the repo
     input=/dev/null; [[ -f "$DIR/$name.in" ]] && input="$(realpath "$DIR/$name.in")"
     mkdir -p "$work/$name.cwd"
+    # data files: everything in tests/NAME.files/ is copied into the scratch dir
+    [[ -d "$DIR/$name.files" ]] && cp -r "$DIR/$name.files/." "$work/$name.cwd/"
     (cd "$work/$name.cwd" && "$work/$name" < "$input" > "$work/$name.stdout" 2> "$work/$name.stderr"); rc=$?
     ok=1; why=""
     [[ $rc == 42 ]] || { ok=0; why="exit $rc, wanted 42"; }
