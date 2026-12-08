@@ -285,6 +285,10 @@ Seeds 1-1000 again, after that and the native arithmetic: **866 agree, 0 miscomp
 skipped (native run > 1 s) and 3 loud limits, none of them integers: a literal struct type over 1 KB of text (287,
 529) and an IR line over 256 KB (318). Seed 464 runs in time now.
 
+Those three were buffer sizes, not features: the constant-GEP buffers were 256 bytes (the "1 KB" in the message was
+wrong), and lines are now 1 MB. All three agree with gcc now, so seeds 1-1000 have **no** loud limits left
+[`42_long_lines`].
+
 ## 20. The Lua test suite
 
 `lua-5.4.7-tests` (the official one) exercises everything: the GC, string formatting, `goto`, coroutines,
@@ -357,7 +361,7 @@ The WAD is read through `fopen` → `path_open` → `CBL_OPEN_FILE`.
 What it took:
 - **The global initializer walk, rewritten zero-copy.** DOOM's `finesine` (10,240 entries, a 115 KB IR line) and
   `states` (98 KB) broke both the 64 KB line limit and the 1,024-element split. Initializers are now walked in place
-  inside one 256 KB line buffer with a small stack of frames (position, index, element type, address): any number of
+  inside one line buffer (256 KB then, 1 MB now) with a small stack of frames (position, index, element type, address): any number of
   elements, no copies. Lines are read without `READ ... INTO`, which would space-fill 256 KB per line.
 - `c2cob` takes several `.c` files (bitcode each, then `llvm-link`), and a test's `// c2cob:` line can name them
   with a glob.

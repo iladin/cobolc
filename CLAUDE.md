@@ -165,8 +165,9 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
   exports `-O0 -pipe`. Lua's 30k-line `luaV_execute` compiles in ~2 min that way.
 - LLVM spells a backslash in `c"..."` as `\\`, every other escape as `\XX`.
 - **Global initializers are walked in place** (`INIT-GLOBAL`: frames of positions into `G-INIT`), never copied per
-  level: DOOM's tables are 10,000+ elements on 100+ KB lines. Lines are up to 256 KB; `RECORD-TO-LN` avoids
-  `READ INTO`, which would space-fill 256 KB per line.
+  level: DOOM's tables are 10,000+ elements on 100+ KB lines. Lines are up to 1 MB; `RECORD-TO-LN` avoids
+  `READ INTO`, which would space-fill 1 MB per line. Constant-GEP type text is 1 KB (Csmith's packed
+  bitfield structs give literal struct types of 400 bytes: `42_long_lines`).
 - **Never scan a big buffer per line.** `TRIM-LN` once walked 16 KB backwards for every IR line, and 2-KB `MOVE`s per
   operand add up too. Lines come from `RECORD VARYING ... DEPENDING ON IR-LEN`. Hot buffers stay 8 KB, and
   only initializer buffers are 32 KB (taken from `LN` via `TOK-POS`/`TOK-LEN`).

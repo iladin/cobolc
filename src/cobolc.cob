@@ -41,8 +41,8 @@ FILE-CONTROL.
 DATA DIVISION.
 FILE SECTION.
 FD IR-FILE
-    RECORD VARYING IN SIZE FROM 0 TO 262144 CHARACTERS DEPENDING ON IR-LEN.
-01 IR-REC                PIC X(262144).
+    RECORD VARYING IN SIZE FROM 0 TO 1048576 CHARACTERS DEPENDING ON IR-LEN.
+01 IR-REC                PIC X(1048576).
 FD COB-FILE.
 01 COB-REC               PIC X(256).
 
@@ -53,8 +53,8 @@ WORKING-STORAGE SECTION.
 01 WS-IN-STAT            PIC XX.
 01 WS-OUT-STAT           PIC XX.
 01 WS-EOF                PIC X VALUE "N".
-01 LN                    PIC X(262144).
-01 LN-HIGH               BINARY-LONG VALUE 262144.
+01 LN                    PIC X(1048576).
+01 LN-HIGH               BINARY-LONG VALUE 1048576.
 01 IR-LEN                BINARY-LONG.
 01 LN-LEN                BINARY-LONG.
 01 LINE-NO               BINARY-LONG VALUE 0.
@@ -71,7 +71,7 @@ WORKING-STORAGE SECTION.
    05 TOK-POS            BINARY-LONG OCCURS 64.
    05 TOK-LEN            BINARY-LONG OCCURS 64.
 01 TB-START              BINARY-LONG.
-01 TB                    PIC X(262144).
+01 TB                    PIC X(1048576).
 01 TB-LEN                BINARY-LONG.
 01 CI                    BINARY-LONG.
 01 DEPTH                 BINARY-LONG.
@@ -522,7 +522,7 @@ WORKING-STORAGE SECTION.
 01 BA-CNT                BINARY-LONG.
 01 BA-ARGS               PIC X(512).
 01 IB-OPX                PIC X(256).
-01 IB-TXT                PIC X(262144).
+01 IB-TXT                PIC X(1048576).
 01 IB-LEN                BINARY-LONG.
 01 IB-N                  BINARY-LONG.
 01 IB-SEQ                BINARY-LONG VALUE 0.
@@ -545,7 +545,7 @@ WORKING-STORAGE SECTION.
 01 CX-B2                 PIC S9(38) COMP-3.
 01 CX-PLACE              PIC S9(38) COMP-3.
 01 CX-I                  BINARY-LONG.
-01 CX-TAIL               PIC X(262144).
+01 CX-TAIL               PIC X(1048576).
 01 CX-PTR                BINARY-LONG.
 
 *> --------------------------------------------- constructors, linker
@@ -611,11 +611,11 @@ WORKING-STORAGE SECTION.
 
 *> --------------------------------------- constant-expression GEP fold
 01 CG-TABLE.
-   05 CG-ITEM            PIC X(256) OCCURS 32.
+   05 CG-ITEM            PIC X(1024) OCCURS 32.
 01 CG-N                  BINARY-LONG.
 01 CG-I                  BINARY-LONG.
 01 CG-LEN                BINARY-LONG.
-01 CG-CUR                PIC X(256).
+01 CG-CUR                PIC X(1024).
 01 CG-ADDR               BINARY-DOUBLE SIGNED.
 01 CG-IDX                BINARY-DOUBLE SIGNED.
 01 LW-IN                 PIC X(256).
@@ -624,7 +624,7 @@ WORKING-STORAGE SECTION.
 01 LW-L                  BINARY-LONG.
 01 NG-I                  BINARY-LONG.
 01 NG-J                  BINARY-LONG.
-01 NG-TMP                PIC X(262144).
+01 NG-TMP                PIC X(1048576).
 01 CL-SI                 BINARY-LONG.
 
 *> ------------------------------------- aggregate initializer work stack
@@ -732,9 +732,9 @@ WORKING-STORAGE SECTION.
 
 *> ------------------------------------------------------------ globals
 01 G-TY                  PIC X(1024).
-01 G-INIT                PIC X(262144).
+01 G-INIT                PIC X(1048576).
 01 GI-LEN                BINARY-LONG.
-01 CS-BUF                PIC X(262144).
+01 CS-BUF                PIC X(1048576).
 01 G-ADDR                BINARY-DOUBLE SIGNED.
 01 G-SKIP                PIC X.
 01 G-OFF                 BINARY-DOUBLE SIGNED.
@@ -898,7 +898,7 @@ FIND-FUNC.
         ADD 1 TO AL-HOPS
     END-PERFORM.
 
-*> IR-REC -> LN. "READ ... INTO LN" space-fills all 256 KB of LN for every
+*> IR-REC -> LN. "READ ... INTO LN" space-fills all 1 MB of LN for every
 *> line; instead copy the record and blank only what the last line used
 *> (splices only ever shorten a line, so that's the high-water mark).
 RECORD-TO-LN.
@@ -912,8 +912,8 @@ RECORD-TO-LN.
 
 *> LN-LEN (an upper bound: the record length) -> without trailing spaces
 TRIM-LN.
-    IF LN-LEN >= 262144
-        MOVE "an IR line is 256 KB or longer (LN and IR-REC are 256 KB)"
+    IF LN-LEN >= 1048576
+        MOVE "an IR line is 1 MB or longer (LN and IR-REC are 1 MB)"
             TO FATAL-MSG
         PERFORM FATAL
     END-IF
@@ -6394,8 +6394,8 @@ DO-INDIRECTBR.
     *> the target list, at full length: one per PERFORM return point in
     *> cobc's C, which made 9,873 bytes of it in the translator itself
     MOVE TOK-LEN(A-K(3)) TO IB-LEN
-    IF IB-LEN > 262144
-        MOVE "indirectbr target list over 256 KB (ROADMAP 13)" TO FATAL-MSG
+    IF IB-LEN > 1048576
+        MOVE "indirectbr target list over 1 MB (ROADMAP 13)" TO FATAL-MSG
         PERFORM FATAL
     END-IF
     MOVE LN(TOK-POS(A-K(3)):IB-LEN) TO IB-TXT
@@ -7964,6 +7964,12 @@ CONST-GEP.
     END-IF
     MOVE S2-N TO CG-N
     PERFORM VARYING CG-I FROM 1 BY 1 UNTIL CG-I > CG-N
+        *> a type cut off here would be laid out wrong without a word
+        IF S2-ITEM(CG-I)(1024:1) NOT = SPACE
+            MOVE "a constant getelementptr operand over 1024 bytes (type buffers are 1024)"
+                TO FATAL-MSG
+            PERFORM FATAL
+        END-IF
         MOVE S2-ITEM(CG-I) TO CG-ITEM(CG-I)
     END-PERFORM
     MOVE CG-ITEM(1) TO CG-CUR
