@@ -67,7 +67,7 @@ WORKING-STORAGE SECTION.
    05 TOK-POS            BINARY-LONG OCCURS 64.
    05 TOK-LEN            BINARY-LONG OCCURS 64.
 01 TB-START              BINARY-LONG.
-01 TB                    PIC X(32768).
+01 TB                    PIC X(65536).
 01 TB-LEN                BINARY-LONG.
 01 CI                    BINARY-LONG.
 01 DEPTH                 BINARY-LONG.
@@ -112,7 +112,7 @@ WORKING-STORAGE SECTION.
    05 BODY-LINE          PIC X(256) OCCURS 150000.
 01 BODY-N                BINARY-LONG VALUE 0.
 01 INIT-BUF.
-   05 INIT-LINE          PIC X(256) OCCURS 20000.
+   05 INIT-LINE          PIC X(256) OCCURS 200000.
 01 INIT-N                BINARY-LONG VALUE 0.
 01 E-LINE                PIC X(256).
 01 EMIT-TO               PIC X VALUE "B".
@@ -191,14 +191,14 @@ WORKING-STORAGE SECTION.
 01 PP                    BINARY-LONG.
 
 *> ------------------------------------------- call / param arg splitter
-01 PARGS                 PIC X(32768).
+01 PARGS                 PIC X(65536).
 01 PARGS-LEN             BINARY-LONG.
-01 PIECE                 PIC X(32768).
+01 PIECE                 PIC X(65536).
 01 PIECE-LEN             BINARY-LONG.
 01 SPLIT-TABLE.
    05 SPLIT-VAL          PIC X(256)  OCCURS 1024.
-   05 SPLIT-TY           PIC X(256)  OCCURS 1024.
-   05 SPLIT-FULL         PIC X(32768) OCCURS 1024.
+   05 SPLIT-TY           PIC X(1024)  OCCURS 1024.
+   05 SPLIT-FULL         PIC X(65536) OCCURS 1024.
 01 SPLIT-N               BINARY-LONG.
 01 SJ                    BINARY-LONG.
 01 PF-K                  BINARY-LONG.
@@ -211,7 +211,7 @@ WORKING-STORAGE SECTION.
 *> paragraphs cannot recurse, so RESOLVE-STRUCTS iterates to a fixpoint.
 01 ST-TABLE.
    05 ST-ENTRY OCCURS 256.
-      10 ST-NAME         PIC X(256).
+      10 ST-NAME         PIC X(1024).
       10 ST-PACKED       PIC X.
       10 ST-DONE         PIC X.
       10 ST-SIZE         BINARY-DOUBLE SIGNED.
@@ -219,16 +219,17 @@ WORKING-STORAGE SECTION.
       10 ST-NF           BINARY-LONG.
       10 ST-FIELD OCCURS 128.
          15 ST-FOFF      BINARY-DOUBLE SIGNED.
-         15 ST-FTY       PIC X(128).
+         15 ST-FTY       PIC X(1024).
 01 ST-N                  BINARY-LONG VALUE 0.
 01 SI                    BINARY-LONG.
 01 SF                    BINARY-LONG.
-01 FS-NAME               PIC X(256).
+01 FS-NAME               PIC X(1024).
+01 RS-TL                 BINARY-LONG.
 01 FS-IDX                BINARY-LONG.
 01 RS-BODY               PIC X(8192).
 01 RS-LEN                BINARY-LONG.
 01 RS-PROGRESS           PIC X.
-01 SA-TY                 PIC X(256).
+01 SA-TY                 PIC X(1024).
 01 SA-SIZE               BINARY-DOUBLE SIGNED.
 01 SA-ALIGN              BINARY-DOUBLE SIGNED.
 01 SA-MULT               BINARY-DOUBLE SIGNED.
@@ -236,9 +237,9 @@ WORKING-STORAGE SECTION.
 01 CL-OFF                BINARY-DOUBLE SIGNED.
 01 CL-MAXAL              BINARY-DOUBLE SIGNED.
 01 CL-OK                 PIC X.
-01 AE-IN                 PIC X(256).
+01 AE-IN                 PIC X(1024).
 01 AE-N                  BINARY-DOUBLE SIGNED.
-01 AE-ELEM               PIC X(256).
+01 AE-ELEM               PIC X(1024).
 01 AE-K                  BINARY-LONG.
 01 AE-L                  BINARY-LONG.
 01 GEP-FIELD             BINARY-LONG.
@@ -438,7 +439,7 @@ WORKING-STORAGE SECTION.
 01 BV-ANY                PIC X.
 01 BV-SAVE               PIC X(64).
 01 BV-POS                BINARY-LONG.
-01 BV-TY                 PIC X(256).
+01 BV-TY                 PIC X(1024).
 01 BV-SRC                PIC X(64).
 01 BV-SIZE-TXT           PIC X(32).
 01 BV-NAME               PIC X(128).
@@ -485,17 +486,19 @@ WORKING-STORAGE SECTION.
 *> are walked with an explicit stack, for the same no-recursion reason.
 01 WK-STACK.
    05 WK-ENTRY OCCURS 256.
-      10 WK-TY           PIC X(256).
-      10 WK-INIT         PIC X(32768).
+      10 WK-TY           PIC X(1024).
+      10 WK-INIT         PIC X(65536).
       10 WK-ADDR         BINARY-DOUBLE SIGNED.
 01 WK-N                  BINARY-LONG.
-01 WK-TY1                PIC X(256).
-01 WK-INIT1              PIC X(32768).
+01 WK-TY1                PIC X(1024).
+01 WK-INIT1              PIC X(65536).
 01 WK-ADDR1              BINARY-DOUBLE SIGNED.
-01 WK-ETY                PIC X(256).
+01 WK-ETY                PIC X(1024).
 01 WK-ESIZE              BINARY-DOUBLE SIGNED.
 01 WK-SIDX               BINARY-LONG.
-01 WK-VAL                PIC X(32768).
+01 SI-ED1                PIC ZZZ9.
+01 SI-ED2                PIC ZZZ9.
+01 WK-VAL                PIC X(65536).
 01 WK-FADDR              BINARY-DOUBLE SIGNED.
 01 PR-CI                 BINARY-LONG.
 01 PR-DEPTH              BINARY-LONG.
@@ -529,23 +532,23 @@ WORKING-STORAGE SECTION.
 01 CALLEE                PIC X(128).
 
 *> -------------------------------------------------------------- types
-01 TY                    PIC X(256).
+01 TY                    PIC X(1024).
 01 TW                    BINARY-LONG.
 01 HALF-TXT              PIC X(32).
 01 FULL-TXT              PIC X(32).
-01 TS-TY                 PIC X(256).
+01 TS-TY                 PIC X(1024).
 01 TS-SIZE               BINARY-DOUBLE SIGNED.
 01 TS-MULT               BINARY-DOUBLE SIGNED.
 01 TS-N                  BINARY-DOUBLE SIGNED.
 01 TS-L                  BINARY-LONG.
 01 TS-K                  BINARY-LONG.
-01 TS-ELEM               PIC X(256).
-01 CUR-TY                PIC X(256).
+01 TS-ELEM               PIC X(1024).
+01 CUR-TY                PIC X(1024).
 01 ALIGN-N               BINARY-DOUBLE SIGNED.
 
 *> ------------------------------------------------------------ globals
-01 G-TY                  PIC X(256).
-01 G-INIT                PIC X(32768).
+01 G-TY                  PIC X(1024).
+01 G-INIT                PIC X(65536).
 01 G-ADDR                BINARY-DOUBLE SIGNED.
 01 G-SKIP                PIC X.
 01 G-OFF                 BINARY-DOUBLE SIGNED.
@@ -690,6 +693,11 @@ FIND-FUNC.
 
 *> LN-LEN (an upper bound: the record length) -> without trailing spaces
 TRIM-LN.
+    IF LN-LEN >= 65536
+        MOVE "an IR line is 64 KB or longer (LN, IR-REC and the initializer buffers are 64 KB)"
+            TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
     PERFORM UNTIL LN-LEN = 0
         IF LN(LN-LEN:1) NOT = SPACE
             EXIT PERFORM
@@ -1104,10 +1112,11 @@ TB-APPEND.
     IF TB-LEN = 0
         MOVE CI TO TB-START
     END-IF
-    IF TB-LEN < 32768
-        ADD 1 TO TB-LEN
-        MOVE CHR TO TB(TB-LEN:1)
-    END-IF.
+    *> TB is as long as a line (64 KB, and TRIM-LN refuses longer ones), so
+    *> this can't overflow. It used to stop at 32 KB *silently*, cutting
+    *> off big global initializers (Csmith found it).
+    ADD 1 TO TB-LEN
+    MOVE CHR TO TB(TB-LEN:1).
 
 TB-FLUSH.
     IF TB-LEN > 0
@@ -3504,8 +3513,8 @@ PARSE-GLOBAL.
         MOVE "zeroinitializer" TO G-INIT
     ELSE
         *> straight from the line: an initializer can be longer than a token
-        IF TOK-LEN(K2 + 2) > 32768
-            MOVE "global initializer longer than 32 KB" TO FATAL-MSG
+        IF TOK-LEN(K2 + 2) > 65536
+            MOVE "global initializer longer than 64 KB" TO FATAL-MSG
             PERFORM FATAL
         END-IF
         MOVE LN(TOK-POS(K2 + 2):TOK-LEN(K2 + 2)) TO G-INIT
@@ -3745,8 +3754,13 @@ INIT-STRUCT-VALUE.
     PERFORM STRIP-AGGREGATE
     PERFORM SPLIT-ARGS
     IF SPLIT-N NOT = ST-NF(WK-SIDX)
-        MOVE "struct initializer does not match its type's field count"
-            TO FATAL-MSG
+        MOVE SPLIT-N TO SI-ED1
+        MOVE ST-NF(WK-SIDX) TO SI-ED2
+        MOVE SPACES TO FATAL-MSG
+        STRING "struct initializer has" DELIMITED BY SIZE SI-ED1 DELIMITED BY SIZE
+               " values but its type has" DELIMITED BY SIZE SI-ED2 DELIMITED BY SIZE
+               " fields: " DELIMITED BY SIZE WK-TY1 DELIMITED BY "  "
+               INTO FATAL-MSG
         PERFORM FATAL
     END-IF
     PERFORM VARYING SJ FROM 1 BY 1 UNTIL SJ > SPLIT-N
@@ -3941,8 +3955,8 @@ SPLIT-ARGS.
     PERFORM PIECE-FLUSH.
 
 PIECE-APPEND.
-    IF PIECE-LEN >= 32768
-        MOVE "one list element longer than 32 KB" TO FATAL-MSG
+    IF PIECE-LEN >= 65536
+        MOVE "one list element longer than 64 KB" TO FATAL-MSG
         PERFORM FATAL
     END-IF
     ADD 1 TO PIECE-LEN
@@ -4605,6 +4619,17 @@ SIZE-ALIGN.
 *> FS-NAME + RS-BODY ("{ i32, ptr }", "<{ i8, i32 }>", "opaque") -> new
 *> struct entry FS-IDX, fields recorded, layout not yet computed.
 REGISTER-STRUCT.
+    *> a literal struct type is named by its own text; if that text was
+    *> cut off by a type buffer (1024 bytes), its layout would be wrong
+    *> without a word. (Csmith found the 256-byte version of this.)
+    IF FS-NAME(1:1) = "{" OR FS-NAME(1:2) = "<{"
+        MOVE FUNCTION LENGTH(FUNCTION TRIM(FS-NAME TRAILING)) TO RS-TL
+        IF RS-TL >= 1024 OR (FS-NAME(RS-TL:1) NOT = "}" AND FS-NAME(RS-TL:1) NOT = ">")
+            MOVE "a literal struct type's text is over 1024 bytes (type buffers are 1024)"
+                TO FATAL-MSG
+            PERFORM FATAL
+        END-IF
+    END-IF
     IF ST-N >= 256
         MOVE "more than 256 struct types" TO FATAL-MSG
         PERFORM FATAL
@@ -4847,8 +4872,8 @@ ED-NUM.
 
 EMIT.
     IF EMIT-TO = "I"
-        IF INIT-N >= 20000
-            MOVE "too many global initializer lines" TO FATAL-MSG
+        IF INIT-N >= 200000
+            MOVE "more than 200000 global initializer lines" TO FATAL-MSG
             PERFORM FATAL
         END-IF
         ADD 1 TO INIT-N
@@ -4892,9 +4917,28 @@ WRITE-PROLOGUE.
     PERFORM WRITE-OUT
     MOVE '    CALL "cobolc_init_globals"' TO E-LINE
     PERFORM WRITE-OUT
-    MOVE "    MOVE 0 TO CC-ARG(1) CC-ARG(2)" TO E-LINE
+    *> main(void) is @main; on wasm32, main(int argc, char **argv) is
+    *> @__main_argc_argv. Either way argc = 0 and argv points into the
+    *> NULL guard (always zero), so argv[0] is NULL, as C requires.
+    MOVE "    MOVE 0 TO CC-ARG(1)" TO E-LINE
     PERFORM WRITE-OUT
-    MOVE '    CALL "c_main"' TO E-LINE
+    MOVE "    MOVE 1020 TO CC-ARG(2)" TO E-LINE
+    PERFORM WRITE-OUT
+    MOVE "@main" TO LK-NAME
+    PERFORM FIND-FUNC
+    IF FN-T-IDX = 0
+        MOVE "@__main_argc_argv" TO LK-NAME
+        PERFORM FIND-FUNC
+    END-IF
+    IF FN-T-IDX = 0
+        MOVE "no main() in this program (or main(int, char **))" TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    MOVE FN-T-NAME(FN-T-IDX) TO MG-IN
+    PERFORM MANGLE
+    MOVE SPACES TO E-LINE
+    STRING '    CALL "' DELIMITED BY SIZE MG-OUT DELIMITED BY SPACE
+           '"' DELIMITED BY SIZE INTO E-LINE
     PERFORM WRITE-OUT
     IF SJ-MODULE = "Y"
         MOVE "    IF CC-LJ-ACTIVE NOT = 0" TO E-LINE

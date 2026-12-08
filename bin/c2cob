@@ -66,6 +66,9 @@ base="$(basename "${SRC%.c}")"
 # wasm32: 32-bit pointers, little-endian, trivial ABI.
 # No vectorizing/unrolling: COBOL has enough problems.
 CFLAGS=(-O1 -fno-vectorize -fno-slp-vectorize -fno-unroll-loops)
+# extra preprocessor flags for clang, e.g. COBOLC_CPPFLAGS="-I dir -DFOO" (tools/fuzz.sh)
+read -r -a EXTRA_CPPFLAGS <<< "${COBOLC_CPPFLAGS:-}"
+CFLAGS+=("${EXTRA_CPPFLAGS[@]}")
 
 if [[ $WASI == 1 ]]; then
     if [[ ! -f "$WASI_DIR/libc.bc" ]]; then
@@ -82,7 +85,7 @@ if [[ $WASI == 1 ]]; then
         -c -emit-llvm "$SRC" -o "$WORK/$base.bc"
     # 2. link the whole libc, then keep only what main() can reach
     "$LLVM_LINK" "$WORK/$base.bc" "$WASI_DIR/libc.bc" -o "$WORK/$base.linked.bc"
-    "$OPT" -passes='internalize,globaldce' -internalize-public-api-list=main,exit \
+    "$OPT" -passes='internalize,globaldce' -internalize-public-api-list=main,__main_argc_argv,exit \
         "$WORK/$base.linked.bc" -o "$WORK/$base.raw.bc"
     "$OPT" -passes=reg2mem -S "$WORK/$base.raw.bc" -o "$WORK/$base.ll"
     RUNTIME=("$RT/core.o" "$RT/softfloat.o" "$RT/wasi.o")
