@@ -281,6 +281,11 @@ pathological slowdown, not yet diagnosed).
 constant, and/or/xor, zext/sext/trunc, eq/ne, freeze [`41_huge_bitfields`]. Still FATAL: arithmetic, ordered
 compares and variable shifts on them (`__int128` math), and widths that aren't whole bytes.
 
+19b, second part: `__int128` arithmetic. add, sub, mul, udiv/sdiv/urem/srem, every ordered compare, shifts by a
+variable, select, `smax`/`umin`/`abs`, and `i128` arguments, results and varargs, through `cobolc_hop` in
+`runtime/core.cob` (DESIGN.md §3) [`43_int128`, against clang and gcc on x86-64, 400 random operand pairs too]. Still
+FATAL: widths that aren't whole bytes, and the overflow intrinsics on `i128`.
+
 Seeds 1-1000 again, after that and the native arithmetic: **866 agree, 0 miscompile, 0 crash, 0 timeout**; 131
 skipped (native run > 1 s) and 3 loud limits, none of them integers: a literal struct type over 1 KB of text (287,
 529) and an IR line over 256 KB (318). Seed 464 runs in time now.
@@ -413,7 +418,7 @@ Getting there fixed eight real bugs, most of them silent:
 ## Known paper cuts (small, good first tasks)
 
 - `alloca` inside loops leaks stack until return (clang puts static allocas in the entry block, so this is rare).
-- `__int128` arithmetic (add, mul, div, ordered compares on `i128`) → FATAL; `i128` bitfield containers work.
+- `@llvm.*.with.overflow.i128` (`__builtin_mul_overflow` on `__int128`) → FATAL; plain `__int128` arithmetic works.
 - `long double` (`%Lf`): wasm32's `long double` is binary128, which softfloat doesn't do.
 - Whole-aggregate SSA values beyond `{T, i1}` (`load %struct.P`, general `insertvalue`) → FATAL.
 - `%e`/`%g` in the stand-in libc (musl has them under `--wasi`).

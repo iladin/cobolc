@@ -269,8 +269,12 @@ WORKING-STORAGE SECTION.
 01 HG-D                  PIC X(16).
 01 HG-VS                 PIC X(24).
 01 HG-VD                 PIC X(24).
-01 HG-A                  PIC X(64).
-01 HG-B                  PIC X(64).
+01 HG-A                  PIC X(128).
+01 HG-B                  PIC X(128).
+01 HG-LREG               PIC X(8) VALUE "CC-H1".
+01 HG-OPC                PIC X.
+01 HG-OPS                PIC X(4).
+01 HG-NBT                PIC 999.
 01 HG-T1                 PIC X(16).
 01 HG-T2                 PIC X(16).
 01 HG-T3                 PIC X(16).
@@ -1411,6 +1415,21 @@ START-FUNCTION.
             MOVE SPLIT-VAL(SJ) TO OPND
         END-IF
         PERFORM RESOLVE-OPERAND
+        MOVE SPLIT-TY(SJ) TO HG-TY
+        PERFORM HUGE-OF
+        IF HG-W > 0
+            MOVE "Y" TO FN-HUGE
+            MOVE OPX TO MS-SRC
+            PERFORM HUGE-OPERAND
+            MOVE SJ TO NUM-VAL
+            PERFORM ED-NUM
+            MOVE SPACES TO E-LINE
+            STRING "    MOVE CC-HARG(" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                   ") TO " DELIMITED BY SIZE HG-VS DELIMITED BY SPACE
+                   "." DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
+            EXIT PERFORM CYCLE
+        END-IF
         MOVE SPLIT-TY(SJ) TO IW-TY
         PERFORM IS-WIDE-TY
         MOVE SJ TO NUM-VAL
@@ -4989,6 +5008,24 @@ EMIT-ARG-MOVES.
         IF VA-MODE = "Y" AND SJ > VA-NFIX
             EXIT PERFORM CYCLE
         END-IF
+        MOVE SPLIT-TY(SJ) TO HG-TY
+        PERFORM HUGE-OF
+        IF HG-W > 0 AND BV-REF(SJ) = SPACES
+            *> 32 bytes in CC-HARG(n)
+            MOVE "Y" TO FN-HUGE
+            MOVE SPLIT-VAL(SJ) TO OPND
+            PERFORM HUGE-RESOLVE
+            MOVE OPX TO MS-SRC
+            PERFORM HUGE-OPERAND
+            MOVE SJ TO NUM-VAL
+            PERFORM ED-NUM
+            MOVE SPACES TO E-LINE
+            STRING "    MOVE " DELIMITED BY SIZE HG-VS DELIMITED BY SPACE
+                   " TO CC-HARG(" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                   ")." DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
+            EXIT PERFORM CYCLE
+        END-IF
         IF BV-REF(SJ) NOT = SPACES
             MOVE BV-REF(SJ) TO OPX
         ELSE
@@ -5047,6 +5084,29 @@ EMIT-VA-BUFFER.
     PERFORM VARYING SJ FROM VA-FIRST BY 1 UNTIL SJ > SPLIT-N
         PERFORM VA-SLOT
         *> width first: resolving a constant GEP would clobber TS-SIZE
+        MOVE SPLIT-TY(SJ) TO HG-TY
+        PERFORM HUGE-OF
+        IF HG-W > 0
+            MOVE "Y" TO FN-HUGE
+            MOVE SPLIT-VAL(SJ) TO OPND
+            PERFORM HUGE-RESOLVE
+            MOVE OPX TO MS-SRC
+            PERFORM HUGE-OPERAND
+            MOVE VA-OFF TO NUM-VAL
+            PERFORM ED-NUM
+            MOVE NUM-TXT TO HG-T1
+            COMPUTE NUM-VAL = HG-W / 8
+            PERFORM ED-NUM
+            MOVE SPACES TO E-LINE
+            STRING "    MOVE " DELIMITED BY SIZE HG-VS DELIMITED BY SPACE
+                   "(1:" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                   ") TO CC-MEM(CC-SP + " DELIMITED BY SIZE HG-T1 DELIMITED BY SPACE
+                   " + 1:" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                   ")." DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
+            ADD VA-SIZE TO VA-OFF
+            EXIT PERFORM CYCLE
+        END-IF
         MOVE VA-SIZE TO TS-SIZE
         PERFORM SET-PUN-REGS
         MOVE SPLIT-TY(SJ) TO FCTX
@@ -5068,7 +5128,13 @@ VA-SLOT.
     PERFORM TYPE-SIZE
     MOVE TS-SIZE TO VA-SIZE
     MOVE SA-ALIGN TO VA-ALIGN
-    IF VA-SIZE > 8
+    MOVE SPLIT-TY(SJ) TO HG-TY
+    PERFORM HUGE-OF
+    IF HG-W > 0
+        *> __int128 through ...: va_arg rounds the pointer up to 16
+        MOVE 16 TO VA-ALIGN
+    END-IF
+    IF VA-SIZE > 8 AND HG-W = 0
         MOVE "aggregate passed through ... (not supported)" TO FATAL-MSG
         PERFORM FATAL
     END-IF
@@ -5159,6 +5225,17 @@ EMIT-BYVAL-RESTORE.
 
 EMIT-RET-MOVE.
     IF DST NOT = SPACES
+        MOVE CALL-RTY TO HG-TY
+        PERFORM HUGE-OF
+        IF HG-W > 0
+            MOVE "Y" TO FN-HUGE
+            PERFORM HUGE-DEST
+            MOVE SPACES TO E-LINE
+            STRING "    MOVE CC-HRET TO " DELIMITED BY SIZE HG-VD DELIMITED BY SPACE
+                   "." DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
+            EXIT PARAGRAPH
+        END-IF
         MOVE CALL-RTY TO IW-TY
         PERFORM IS-WIDE-TY
         MOVE SPACES TO E-LINE
@@ -5174,6 +5251,16 @@ EMIT-RET-MOVE.
     END-IF.
 
 DO-INTRINSIC.
+    IF CALLEE(1:10) = "llvm.smax." OR CALLEE(1:10) = "llvm.smin."
+       OR CALLEE(1:10) = "llvm.umax." OR CALLEE(1:10) = "llvm.umin."
+       OR CALLEE(1:9) = "llvm.abs."
+        MOVE SPLIT-TY(1) TO HG-TY
+        PERFORM HUGE-OF
+        IF HG-W > 0
+            PERFORM HUGE-MINMAX
+            EXIT PARAGRAPH
+        END-IF
+    END-IF
     EVALUATE TRUE
         WHEN CALLEE(1:14) = "llvm.lifetime."
         WHEN CALLEE(1:9)  = "llvm.dbg."
@@ -5719,6 +5806,9 @@ HUGE-DISPATCH.
         WHEN "store" PERFORM HUGE-STORE
         WHEN "shl" WHEN "lshr" WHEN "ashr" PERFORM HUGE-SHIFT
         WHEN "and" WHEN "or" WHEN "xor" PERFORM HUGE-BITOP
+        WHEN "add" WHEN "sub" WHEN "mul" WHEN "sdiv" WHEN "udiv" WHEN "srem" WHEN "urem"
+            PERFORM HUGE-ARITH
+        WHEN "select" PERFORM HUGE-SELECT
         WHEN "icmp"  PERFORM HUGE-ICMP
         WHEN "zext" WHEN "sext" WHEN "trunc" PERFORM HUGE-CAST
         WHEN "freeze"
@@ -5774,7 +5864,7 @@ HUGE-RESOLVE.
     END-IF.
 
 *> MS-SRC "V(12)" -> HG-VS "VH(12)" and HG-S "12"; a literal -> its 32
-*> bytes in CC-H1 (emitted), HG-VS "CC-H1", HG-S spaces
+*> bytes in HG-LREG, CC-H1 unless set (emitted), HG-VS that, HG-S spaces
 HUGE-OPERAND.
     MOVE SPACES TO HG-VS HG-S
     IF MS-SRC(1:2) = "V("
@@ -5797,9 +5887,10 @@ HUGE-OPERAND.
         PERFORM HUGE-LIT
         MOVE SPACES TO E-LINE
         STRING '    MOVE X"' DELIMITED BY SIZE HL-HEX DELIMITED BY SIZE
-               '" TO CC-H1.' DELIMITED BY SIZE INTO E-LINE
+               '" TO ' DELIMITED BY SIZE HG-LREG DELIMITED BY SPACE
+               '.' DELIMITED BY SIZE INTO E-LINE
         PERFORM EMIT
-        MOVE "CC-H1" TO HG-VS
+        MOVE HG-LREG TO HG-VS
     END-IF.
 
 *> DX -> HG-VD "VH(n)", HG-D "n"
@@ -5961,11 +6052,8 @@ HUGE-BITOP.
 *> eq/ne: the 32 bytes compared (canonical, so equal bytes = equal values)
 HUGE-ICMP.
     IF A(1) NOT = "eq" AND A(1) NOT = "ne"
-        MOVE SPACES TO FATAL-MSG
-        STRING "icmp " DELIMITED BY SIZE A(1) DELIMITED BY SPACE
-               " on an integer wider than 120 bits (ROADMAP 19b)" DELIMITED BY SIZE
-               INTO FATAL-MSG
-        PERFORM FATAL
+        PERFORM HUGE-ORDERED
+        EXIT PARAGRAPH
     END-IF
     MOVE A(3) TO OPND
     PERFORM HUGE-RESOLVE
@@ -6003,22 +6091,19 @@ HUGE-ICMP.
 HUGE-SHIFT.
     MOVE A(2) TO OPND
     PERFORM HUGE-RESOLVE
-    MOVE OPX TO MS-SRC
-    IF OPX(1:2) NOT = "V("
-        MOVE "a shift of a constant wider than 120 bits (ROADMAP 19b)" TO FATAL-MSG
-        PERFORM FATAL
-    END-IF
-    PERFORM HUGE-OPERAND
+    MOVE OPX TO HG-A
     MOVE A(3) TO OPND
     PERFORM HUGE-RESOLVE
     MOVE OPX TO MS-SRC
     PERFORM IS-LITERAL
-    IF MS-LIT = "N"
-        MOVE "a shift by a variable amount of an integer wider than 120 bits (ROADMAP 19b)"
-            TO FATAL-MSG
-        PERFORM FATAL
+    IF MS-LIT = "N" OR HG-A(1:2) NOT = "V("
+        *> by a variable amount, or of a constant: the runtime
+        PERFORM HUGE-ARITH
+        EXIT PARAGRAPH
     END-IF
     COMPUTE HG-K = FUNCTION NUMVAL(OPX)
+    MOVE HG-A TO MS-SRC
+    PERFORM HUGE-OPERAND
     PERFORM HUGE-DEST
     COMPUTE HG-NB = HG-W / 8
     MOVE HG-NB TO HG-MB
@@ -6163,6 +6248,190 @@ HUGE-DIV-TERM.
     END-IF
     STRING HG-T1 DELIMITED BY "  " " / " DELIMITED BY SIZE
            NUM-TXT DELIMITED BY SPACE INTO HG-EXPR WITH POINTER EXPR-PTR.
+
+*> add/sub/mul, the four divisions, and shifts by a variable amount (or of a
+*> constant): CALL "cobolc_hop" (runtime/core.cob), which works in 32-bit
+*> limbs and sign-extends the result from bit N-1 like any other slot.
+*> A(2) and A(3) are the operands; a constant goes in CC-H1 / CC-H2.
+HUGE-ARITH.
+    EVALUATE OP
+        WHEN "add"  MOVE "+" TO HG-OPC
+        WHEN "sub"  MOVE "-" TO HG-OPC
+        WHEN "mul"  MOVE "*" TO HG-OPC
+        WHEN "udiv" MOVE "u" TO HG-OPC
+        WHEN "urem" MOVE "U" TO HG-OPC
+        WHEN "sdiv" MOVE "s" TO HG-OPC
+        WHEN "srem" MOVE "S" TO HG-OPC
+        WHEN "shl"  MOVE "<" TO HG-OPC
+        WHEN "lshr" MOVE "r" TO HG-OPC
+        WHEN "ashr" MOVE "a" TO HG-OPC
+        WHEN OTHER
+            MOVE SPACES TO FATAL-MSG
+            STRING "cobolc: no huge-integer runtime op for " DELIMITED BY SIZE
+                   OP DELIMITED BY SPACE " (ROADMAP 19b)" DELIMITED BY SIZE INTO FATAL-MSG
+            PERFORM FATAL
+    END-EVALUATE
+    MOVE A(2) TO OPND
+    PERFORM HUGE-RESOLVE
+    MOVE OPX TO HG-A
+    MOVE A(3) TO OPND
+    PERFORM HUGE-RESOLVE
+    MOVE OPX TO HG-B
+    PERFORM HUGE-DEST
+    MOVE HG-VD TO HG-T1
+    PERFORM EMIT-HUGE-HOP.
+
+*> CALL "cobolc_hop" USING op HG-A HG-B HG-T1 (operands as text; HG-OPC
+*> and HG-W set). Literals land in CC-H1 (first) and CC-H2 (second).
+EMIT-HUGE-HOP.
+    MOVE "CC-H1" TO HG-LREG
+    MOVE HG-A TO MS-SRC
+    PERFORM HUGE-OPERAND
+    MOVE HG-VS TO HG-T3
+    MOVE "CC-H2" TO HG-LREG
+    MOVE HG-B TO MS-SRC
+    PERFORM HUGE-OPERAND
+    MOVE "CC-H1" TO HG-LREG
+    COMPUTE HG-NBT = (HG-W + 7) / 8
+    MOVE HG-OPC TO HG-OPS(1:1)
+    MOVE HG-NBT TO HG-OPS(2:3)
+    MOVE SPACES TO E-LINE
+    STRING '    CALL "cobolc_hop" USING "' DELIMITED BY SIZE HG-OPS DELIMITED BY SIZE
+           '" ' DELIMITED BY SIZE HG-T3 DELIMITED BY SPACE
+           " " DELIMITED BY SIZE HG-VS DELIMITED BY SPACE
+           " " DELIMITED BY SIZE HG-T1 DELIMITED BY SPACE
+           " END-CALL." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT.
+
+*> icmp ult/ule/ugt/uge/slt/sle/sgt/sge: the runtime writes "<", "=" or
+*> ">" into CC-H3(1:1)
+HUGE-ORDERED.
+    IF A(1)(1:1) = "s"
+        MOVE "C" TO HG-OPC
+    ELSE
+        MOVE "c" TO HG-OPC
+    END-IF
+    MOVE A(3) TO OPND
+    PERFORM HUGE-RESOLVE
+    MOVE OPX TO HG-A
+    MOVE A(4) TO OPND
+    PERFORM HUGE-RESOLVE
+    MOVE OPX TO HG-B
+    MOVE "CC-H3" TO HG-T1
+    PERFORM EMIT-HUGE-HOP
+    EVALUATE A(1)(2:2)
+        WHEN "lt" MOVE '= "<"' TO HG-T2
+        WHEN "le" MOVE 'NOT = ">"' TO HG-T2
+        WHEN "gt" MOVE '= ">"' TO HG-T2
+        WHEN "ge" MOVE 'NOT = "<"' TO HG-T2
+        WHEN OTHER
+            MOVE SPACES TO FATAL-MSG
+            STRING "cobolc: icmp " DELIMITED BY SIZE A(1) DELIMITED BY SPACE
+                   " on an integer wider than 120 bits (ROADMAP 19b)" DELIMITED BY SIZE
+                   INTO FATAL-MSG
+            PERFORM FATAL
+    END-EVALUATE
+    MOVE SPACES TO E-LINE
+    STRING "    IF CC-H3(1:1) " DELIMITED BY SIZE HG-T2 DELIMITED BY "  "
+           " MOVE CC-ONE TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
+           " ELSE MOVE ZERO TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
+           " END-IF." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT.
+
+*> select i1 %c, iN %a, iN %b: byte moves (A(2) cond, A(4) and A(6) values)
+HUGE-SELECT.
+    MOVE A(4) TO OPND
+    PERFORM HUGE-RESOLVE
+    MOVE OPX TO HG-A
+    MOVE A(6) TO OPND
+    PERFORM HUGE-RESOLVE
+    MOVE OPX TO HG-B
+    MOVE A(2) TO OPND
+    PERFORM RESOLVE-OPERAND
+    MOVE OPE TO X1
+    PERFORM HUGE-DEST
+    MOVE "CC-H1" TO HG-LREG
+    MOVE HG-A TO MS-SRC
+    PERFORM HUGE-OPERAND
+    MOVE HG-VS TO HG-T3
+    MOVE "CC-H2" TO HG-LREG
+    MOVE HG-B TO MS-SRC
+    PERFORM HUGE-OPERAND
+    MOVE "CC-H1" TO HG-LREG
+    PERFORM EMIT-HUGE-PICK.
+
+*> IF X1 NOT = 0 HG-VD := HG-T3 ELSE HG-VD := HG-VS
+EMIT-HUGE-PICK.
+    MOVE SPACES TO E-LINE
+    STRING "    IF " DELIMITED BY SIZE X1 DELIMITED BY "  "
+           " NOT = 0 MOVE " DELIMITED BY SIZE HG-T3 DELIMITED BY SPACE
+           " TO " DELIMITED BY SIZE HG-VD DELIMITED BY SPACE INTO E-LINE
+    PERFORM EMIT
+    MOVE SPACES TO E-LINE
+    STRING "        ELSE MOVE " DELIMITED BY SIZE HG-VS DELIMITED BY SPACE
+           " TO " DELIMITED BY SIZE HG-VD DELIMITED BY SPACE
+           " END-IF." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT.
+
+*> llvm.smax/smin/umax/umin/abs on a huge type (HG-W set): a compare
+*> through the runtime, then a pick; abs subtracts from zero
+HUGE-MINMAX.
+    MOVE "Y" TO FN-HUGE
+    MOVE SPLIT-VAL(1) TO HG-A
+    MOVE SPLIT-VAL(2) TO HG-B
+    MOVE HG-A TO OPND
+    PERFORM HUGE-RESOLVE
+    MOVE OPX TO HG-A
+    PERFORM HUGE-DEST
+    IF CALLEE(1:9) = "llvm.abs."
+        MOVE "CC-H1" TO HG-LREG
+        MOVE HG-A TO MS-SRC
+        PERFORM HUGE-OPERAND
+        MOVE HG-VS TO HG-T3
+        COMPUTE HG-NBT = (HG-W + 7) / 8
+        MOVE SPACES TO E-LINE
+        STRING "    IF " DELIMITED BY SIZE HG-T3 DELIMITED BY SPACE
+               '(32:1) >= X"80" MOVE LOW-VALUES TO CC-H2' DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+        MOVE SPACES TO E-LINE
+        STRING '        CALL "cobolc_hop" USING "-' DELIMITED BY SIZE
+               HG-NBT DELIMITED BY SIZE '" CC-H2 ' DELIMITED BY SIZE
+               HG-T3 DELIMITED BY SPACE " " DELIMITED BY SIZE
+               HG-VD DELIMITED BY SPACE " END-CALL" DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+        MOVE SPACES TO E-LINE
+        STRING "        ELSE MOVE " DELIMITED BY SIZE HG-T3 DELIMITED BY SPACE
+               " TO " DELIMITED BY SIZE HG-VD DELIMITED BY SPACE
+               " END-IF." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+        EXIT PARAGRAPH
+    END-IF
+    MOVE HG-B TO OPND
+    PERFORM HUGE-RESOLVE
+    MOVE OPX TO HG-B
+    IF CALLEE(6:1) = "s"
+        MOVE "C" TO HG-OPC
+    ELSE
+        MOVE "c" TO HG-OPC
+    END-IF
+    MOVE "CC-H3" TO HG-T1
+    PERFORM EMIT-HUGE-HOP
+    *> the operands are now HG-T3 and HG-VS (slots, or CC-H1 / CC-H2)
+    IF CALLEE(7:3) = "max"
+        MOVE 'CC-H3(1:1) = ">"' TO X1
+    ELSE
+        MOVE 'CC-H3(1:1) = "<"' TO X1
+    END-IF
+    MOVE SPACES TO E-LINE
+    STRING "    IF " DELIMITED BY SIZE X1 DELIMITED BY "  "
+           " MOVE " DELIMITED BY SIZE HG-T3 DELIMITED BY SPACE
+           " TO " DELIMITED BY SIZE HG-VD DELIMITED BY SPACE INTO E-LINE
+    PERFORM EMIT
+    MOVE SPACES TO E-LINE
+    STRING "        ELSE MOVE " DELIMITED BY SIZE HG-VS DELIMITED BY SPACE
+           " TO " DELIMITED BY SIZE HG-VD DELIMITED BY SPACE
+           " END-IF." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT.
 
 *> zext/sext into a huge type, trunc out of one (or huge to huge)
 HUGE-CAST.
@@ -6567,7 +6836,19 @@ CLOSE-SWITCH.
     MOVE "N" TO IN-SWITCH.
 
 DO-RET.
-    IF A(1) NOT = "void"
+    MOVE A(1) TO HG-TY
+    PERFORM HUGE-OF
+    IF HG-W > 0
+        MOVE "Y" TO FN-HUGE
+        MOVE A(2) TO OPND
+        PERFORM HUGE-RESOLVE
+        MOVE OPX TO MS-SRC
+        PERFORM HUGE-OPERAND
+        MOVE SPACES TO E-LINE
+        STRING "    MOVE " DELIMITED BY SIZE HG-VS DELIMITED BY SPACE
+               " TO CC-HRET." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+    ELSE IF A(1) NOT = "void"
         MOVE A(1) TO FCTX
         MOVE A(2) TO OPND
         PERFORM RESOLVE-OPERAND
@@ -6584,7 +6865,7 @@ DO-RET.
             MOVE "CC-RETX" TO VXD
             PERFORM EMIT-MOVE-TO-REG
         END-IF
-    END-IF
+    END-IF END-IF
     MOVE "    MOVE FRAME-SP TO CC-SP." TO E-LINE
     PERFORM EMIT
     MOVE "    GOBACK." TO E-LINE

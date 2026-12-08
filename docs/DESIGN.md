@@ -110,8 +110,19 @@ Integers of 121 to 256 bits (clang's containers for packed bitfields: a 162-bit 
 COMP-3's 38 digits. They live in `VH(n)`, 32 bytes of two's complement, sign-extended, beside the function's other
 slots; `VHN(n, k)` is byte k as an unsigned number. Loads and stores move bytes, and/or/xor call `CBL_AND` and friends
 over 32 bytes, eq/ne compare the bytes, and a shift by a constant writes each result byte through `CC-ID` from two
-source bytes: `(VHN(s, i) * 4 - VHN(s, i) * 4 / 256 * 256) + VHN(s, i - 1) / 64` for `shl` by 2. Arithmetic on them
-is FATAL (ROADMAP 19b). Constants are turned into bytes by long division in the translator.
+source bytes: `(VHN(s, i) * 4 - VHN(s, i) * 4 / 256 * 256) + VHN(s, i - 1) / 64` for `shl` by 2. Constants are
+turned into bytes by long division in the translator.
+
+Arithmetic on them (`__int128`) is `CALL "cobolc_hop" USING "+016" VH(a) VH(b) VH(d)` (`runtime/core.cob`): one
+character for the op and the width in bytes. The runtime views the 32 bytes as eight `BINARY-LONG UNSIGNED` limbs and
+does grade-school arithmetic with `COMP-3` products: add/sub/mul with carries, then cuts the result to N bits and
+sign-extends it again. Division takes magnitudes (sdiv/srem negate first and fix the signs after, C truncation);
+a divisor under 2^94 is long division a limb at a time, `(R * 2^32 + limb) / D` staying inside 38 digits, and a
+bigger one is restoring division a bit at a time. Shifts by a variable amount, and of a constant, go through it too;
+ordered compares write `"<"`, `"="` or `">"` into `CC-H3(1:1)`, which `smax`/`umin`/`select`-style picks then test.
+`i128` arguments and results travel as 32 bytes in `CC-HARG(n)` / `CC-HRET`; through `...` they take a 16-byte slot
+aligned to 16, which is what wasm32's `va_arg` reads. `tests/43_int128.c` is differential against native clang and gcc.
+Only i128 is tested: clang 18 refuses `_BitInt` past 128 bits on wasm32, so the wider widths share untested code.
 
 A function only learns that it is wide (an `i96` further down) after its earlier instructions are emitted, so each
 narrow instruction is emitted twice, tagged: `!N` lines (byte views, native forms) and `!W` lines (the general form).

@@ -106,7 +106,8 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
   variadic functions (`printf`) take extras in `CC-ARG`. `DETECT-VARARGS` decides which applies, per call.
 - Wide functions' `COMP-3` slots hold any `iN` ≤ i120. First-class `{T, i1}` aggregates use companion slots `%v#1`.
   Wider (whole bytes, ≤ i256: bitfield containers) live in `VH(n)`, 32 bytes, handled by `HUGE-*` before the normal
-  dispatch; `TYPE-WIDTH` FATALs on them everywhere else.
+  dispatch (arithmetic: `CALL "cobolc_hop"`, 32-bit limbs in `runtime/core.cob`; arguments in `CC-HARG`/`CC-HRET`);
+  `TYPE-WIDTH` FATALs on them everywhere else.
 - **Pass 2 folds constant expressions** (`FOLD-CONST-EXPRS`) by rewriting the line text, innermost `( )` first.
 - **Names:** a C function `foo` is COBOL program `c_foo`, the same name on both sides, via `MANGLE`.
 - **setjmp/longjmp:** longjmp raises `CC-LJ-ACTIVE`, every CALL is followed by a check → `LJ-CHECK` catches it
@@ -250,6 +251,7 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
   rotate right) was computed as `fshl` until `40_native_alu` compared rotates with gcc.
 - `TEST-NUMVAL` (so `IS-LITERAL`) gives up on 40-digit numbers, and `RESOLVE-OPERAND` refuses constants past 64 bits:
   `HUGE-RESOLVE` takes a decimal constant as text, `HUGE-LIT` turns it into 32 bytes by long division.
+- `BIT` is reserved too (`USAGE BIT`). And gcc -m32 has no `__int128`: `43_int128`'s expected output is x86-64 clang.
 - **CC-SP is 16-byte aligned between any two instructions** (prologue allocas, dynamic allocas, byval copies and the
   varargs buffer all round to 16), so nothing re-aligns it at run time.
 

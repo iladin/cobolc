@@ -47,6 +47,11 @@
  01 CC-WREGS EXTERNAL.
     05 CC-WRET               PIC S9(38) USAGE COMP-3.
     05 CC-WARG               PIC S9(38) USAGE COMP-3 OCCURS 32.
+ *> integers of 121 to 256 bits (i128: __int128) travel as 32 bytes,
+ *> sign-extended, like their VH(n) slots
+ 01 CC-HREGS EXTERNAL.
+    05 CC-HRET               PIC X(32).
+    05 CC-HARG               PIC X(32) OCCURS 32.
 *> --- scratch "registers" for punning bytes <-> integers ---------
  01 T8                       USAGE BINARY-CHAR SIGNED.
  01 T8B  REDEFINES T8        PIC X(1).
@@ -85,8 +90,11 @@
  01 CC-XI                    USAGE INDEX.
  01 CC-XJ                    USAGE INDEX.
 *> 16-bit limbs and carries for i64 multiplication (EMIT-NATIVE-MUL64)
-*> a constant wider than 120 bits, as 32 bytes (cobolc.cob, huge integers)
+*> constants wider than 120 bits, as 32 bytes (cobolc.cob, huge integers),
+*> and CC-H3(1:1): "<", "=" or ">" from a cobolc_hop compare
  01 CC-H1                    PIC X(32).
+ 01 CC-H2                    PIC X(32).
+ 01 CC-H3                    PIC X(32).
  01 CC-LIMBS.
     05 CC-L                  USAGE BINARY-DOUBLE SIGNED OCCURS 10.
  01 CC-LIMBS-X REDEFINES CC-LIMBS.
