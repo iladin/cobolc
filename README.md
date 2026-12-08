@@ -68,6 +68,19 @@ UTF-8, the debug library and more, read from disk through COBOL's byte-stream fi
 `pcall` is built on `setjmp`/`longjmp`, which cobolc implements as a flag and a lot of `GOBACK`s.
 It takes 1.2 seconds. Lua's `return 6 * 7` is the process exit code.
 
+## C and COBOL, calling each other
+
+Hand-written COBOL links straight into a C program: `bin/c2cob ledger.c ledger.cob`. In `tests/35_interop`,
+C hands COBOL a ledger, COBOL compounds the interest in packed decimal with banker's rounding (the thing COBOL is
+actually for), then calls back into a C sort with a C comparator, and prints:
+
+```
+COBOL: LEDGER, BY BALANCE
+COBOL:   ACCOUNT  103      $1,445,043.91
+COBOL:   ACCOUNT  105         $14,450.45
+COBOL:   TOTAL               $1,461,118.49
+```
+
 ## Three languages deep
 
 `tests/wasi/03_forth.c` is a Forth interpreter written in C. Compiled through cobolc, it runs a Forth

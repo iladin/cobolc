@@ -1,0 +1,69 @@
+>>SOURCE FORMAT IS FREE
+*> Hand-written COBOL, linked into a C program by cobolc (milestone 21).
+*> The C side sees two functions; we see CC-ARG, CC-RET and CC-MEM, the
+*> ABI in cobolc-abi.cpy. A C pointer is a byte offset into CC-MEM.
+
+*> long long compound_interest(long long cents, int rate_bp, int years)
+IDENTIFICATION DIVISION.
+PROGRAM-ID. COMPOUND-INTEREST AS "c_compound_interest".
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+COPY "cobolc-abi.cpy".
+01 BALANCE    PIC S9(13)V99 COMP-3.
+01 RATE       PIC S9V9(6)   COMP-3.
+01 YEAR-N     PIC 9(4)      COMP.
+PROCEDURE DIVISION.
+    COMPUTE BALANCE = CC-ARG(1) / 100
+    COMPUTE RATE = CC-ARG(2) / 10000
+    PERFORM VARYING YEAR-N FROM 1 BY 1 UNTIL YEAR-N > CC-ARG(3)
+        *> banker's rounding to the cent, every year, like a real ledger
+        COMPUTE BALANCE ROUNDED MODE NEAREST-EVEN = BALANCE * (1 + RATE)
+    END-PERFORM
+    COMPUTE CC-RET = BALANCE * 100
+    GOBACK.
+END PROGRAM COMPOUND-INTEREST.
+
+*> void ledger_report(struct account *a, int n)
+*>   struct account { int id; long long cents; }: 16 bytes, cents at +8
+IDENTIFICATION DIVISION.
+PROGRAM-ID. LEDGER-REPORT AS "c_ledger_report".
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+COPY "cobolc-abi.cpy".
+01 BASE-ADDR  USAGE BINARY-DOUBLE SIGNED.
+01 COUNT-N    USAGE BINARY-DOUBLE SIGNED.
+01 I          USAGE BINARY-DOUBLE SIGNED.
+01 REC-ADDR   USAGE BINARY-DOUBLE SIGNED.
+01 ACCT-ID    USAGE BINARY-LONG SIGNED.
+01 ACCT-IDB   REDEFINES ACCT-ID PIC X(4).
+01 ACCT-ID-ED  PIC ZZZ9.
+01 ACCT-CENTS USAGE BINARY-DOUBLE SIGNED.
+01 ACCT-CB    REDEFINES ACCT-CENTS PIC X(8).
+01 AMOUNT     PIC S9(13)V99 COMP-3.
+01 AMOUNT-ED  PIC $$$,$$$,$$$,$$9.99-.
+01 TOTAL      PIC S9(15)V99 COMP-3 VALUE 0.
+01 TOTAL-ED   PIC $$$,$$$,$$$,$$9.99-.
+PROCEDURE DIVISION.
+    MOVE CC-ARG(1) TO BASE-ADDR
+    MOVE CC-ARG(2) TO COUNT-N
+    *> COBOL -> C: sort_accounts(a, n, comparator())
+    CALL "c_comparator"
+    MOVE BASE-ADDR TO CC-ARG(1)
+    MOVE COUNT-N TO CC-ARG(2)
+    MOVE CC-RET TO CC-ARG(3)
+    CALL "c_sort_accounts"
+    DISPLAY "COBOL: LEDGER, BY BALANCE"
+    PERFORM VARYING I FROM 0 BY 1 UNTIL I >= COUNT-N
+        COMPUTE REC-ADDR = BASE-ADDR + I * 16
+        MOVE CC-MEM(REC-ADDR + 1:4) TO ACCT-IDB
+        MOVE CC-MEM(REC-ADDR + 9:8) TO ACCT-CB
+        COMPUTE AMOUNT = ACCT-CENTS / 100
+        ADD AMOUNT TO TOTAL
+        MOVE AMOUNT TO AMOUNT-ED
+        MOVE ACCT-ID TO ACCT-ID-ED
+        DISPLAY "COBOL:   ACCOUNT " ACCT-ID-ED " " AMOUNT-ED
+    END-PERFORM
+    MOVE TOTAL TO TOTAL-ED
+    DISPLAY "COBOL:   TOTAL          " TOTAL-ED
+    GOBACK.
+END PROGRAM LEDGER-REPORT.

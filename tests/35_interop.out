@@ -1,0 +1,13 @@
+C: account 101: 100000 -> 144505 cents
+C: account 102: 12345 -> 17837 cents
+C: account 103: 99999999 -> 144504391 cents
+C: account 104: 50 -> 71 cents
+C: account 105: 1000001 -> 1445045 cents
+COBOL: LEDGER, BY BALANCE
+COBOL:   ACCOUNT  103      $1,445,043.91 
+COBOL:   ACCOUNT  105         $14,450.45 
+COBOL:   ACCOUNT  101          $1,445.05 
+COBOL:   ACCOUNT  102            $178.37 
+COBOL:   ACCOUNT  104              $0.71 
+COBOL:   TOTAL               $1,461,118.49 
+C: top account is 103

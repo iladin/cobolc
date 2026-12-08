@@ -40,11 +40,11 @@ benchmarks are only comparable on one machine, which is why milestone 12 records
 | 18 | Speed II: arithmetic and calls ✅ | 12, 17 | `fib` ≤ 0.25 s (from 0.66), Lua ≤ 1.5 s (from 3.1) | bench |
 | 19 | Csmith differential fuzzing ✅ (see notes) | 11 | 1,000 consecutive seeds agree with native | regression tests per bug |
 | 20 | The Lua test suite ✅ | 13, 15, 16, 18 | a chosen subset of `lua-5.4.7-tests` passes | `wasi/05_lua_suite` |
-| 21 | COBOL ⇄ C interop | — | C calls a COBOL money routine; COBOL calls C's `qsort` | `27_interop` |
+| 21 | COBOL ⇄ C interop ✅ | — | C calls a COBOL money routine; COBOL calls C's `qsort` | `27_interop` |
 | 22 | Capstone: DOOM | 14, 16, 18 | a Freedoom demo plays to the end in ASCII; exit 42 | `wasi/06_doom` |
 | 23 | Ouroboros²: cobolc compiles cobolc | 14, 18, 19 | the translator, via cobc's C, via cobolc, translates `03_fib` identically | `selfhost/` |
 
-Milestones 11–20 are done. The rest add their pending tests when they start (CLAUDE.md, rule 4).
+Milestones 11–21 are done. The rest add their pending tests when they start (CLAUDE.md, rule 4).
 
 ---
 
@@ -313,6 +313,14 @@ A C compiler that targets COBOL should let C use COBOL for what COBOL is for: de
   `qsort` on a table, with a callback written in C. It needs a small COBOL-side copybook that sets up
   `CC-ARG` and calls `cobolc_dispatch` for pointers.
 - `27_interop.c` + `27_interop.cob`, so `run.sh` learns to pass a sibling `.cob` file.
+
+**Done** (`35_interop`): `c2cob file.c extra.cob ...` compiles hand-written COBOL against the ABI copybook and links
+it in, and `run.sh` passes a test's sibling `NAME.cob`. No translator change was needed. The ABI already was the
+interface, which is the nice part. C calls COBOL's `compound_interest` (packed decimal, banker's rounding, checked
+against Python's `decimal`). COBOL's `ledger_report` calls C's `sort_accounts`, which calls a C comparator through
+`cobolc_dispatch`, and COBOL prints the result with an edited money picture. COBOL can't take a C function's
+address, so C hands it one (`comparator()`). The table and rules are in DESIGN.md §10. Not done: an `include/cobolc.h`.
+The ABI is small enough that the copybook and §10 are the documentation.
 
 ## 22. Capstone: DOOM
 

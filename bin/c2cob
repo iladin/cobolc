@@ -3,7 +3,8 @@
 #
 #   C --clang--> LLVM IR --opt--> LLVM IR --cobolc--> COBOL --cobc--> C --cc--> a.out
 #
-# usage: c2cob [-k] [--wasi] [--mem=SIZE] file.c [-o output]
+# usage: c2cob [-k] [--wasi] [--mem=SIZE] file.c [extra.cob ...] [-o output]
+#   extra.cob   hand-written COBOL to link in (C <-> COBOL interop)
 #   -k       keep intermediates (file.ll, file.cob) next to the output
 #   --mem=SIZE  size of C's memory (CC-MEM): bytes, or with K/M suffix.
 #            Default 4M; at most 256M (GnuCOBOL's largest data item).
@@ -38,10 +39,20 @@ while [[ "${1:-}" == -* ]]; do
     esac
     shift
 done
-SRC="${1:?usage: c2cob [-k] [--wasi] [--mem=SIZE] file.c [-o output]}"
+SRC="${1:?usage: c2cob [-k] [--wasi] [--mem=SIZE] file.c [extra.cob ...] [-o output]}"
 shift
 OUT="${SRC%.c}"
-if [[ "${1:-}" == "-o" ]]; then OUT="$2"; fi
+# extra .cob files: hand-written COBOL linked into the C program. A program
+# with PROGRAM-ID ... AS "c_foo" is the C function foo(); it uses the ABI in
+# runtime/cobolc-abi.cpy (COPY "cobolc-abi.cpy"). See docs/DESIGN.md §10.
+EXTRA_COB=()
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -o) OUT="$2"; shift 2 ;;
+        *.cob|*.cbl) EXTRA_COB+=("$(realpath "$1")"); shift ;;
+        *) echo "c2cob: unexpected argument $1" >&2; exit 2 ;;
+    esac
+done
 
 CLANG="${CLANG:-clang}"
 OPT="${OPT:-opt}"
@@ -110,7 +121,17 @@ fi
     grep -v -e '_FORTIFY_SOURCE' -e 'location of the previous definition' "$WORK/cobc.err" >&2
     exit 1
 }
-"$COBC" -x -free -fstatic-call -o "$OUT" "$ROOT/runtime/cobolc-main.cob" "$WORK/$base.o" "${RUNTIME[@]}" \
+EXTRA_OBJ=()
+for cob in "${EXTRA_COB[@]}"; do
+    obj="$WORK/extra-$(basename "${cob%.*}").o"
+    "$COBC" -c -free -fstatic-call -frelax-syntax-checks -I "$RT" -I "$ROOT/runtime" \
+        -o "$obj" "$cob" 2> "$WORK/cobc-extra.err" || {
+        grep -v -e '_FORTIFY_SOURCE' -e 'location of the previous definition' "$WORK/cobc-extra.err" >&2
+        exit 1
+    }
+    EXTRA_OBJ+=("$obj")
+done
+"$COBC" -x -free -fstatic-call -o "$OUT" "$ROOT/runtime/cobolc-main.cob" "$WORK/$base.o" "${EXTRA_OBJ[@]}" "${RUNTIME[@]}" \
     2> "$WORK/link.err" || {
     grep -v -e '_FORTIFY_SOURCE' -e 'location of the previous definition' "$WORK/link.err" >&2
     exit 1

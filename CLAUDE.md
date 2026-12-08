@@ -36,6 +36,7 @@ make wasi-libc  # build the real C library (wasi-libc/musl) as bitcode, once (~3
 make test-wasi  # tests/wasi: programs using #include <stdio.h> and the real libc
                 # (a test anywhere can opt in with a first line of: // c2cob: --wasi)
 bin/c2cob -k foo.c -o foo    # compile one file, keep foo.ll + foo.cob for inspection
+bin/c2cob foo.c bar.cob -o foo   # link hand-written COBOL in (C <-> COBOL interop, DESIGN.md §10)
 make ouroboros T=tests/03_fib.c   # show the C that cobc generates from our COBOL
 make bench      # timings vs native (bench/*.c); make bench-lua adds Lua. History: docs/BENCH.md
 ```
@@ -176,7 +177,8 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
 - **clang computes shifts speculatively**: a `shl` by >= the width can be poison that a `select` throws away. Never
   compute it (`x * 2^y` overflows, `2^huge` takes forever); `DO-BINOP` guards variable amounts.
 - **Deep C recursion needs more than 8 MB** here (cobc's frames are big). `cobolc-main.cob` raises the stack limit.
-- **Tests with data files:** `tests/NAME.files/` is copied into the scratch dir (`wasi/07_lua_suite`).
+- **Tests with data files:** `tests/NAME.files/` is copied into the scratch dir (`wasi/07_lua_suite`), and
+  `tests/NAME.cob` is linked in as hand-written COBOL (`35_interop`).
 - `byval` means the callee owns a copy. Pass the original pointer and a callee that writes to its param
   corrupts the caller. (`14_structs_edge` checks this.)
 

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Every test is a C program that must exit 42. If tests/NAME.out exists,
 # stdout must match it byte for byte. If tests/NAME.in exists, it is stdin;
-# a directory tests/NAME.files/ is copied into the test's scratch dir.
+# a directory tests/NAME.files/ is copied into the test's scratch dir, and
+# tests/NAME.cob (hand-written COBOL) is linked into the program.
 # Each test runs in its own empty scratch directory.
 cd "$(dirname "$0")/.."
 DIR="${1:-tests}"
@@ -16,7 +17,8 @@ for src in "$DIR"/[0-9]*.c; do
     # a first line of "// c2cob: FLAGS" adds flags (--wasi: the real libc; --mem=32M)
     first="$(head -1 "$src")"
     [[ "$first" == "// c2cob: "* ]] && read -r -a extra <<< "${first#// c2cob: }" && flags+=("${extra[@]}")
-    if ! bin/c2cob "${flags[@]}" "$src" -o "$work/$name" 2> "$work/$name.err"; then
+    extra=(); [[ -f "$DIR/$name.cob" ]] && extra=("$DIR/$name.cob")   # hand-written COBOL to link in
+    if ! bin/c2cob "${flags[@]}" "$src" "${extra[@]}" -o "$work/$name" 2> "$work/$name.err"; then
         printf '  %-16s COMPILE FAILED\n' "$name"; sed 's/^/      /' "$work/$name.err" | head -5
         fail=$((fail+1)); failed+=("$name"); continue
     fi

@@ -208,3 +208,32 @@ a loop of up to 32 divisions. Measured: `fib(25)` takes 0.58 s through COBOL vs 
 (peepholes: skip the wrap when `nsw` guarantees no overflow? use `COMP-5` arithmetic with
 `binary-truncate: no`?), but measure first and keep it correct. It is now the plan: ROADMAP milestones 12, 17
 and 18. Measured since: one `xor` costs about ten times the rest of a hash loop, so bitwise ops go first.
+
+## 10. Calling COBOL from C, and C from COBOL
+
+A C function cobolc doesn't define becomes `CALL "c_<name>"`, so **any COBOL program whose external name is
+`c_<name>` is that C function**. Write it by hand and pass it to `c2cob` after the C file:
+
+```sh
+bin/c2cob ledger.c ledger.cob -o ledger      # tests/35_interop.c + .cob is the worked example
+```
+
+The COBOL side uses the same ABI as generated code (`COPY "cobolc-abi.cpy"`):
+
+| C | COBOL |
+|---|---|
+| `long long f(long long a, int b)` | `PROGRAM-ID. F AS "c_f".`, reads `CC-ARG(1)`, `CC-ARG(2)`, sets `CC-RET`, `GOBACK` |
+| integers, pointers (≤ 64 bits) | `CC-ARG(i)` / `CC-RET`, `BINARY-DOUBLE SIGNED` (wider: `CC-WARG(i)` / `CC-WRET`) |
+| a pointer `p` | a byte offset: the data is `CC-MEM(p + 1:len)`; pun through a `REDEFINES` (little-endian, wasm32 layout) |
+| `double` | its IEEE bits, as an integer (do arithmetic through `cobolc_fop`, or don't) |
+| call C from COBOL | `MOVE` the args to `CC-ARG(1..n)`, `CALL "c_name"`, read `CC-RET` |
+| a C function pointer | an ID number; get one from C (COBOL can't take a C function's address) |
+
+The test does what each language is for. C hands COBOL a ledger, and COBOL compounds the interest in
+`PIC S9(13)V99 COMP-3` with `ROUNDED MODE NEAREST-EVEN` (banker's rounding, to the cent, every year: C has no type for
+that). COBOL then calls back into a C sort that takes a C comparator, and `DISPLAY`s the report with
+`PIC $$$,$$$,$$$,$$9.99-`. The numbers match Python's `decimal` module.
+
+Rules: a hand-written program must not call `setjmp` or anything that `longjmp`s across it (there is no `LJ-CHECK`
+in it), and it shouldn't touch `CC-SP` unless it means to allocate C stack (`SUBTRACT n FROM CC-SP`, and restore it).
+
