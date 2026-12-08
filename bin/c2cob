@@ -6,6 +6,8 @@
 # usage: c2cob [-k] [--wasi] [--mem=SIZE] file.c [more.c ...] [x.bc | x.a ...] [extra.cob ...] [-o output]
 #   extra.cob   hand-written COBOL to link in (C <-> COBOL interop)
 #   -k       keep intermediates (file.ll, file.cob) next to the output
+#   -S       stop after COBOL: write the generated COBOL to the output name
+#            (tools/web/build-doom.sh compiles it for WebAssembly instead)
 #   --mem=SIZE  size of C's memory (CC-MEM): bytes, or with K/M suffix.
 #            Default 4M; at most 256M (GnuCOBOL's largest data item).
 #   --wasi   link the REAL C library: wasi-libc (musl), compiled to COBOL
@@ -13,15 +15,19 @@
 #            tools/build-wasi-libc.sh to have been run once.
 #            Without it, a small stand-in libc written in COBOL is used
 #            (runtime/libcobolc.cob) and you declare prototypes yourself.
+# COBOLC_EXPORTS="f,g": with --wasi, keep C functions f and g even though
+#            main() never calls them (a host calls them: web/doom/bridge.cob).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 KEEP=0
+STOP_COB=0
 WASI=0
 MEM=4194304
 while [[ "${1:-}" == -* ]]; do
     case "$1" in
         -k) KEEP=1 ;;
+        -S) STOP_COB=1 ;;
         --wasi) WASI=1 ;;
         --mem=*)
             v="${1#--mem=}"
@@ -115,7 +121,7 @@ if [[ $WASI == 1 ]]; then
     # 2. link the whole libc, then keep only what main() can reach
     #    (__main_void is libc's start: it fetches argv, then calls __main_argc_argv)
     "$LLVM_LINK" "${BCS[@]}" "$WASI_DIR/libc.bc" -o "$WORK/$base.linked.bc"
-    "$OPT" -passes='internalize,globaldce' -internalize-public-api-list=main,__main_argc_argv,__main_void,exit \
+    "$OPT" -passes='internalize,globaldce' -internalize-public-api-list="main,__main_argc_argv,__main_void,exit${COBOLC_EXPORTS:+,$COBOLC_EXPORTS}" \
         "$WORK/$base.linked.bc" -o "$WORK/$base.raw.bc"
     "$OPT" -passes=reg2mem -S "$WORK/$base.raw.bc" -o "$WORK/$base.ll"
     RUNTIME=("$RT/core.o" "$RT/softfloat.o" "$RT/wasi.o")
@@ -142,6 +148,7 @@ fi
 [[ $KEEP == 1 ]] && cp "$WORK/$base.ll" "$(dirname "$OUT")/"
 "$ROOT/build/cobolc" "$WORK/$base.ll" "$WORK/$base.cob"
 [[ $KEEP == 1 ]] && cp "$WORK/$base.cob" "$(dirname "$OUT")/"
+if [[ $STOP_COB == 1 ]]; then cp "$WORK/$base.cob" "$OUT"; exit 0; fi
 
 # 4. COBOL -> C -> machine code. The ouroboros closes.
 #    The generated code is compiled as an object (-c): with -x, GnuCOBOL caps

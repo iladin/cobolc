@@ -1,0 +1,100 @@
+{
+  "bench_source": "docs/BENCH.md, 2026-12-08: best of 3 on 2 CPUs (Intel Xeon @ 2.30GHz), cobc 3.1.2. Native is gcc -O0; native runs take about a millisecond, so ratios are rough.",
+  "bench": [
+    {"name": "fib", "what": "fib(25): calls and compares", "before": 0.676, "now": 0.247, "native": 0.002},
+    {"name": "fnv", "what": "FNV-1a over 200k ints: xor and multiply", "before": 6.621, "now": 0.044, "native": 0.002},
+    {"name": "arith", "what": "the same loop, with + instead of xor", "before": 0.480, "now": 0.049, "native": 0.002},
+    {"name": "harmonic", "what": "20k steps of s += 1.0 / i: softfloat", "before": 0.445, "now": 0.389, "native": 0.001},
+    {"name": "lua", "what": "Lua 5.4 and musl, saying hello", "before": 9.714, "now": 1.198, "native": 0.002}
+  ],
+  "incidents": [
+    {
+      "headline": "2 ** 63 was -9223372036854775808",
+      "severity": "Silent. Every <code>x &gt;&gt; 63</code> in every program was wrong.",
+      "symptom": "Shifts by 63 gave nonsense. Nothing failed to compile.",
+      "cause": "GnuCOBOL folds <code>2 ** &lt;literal&gt;</code> at compile time in a signed 64-bit integer, so 2<sup>63</sup> wraps to -2<sup>63</sup> and 2<sup>64</sup> becomes 0. With a variable exponent the same expression is exact.",
+      "fix": "The translator computes powers of two itself and emits them as exact literals. It never asks GnuCOBOL to fold two big literals together again.",
+      "test": "tests/27_bits_exact.c"
+    },
+    {
+      "headline": "0.1 + 0.2 was off by two units in the last place",
+      "severity": "Silent, and by the smallest possible amount, which is the worst amount.",
+      "symptom": "Floating-point results differed from gcc's in the last digits.",
+      "cause": "GnuCOBOL's <code>FLOAT-LONG</code> arithmetic is decimal underneath. It is not IEEE 754 and does not round like it.",
+      "fix": "IEEE 754 single and double precision, written in integer COBOL (<code>runtime/softfloat.cob</code>), with round-to-nearest-even. Expected output comes from compiling the same C with gcc.",
+      "test": "tests/18_float_exact.c"
+    },
+    {
+      "headline": "printf(\"%.1f\", 99.95) printed 99.9",
+      "severity": "Silent. One unit in the last place, inherited from a constant.",
+      "symptom": "musl, compiled to COBOL, rounded a constant the wrong way.",
+      "cause": "LLVM writes some float constants as decimals that mean \"the double nearest to this\". GnuCOBOL's <code>NUMVAL-F</code> picked a neighbour.",
+      "fix": "Decimal constants are converted with integer arithmetic, with a bignum for extreme exponents.",
+      "test": "tests/21_float_consts.c"
+    },
+    {
+      "headline": "Pi became 1413754129",
+      "severity": "Silent, in a compiler compiled by itself, which is a special kind of silence.",
+      "symptom": "The self-compiled translator wrote different COBOL for float tests than the original did.",
+      "cause": "To build GnuCOBOL's runtime for WebAssembly, its configure script had to guess what it could not test, and guessed that <code>long</code> is 64 bits. It left <code>#define COB_LI_IS_LL $COB_LI_IS_LL</code> in a header. Every move of a decimal into a 64-bit binary field kept 32 bits: 0x400921FB54442D11 (pi) kept 0x54442D11.",
+      "fix": "The build corrects the header and fails if any unsubstituted value is left.",
+      "test": "tests/ouroboros/03_wide.cob"
+    },
+    {
+      "headline": "Two thousand seven hundred characters of .ph.ph.ph",
+      "severity": "Silent. Different values shared one variable.",
+      "symptom": "A function with a computed goto segfaulted, but only with 50 labels, not 300.",
+      "cause": "clang names split values <code>%.ph.ph.ph...</code>, one <code>.ph</code> per split, 900 deep. The symbol table kept 128 characters, so every name with the same first 128 characters became the same COBOL variable.",
+      "fix": "Names over 121 characters are stored as 100 characters plus two hashes of the full name. Paragraph names over COBOL's 63-character limit are handled the same way.",
+      "test": "tests/38_many_labels.c"
+    },
+    {
+      "headline": "9,873 bytes of goto targets, cut at 8,192",
+      "severity": "Silent until it jumped somewhere that did not exist.",
+      "symptom": "\"computed goto to a bad label address\" in the self-compiled translator.",
+      "cause": "GnuCOBOL implements <code>PERFORM</code> returns with GCC's <code>goto *label</code>. The translator's main function has so many that its <code>indirectbr</code> list is 9,873 bytes long. Tokens were 8 KB, and the rest was dropped without a word.",
+      "fix": "The list is read from the line itself. Any other token over 8 KB, or a line with more than 64 of them, now stops the compiler with an error instead.",
+      "test": "tests/38_many_labels.c"
+    },
+    {
+      "headline": "The compiler read its own string as code",
+      "severity": "Loud, eventually.",
+      "symptom": "The translator refused to compile itself.",
+      "cause": "It reads LLVM IR as text and looks for <code>blockaddress(</code>. Its own source contains that word in a string, so its own IR contains <code>c\"blockaddress(\\00\"</code>.",
+      "fix": "Text scanners skip string constants. LLVM writes a quote inside a string as <code>\\22</code>, so raw quotes are safe to toggle on.",
+      "test": "tests/37_ir_in_strings.c"
+    },
+    {
+      "headline": "A callee wrote on its caller's struct",
+      "severity": "Silent.",
+      "symptom": "A struct passed by value came back changed.",
+      "cause": "<code>byval</code> means the callee gets its own copy. The translator passed the original.",
+      "fix": "The caller makes the copy.",
+      "test": "tests/14_structs_edge.c"
+    },
+    {
+      "headline": "A 40-bit integer read its neighbour",
+      "severity": "Silent. Found by Csmith, a random C program generator.",
+      "symptom": "A struct with bitfields gave different answers than gcc.",
+      "cause": "clang makes odd-width integers like <code>i40</code> for bitfield containers. Loads read their allocation size (8 bytes) instead of their store size (5), mixing in the next field. For very wide types it also overflowed a 38-digit decimal, which COBOL truncates without complaint.",
+      "fix": "Loads and stores use the store size, ceil(N / 8) bytes.",
+      "test": "tests/30_odd_width.c"
+    },
+    {
+      "headline": "An EVALUATE with only WHEN OTHER",
+      "severity": "Loud. Every test failed at once, which is the good kind of failure.",
+      "symptom": "Nothing compiled.",
+      "cause": "In GnuCOBOL, an <code>EVALUATE</code> whose only branch is <code>WHEN OTHER</code> is a syntax error. The function-pointer dispatcher produced exactly that for programs without function pointers.",
+      "fix": "The dispatcher always has a <code>WHEN 0</code>, for NULL.",
+      "test": "all of them"
+    },
+    {
+      "headline": "GCC ran out of memory compiling a COBOL program",
+      "severity": "Loud.",
+      "symptom": "Building Lua killed the machine's compiler.",
+      "cause": "Lua's interpreter loop is one C function, so it became one 30,000-line COBOL program, then one enormous C function. GnuCOBOL's default C flags inline aggressively and add debug information.",
+      "fix": "<code>c2cob</code> compiles GnuCOBOL's C with <code>-O0 -pipe</code>. DOOM's 2.5 million lines of C were later split into parts for the same reason.",
+      "test": "tests/wasi/04_lua.c"
+    }
+  ]
+}

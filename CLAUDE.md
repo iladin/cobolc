@@ -42,6 +42,9 @@ make bench      # timings vs native (bench/*.c); make bench-lua adds Lua. Histor
 make libcob-bc test-ouroboros   # libcob+GMP as bitcode; COBOL -> cobc C -> cobolc -> COBOL (tests/ouroboros)
 make stage2     # cobolc compiles cobolc: stage 1 and stage 2 must translate tests/03_fib.c identically (~4 min)
 make freedoom test-doom   # DOOM on COBOL: 60 frames of Freedoom's demo, framebuffer hash vs native
+tools/web/get-wasi-sdk.sh             # wasi-sdk 25 (clang, wasm-ld) for the browser builds, once
+tools/web/build-site.sh               # the GitHub Pages site -> build/site (SKIP_DOOM=1: skip DOOM)
+tools/web/check-site.sh doom|translator|browser   # what CI checks before publishing the site
 ```
 
 Toolchain: GnuCOBOL **3.x** (`cobc`), clang + `opt` (LLVM 18 tested). Ubuntu: `apt install gnucobol3 clang llvm`.
@@ -62,6 +65,10 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
 | `bin/c2cob` | Driver script for the whole pipeline. Takes several `.c` files, and `.cob` files to link in. |
 | `third_party/` | Lua 5.4.7, doomgeneric (DOOM). `tools/get-freedoom.sh` fetches the game data. |
 | `tests/`, `tests/pending/` | Passing tests, and future milestones. `tests/wasi` (real libc, nightly), `tests/doom`. |
+| `web/site/` | The GitHub Pages site (static; `tools/web/build-site.sh` adds `data/site.json` and the WebAssembly). |
+| `web/doom/` | DOOM's browser platform (`doom_web.c`, compiled to COBOL) and the JavaScript bridge, **in COBOL** (`bridge.cob`). |
+| `web/content/content.json` | The site's hand-written facts: benchmark table and incident reports. Each must be true and cite a test. |
+| `tools/web/` | Browser builds: cobc's C -> wasi-sdk clang -> WebAssembly (`build-wasm.sh`), DOOM, the translator, checks. |
 | `docs/DESIGN.md` | How C semantics are mapped onto COBOL. Read it before changing lowering. |
 | `docs/ROADMAP.md` | Phase 2 milestones (11–23), in dependency order, with a plan and a measurable "done when" for each. |
 | `docs/BENCH.md` | Benchmark history, and how to profile (callgrind, not gprof). |
@@ -208,6 +215,16 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
 - **Under `--wasi`, `main(argc, argv)` gets real arguments** (`cobolc_start` calls libc's `__main_void`, which calls
   `args_get` in `W-ARGV`). The environment holds only the variables named in `$COBOLC_ENV`. Paths are relative to the
   preopened `.`, so absolute paths fail. Tests can have `NAME.args` and `NAME.env` (`wasi/08_argv`).
+- **The browser builds skip gcc:** cobc's C goes to wasi-sdk's clang (`tools/web/build-wasm.sh`), linked by wasm-ld with
+  libcob and GMP bitcode (LTO). A static `CALL "js_x"` in COBOL is a plain C call, and wasm-ld makes it an import from
+  `env` if it's listed in `--imports`; that is how `web/doom/bridge.cob` calls JavaScript. `cobolc_start` ends in
+  `STOP RUN`, which would end the instance, so the bridge does its job without it and exports a per-frame tick.
+- **V8 rejects a function with more than 50,000 locals**, and clang -O2 is superlinear on giant functions. DOOM's global
+  initializers were one 64,000-line program; `WRITE-INIT-PROGRAM` now writes ~2,000-line parts called in order, never
+  splitting a `MOVE n TO T32` from its `MOVE T32B ...` (`39_big_init`). DOOM's COBOL is compiled in parallel parts.
+- `c2cob -S` stops after writing COBOL; `COBOLC_EXPORTS=f,g` keeps functions only a host calls (internalize drops them).
+- **The site's numbers are measured, not typed:** `build-site.sh` writes `data/site.json` from the build it just did.
+  The only hand-written facts are in `web/content/content.json`, and each names its source.
 - `byval` means the callee owns a copy. Pass the original pointer and a callee that writes to its param
   corrupts the caller. (`14_structs_edge` checks this.)
 

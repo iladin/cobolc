@@ -1,8 +1,13 @@
 # COBOLC
 
 [![test](https://github.com/iladin/cobolc/actions/workflows/test.yml/badge.svg)](https://github.com/iladin/cobolc/actions/workflows/test.yml)
+[![pages](https://github.com/iladin/cobolc/actions/workflows/pages.yml/badge.svg)](https://iladin.github.io/cobolc/)
 
 **A C compiler that targets COBOL. Written in COBOL.**
+
+**[Play DOOM on COBOL in your browser](https://iladin.github.io/cobolc/#doom)**: DOOM, compiled through 287,694 lines
+of COBOL and then to WebAssembly, with a button that checks its pixels against native gcc. The same page runs the
+compiler itself, live, on your machine. [iladin.github.io/cobolc](https://iladin.github.io/cobolc/)
 
 ```
 C ──clang──▶ LLVM IR ──cobolc──▶ COBOL ──cobc──▶ C ──cc──▶ a.out

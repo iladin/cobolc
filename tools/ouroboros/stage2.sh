@@ -16,14 +16,7 @@ mkdir -p "$OUT"
 TESTS=("${@:-tests/03_fib.c}")   # C tests whose IR both translators get
 
 # 1. a translator with small tables
-sed -e 's/BODY-LINE          PIC X(256) OCCURS 150000\./BODY-LINE          PIC X(256) OCCURS 20000./' \
-    -e 's/IF BODY-N >= 150000/IF BODY-N >= 20000/' \
-    -e 's/more than 150000 /more than 20000 /' \
-    -e 's/INIT-LINE          PIC X(256) OCCURS 200000\./INIT-LINE          PIC X(256) OCCURS 20000./' \
-    -e 's/IF INIT-N >= 200000/IF INIT-N >= 20000/' \
-    -e 's/more than 200000 /more than 20000 /' \
-    -e 's/SYM-ENTRY OCCURS 131072\./SYM-ENTRY OCCURS 32768./' \
-    -e 's/IF SYM-N >= 131072/IF SYM-N >= 32768/' \
+sed -f "$ROOT/tools/ouroboros/small-tables.sed" \
     "$ROOT/src/cobolc.cob" > "$OUT/cobolc.cob.new"
 # (replaced only when it changed, so cobolc2 is rebuilt only when it must be)
 cmp -s "$OUT/cobolc.cob.new" "$OUT/cobolc.cob" || mv "$OUT/cobolc.cob.new" "$OUT/cobolc.cob"

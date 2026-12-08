@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>COBOLC: a C compiler that emits COBOL, written in COBOL</title>
+<meta name="description" content="A C compiler whose back end emits COBOL, written in GnuCOBOL. It runs DOOM, in your browser, by way of COBOL. It compiles itself. Every test exits 42.">
+<meta property="og:title" content="COBOLC: C to COBOL to C, and it runs DOOM">
+<meta property="og:description" content="A C compiler that emits COBOL, written in COBOL. Play DOOM compiled through 287,374 lines of COBOL, in your browser.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://iladin.github.io/cobolc/">
+<meta property="og:image" content="https://iladin.github.io/cobolc/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A line-printer banner reading COBOLC beside a beige monitor showing DOOM">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%23fbfbf6'/%3E%3Crect y='8' width='64' height='16' fill='%23dcebd8'/%3E%3Crect y='40' width='64' height='16' fill='%23dcebd8'/%3E%3Ctext x='32' y='46' font-family='monospace' font-size='34' font-weight='700' text-anchor='middle' fill='%231e2233'%3E42%3C/text%3E%3C/svg%3E">
+<link rel="preload" href="fonts/courier-prime-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/site.css">
+</head>
+<body>
+<a class="skip" href="#doom">Skip to DOOM</a>
+
+<main class="paper" id="top">
+
+<!-- ================================================================ PAGE 1: the job separator banner -->
+<section class="page banner-page" aria-labelledby="title">
+  <header class="runhead"><span>COBOLC CORPORATION</span><span>JOB 00042 &nbsp;CLASS=A</span><span class="rundate" data-stat="rundate">RUN 12/08/26</span><span>PAGE 0001</span></header>
+  <h1 id="title" class="sr-only">COBOLC</h1>
+  <pre class="banner" id="banner" aria-hidden="true"></pre>
+  <div class="hero-body">
+  <div class="hero-copy">
+    <p class="lede">A C compiler whose back end emits COBOL, <span class="nowrap">written in COBOL.</span></p>
+    <p>GnuCOBOL then compiles that COBOL into C, so C comes back out the far end. That is the joke. It is also how the build works.</p>
+    <p>It runs DOOM, in this browser tab. It compiles itself. It has <span data-stat="tests.total">49</span> tests, and every one of them exits with status 42.</p>
+    <nav class="actions" aria-label="Jump to">
+      <a class="key" href="#doom">Play DOOM</a>
+      <a class="key" href="#compile">Compile something</a>
+      <a class="key" href="#pipeline">Follow fib.c through it</a>
+      <a class="key ghost" href="https://github.com/iladin/cobolc">Read the source</a>
+    </nav>
+  </div>
+  <p class="pencil note-hero" aria-hidden="true">this is not a bit.<br>(it is a bit. it also works.)</p>
+  </div>
+</section>
+
+<!-- ================================================================ PAGE 2: the pipeline -->
+<section class="page" id="pipeline" aria-labelledby="pipeline-h">
+  <header class="runhead"><span>COBOLC CORPORATION</span><span>PIPELINE TRACE</span><span>PAGE 0002</span></header>
+  <h2 id="pipeline-h">What happens to <code>fib.c</code></h2>
+  <p class="measure"><code>fib.c</code> is <span data-stat="fib_c_lines">2</span> lines long. Each stage below is the real file, produced by the build that published this page. Pick a stage to read it.</p>
+  <ol class="stages" id="stages" role="tablist" aria-label="Pipeline stages"></ol>
+  <div class="listing-frame">
+    <div class="listing-meta" id="stage-meta"></div>
+    <pre class="listing" id="stage-view" role="tabpanel" tabindex="0"></pre>
+  </div>
+  <p class="pencil note-pipeline" aria-hidden="true"><span data-stat="fib_cob_lines">162</span> lines of COBOL<br>for two lines of C</p>
+</section>
+
+<!-- ================================================================ PAGE 3: the compiler, live -->
+<section class="page" id="compile" aria-labelledby="compile-h">
+  <header class="runhead"><span>COBOLC CORPORATION</span><span>INTERACTIVE COMPILATION</span><span>PAGE 0003</span></header>
+  <h2 id="compile-h">The compiler, running in your browser</h2>
+  <p class="measure">This is the real translator: <code>src/cobolc.cob</code>, 5,649 lines of COBOL, compiled by GnuCOBOL into C, compiled by clang into WebAssembly. Pick a program. Its LLVM IR was made by clang at build time, because a C compiler in a browser tab would be excessive. The COBOL is made now, on your machine, by COBOL.</p>
+  <div class="compile">
+    <div class="compile-in">
+      <label for="example">Program</label>
+      <select id="example"></select>
+      <details>
+        <summary>Show the C</summary>
+        <pre class="listing small" id="example-c"></pre>
+      </details>
+      <label for="ir">LLVM IR (you may edit it, if you know what you are doing, or especially if you don't)</label>
+      <textarea id="ir" spellcheck="false" rows="16"></textarea>
+      <button class="key" id="translate" type="button">Translate to COBOL</button>
+      <p class="status" id="translate-status" role="status"></p>
+    </div>
+    <div class="compile-out listing-frame">
+      <div class="listing-meta" id="cob-meta">COBOL output</div>
+      <pre class="listing placeholder" id="cob-out" tabindex="0">Press "Translate to COBOL". The first run downloads the compiler: 300 KB, which is small for a compiler and enormous for a COBOL program.</pre>
+    </div>
+  </div>
+</section>
+
+<!-- ================================================================ DOOM: the paper tears -->
+<section class="doom-zone" id="doom" aria-labelledby="doom-h">
+  <div class="tear top" aria-hidden="true"></div>
+  <div class="doom-inner">
+    <h2 id="doom-h" class="doom-title">It runs DOOM.</h2>
+    <p class="doom-sub">DOOM (1993, C) &rarr; clang &rarr; LLVM IR &rarr; cobolc &rarr; <b data-stat="doom.cob_lines">287,374</b> lines of COBOL &rarr; GnuCOBOL &rarr; <b data-stat="doom.c_lines">2,524,115</b> lines of C &rarr; clang &rarr; WebAssembly &rarr; this tab.</p>
+    <div class="crt">
+      <div class="crt-glass">
+        <canvas id="doom-canvas" width="320" height="200" aria-label="DOOM, running on COBOL"></canvas>
+        <div class="crt-overlay" id="doom-overlay">
+          <p class="insert">DOOM on COBOL</p>
+          <div class="doom-buttons">
+            <button class="key red" id="doom-play" type="button">Play</button>
+            <button class="key" id="doom-verify" type="button">Verify against native</button>
+          </div>
+          <p class="doom-size">Downloads <span data-stat="doom.wasm_gz_mb">?</span> MB of WebAssembly and <span data-stat="doom.wad_gz_mb">?</span> MB of Freedoom game data.</p>
+        </div>
+        <div class="crt-loading" id="doom-loading" hidden>
+          <div class="bar"><span id="doom-bar"></span></div>
+          <p class="doom-timer" id="doom-timer" aria-live="off"></p>
+          <pre id="doom-log"></pre>
+        </div>
+      </div>
+      <div class="crt-chin">
+        <span class="badge">COBOL&nbsp;3270</span>
+        <span class="led" id="doom-led"></span>
+        <button class="knob" id="doom-full" type="button" aria-label="Full screen">&#x26F6;</button>
+      </div>
+    </div>
+    <div class="doom-stats" id="doom-stats" aria-live="polite">
+      <div><b id="st-fps">&ndash;</b><span>frames per second</span></div>
+      <div><b id="st-ms">&ndash;</b><span>ms of COBOL per frame</span></div>
+      <div><b id="st-frames">0</b><span>frames drawn</span></div>
+      <div><b id="st-reads">0</b><span>WAD reads, via COBOL file I/O</span></div>
+    </div>
+    <p class="verify-result" id="verify-result" role="status"></p>
+    <div class="doom-help">
+      <p><b>Keys.</b> Arrows move. Ctrl fires, Space opens doors, Shift runs, Alt strafes, Enter selects, Esc is the menu, 1&ndash;7 pick weapons.</p>
+      <p><b>About the frame rate.</b> About three frames a second, after about half a minute of starting up. Every pixel goes through COBOL arithmetic. GnuCOBOL adds two binary integers with a C <code>+</code>, but anything involving <code>FUNCTION MOD</code> takes a detour through GMP bignums. DOOM was designed for a 33&nbsp;MHz 486. It is now running on what is, in spirit, a 1959 business computer.</p>
+      <p><b>Verify against native.</b> Plays Freedoom's first demo with a fake clock and hashes frame 60. The hash must equal the one from DOOM compiled natively by gcc on x86-64: <code>9d926b6d9c032a99</code>. Every pixel identical, after a round trip through COBOL.</p>
+    </div>
+    <pre class="doom-console" id="doom-console" aria-label="DOOM's standard output" hidden></pre>
+    <div class="touchpad" id="touchpad" aria-hidden="true" hidden>
+      <button data-k="173">&#9650;</button><button data-k="172">&#9664;</button><button data-k="174">&#9654;</button><button data-k="175">&#9660;</button>
+      <button data-k="163" class="red">Fire</button><button data-k="162">Use</button><button data-k="13">Enter</button><button data-k="27">Esc</button>
+    </div>
+  </div>
+  <div class="tear bottom" aria-hidden="true"></div>
+</section>
+
+<!-- ================================================================ PAGE 4: the ouroboros -->
+<section class="page" id="ouroboros" aria-labelledby="ouro-h">
+  <header class="runhead"><span>COBOLC CORPORATION</span><span>RECURSION REPORT</span><span>PAGE 0004</span></header>
+  <h2 id="ouro-h">The snake eats its tail</h2>
+  <p class="measure">GnuCOBOL turns COBOL into C. COBOLC turns C into COBOL. Point them at each other and you get a loop. Each trip around it makes the program bigger. Press the snake to go round.</p>
+  <div class="ouro">
+    <button class="snake-btn" id="snake" type="button" aria-describedby="lap-caption">
+      <svg viewBox="0 0 400 400" id="snake-svg" aria-hidden="true"></svg>
+      <span class="sr-only">Go round the loop once more</span>
+    </button>
+    <div class="laps">
+      <table class="report" id="laps">
+        <thead><tr><th>Lap</th><th>What</th><th>Size</th><th>Growth</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <p class="lap-caption" id="lap-caption" role="status"></p>
+    </div>
+  </div>
+  <h3>Stage 2: the compiler compiles the compiler</h3>
+  <p class="measure">The translator itself went round. Its 5,649 lines of COBOL became 22,700 lines of C (cobc), then 12 MB of COBOL (cobolc, with GnuCOBOL's runtime and GMP compiled along), then 2.2 million lines of C (cobc again), then a 35 MB executable. That executable is a C-to-COBOL compiler. It translates all 32 tests it was given into exactly the same COBOL as the original, byte for byte, about 400 times more slowly.</p>
+  <p class="pencil note-ouro" aria-hidden="true">GnuCOBOL's runtime,<br>compiled to COBOL,<br>running COBOL.<br>we checked. twice.</p>
+</section>
+
+<!-- ================================================================ PAGE 5: how slow -->
+<section class="page" id="speed" aria-labelledby="speed-h">
+  <header class="runhead"><span>COBOLC CORPORATION</span><span>PERFORMANCE SUMMARY</span><span>PAGE 0005</span></header>
+  <h2 id="speed-h">How slow is it?</h2>
+  <p class="measure">Measured with <code>make bench</code>, best of three, against gcc at <code>-O0</code>, which flatters us. The race below replays the real timings, slowed down 100 times so the native one is visible at all.</p>
+  <div class="race" id="race">
+    <div class="lane"><span class="lane-name">gcc, native</span><div class="track"><span class="car" id="car-native">gcc</span></div><span class="lane-time" id="t-native"></span></div>
+    <div class="lane"><span class="lane-name">COBOLC</span><div class="track"><span class="car cobol" id="car-cobol">COBOL</span></div><span class="lane-time" id="t-cobol"></span></div>
+    <div class="race-controls">
+      <label for="race-bench">Benchmark</label>
+      <select id="race-bench"></select>
+      <button class="key" id="race-go" type="button">Run it</button>
+    </div>
+  </div>
+  <table class="report bench" id="bench-table">
+    <thead><tr><th>Benchmark</th><th>What it stresses</th><th>Phase 2 start</th><th>Now</th><th>Native</th><th>Times slower</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  <p class="measure small">The biggest win came from noticing that every <code>COMPUTE</code> on a packed-decimal field converts both operands to GMP bignums and back. Storing values as native 64-bit integers made FNV hashing 150 times faster. It is still 22 times slower than native. That is the improved version.</p>
+  <p class="pencil note-speed" aria-hidden="true">0.247 s for fib(25).<br>we consider this<br>a win.</p>
+</section>
+
+<!-- ================================================================ PAGE 6: incidents -->
+<section class="page" id="incidents" aria-labelledby="inc-h">
+  <header class="runhead"><span>COBOLC CORPORATION</span><span>INCIDENT LOG</span><span>PAGE 0006</span></header>
+  <h2 id="inc-h">Silent miscompiles, now loud</h2>
+  <p class="measure">A compiler's worst bug is the one that compiles. These all did. Each was found, fixed, and pinned down by a test. Open one to read the report.</p>
+  <div class="incidents" id="incident-list"></div>
+</section>
+
+<!-- ================================================================ PAGE 7: operator console -->
+<section class="page" id="console" aria-labelledby="console-h">
+  <header class="runhead"><span>COBOLC CORPORATION</span><span>OPERATOR CONSOLE</span><span>PAGE 0007</span></header>
+  <h2 id="console-h">Ask the operator</h2>
+  <p class="measure">A 3270 session, more or less. Type <code>HELP</code>.</p>
+  <div class="tube" id="tube">
+    <div class="tube-screen" id="tube-screen" tabindex="0" aria-label="Operator console. Type a command and press Enter."><pre id="tube-out"></pre><div class="tube-input"><span>READY&gt; </span><input id="tube-in" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Command"></div></div>
+    <div class="tube-status"><span>COBOLC</span><span id="tube-clock"></span><span>INSERT</span></div>
+  </div>
+</section>
+
+<!-- ================================================================ PAGE 8: punch cards -->
+<section class="page" id="cards" aria-labelledby="cards-h">
+  <header class="runhead"><span>COBOLC CORPORATION</span><span>CARD PUNCH</span><span>PAGE 0008</span></header>
+  <h2 id="cards-h">Punch your own card</h2>
+  <p class="measure">One line of COBOL per card, 80 columns, Hollerith code as punched by an IBM 029. Columns 1&ndash;6 are the sequence number and column 7 is the indicator, which is why COBOL code still starts in column 8.</p>
+  <div class="punch">
+    <label for="card-text">Card text (80 columns)</label>
+    <input id="card-text" maxlength="80" spellcheck="false" value="       MOVE 42 TO RETURN-CODE.">
+    <div class="card-wrap"><svg id="card" viewBox="0 0 740 330" role="img" aria-label="Punched card"></svg></div>
+    <div class="card-actions">
+      <button class="key" id="card-punch" type="button">Punch it</button>
+      <button class="key ghost" id="card-save" type="button">Save as SVG</button>
+      <button class="key ghost" id="card-deck" type="button">Punch fib.cob as a deck</button>
+    </div>
+    <p class="status" id="card-status" role="status"></p>
+  </div>
+</section>
+
+<!-- ================================================================ PAGE 9: job log -->
+<section class="page" id="joblog" aria-labelledby="log-h">
+  <header class="runhead"><span>COBOLC CORPORATION</span><span>JES2 JOB LOG</span><span>PAGE 0009</span></header>
+  <h2 id="log-h">Job log</h2>
+  <p class="measure" id="log-intro">Taken from <code>git log</code> when this page was built.</p>
+  <pre class="joblog" id="joblog-out"></pre>
+</section>
+
+<!-- ================================================================ PAGE 10: FAQ -->
+<section class="page" id="faq" aria-labelledby="faq-h">
+  <header class="runhead"><span>COBOLC CORPORATION</span><span>QUESTIONS FROM THE FLOOR</span><span>PAGE 0010</span></header>
+  <h2 id="faq-h">Questions</h2>
+  <dl class="faq">
+    <dt>Why?</dt>
+    <dd>Because a C compiler that emits COBOL is funny, and it is only funny if it actually works. So it does: integer wraparound, signedness, floating point to the last bit, <code>setjmp</code>, computed goto, varargs, the real C library. If a joke and correctness disagree, correctness wins and the joke moves to a comment.</dd>
+    <dt>Is the compiler really written in COBOL?</dt>
+    <dd>Yes. <code>src/cobolc.cob</code> reads LLVM IR as text and writes COBOL. Its helpers are COBOL paragraphs, which have no local variables and cannot recurse, so every helper writes shared globals. The project's notes call shared scratch space "the number one bug source", which is the most COBOL sentence ever written.</dd>
+    <dt>How do C pointers work in COBOL?</dt>
+    <dd>Memory is one <code>PIC X(67108864)</code>: a 64 MB string. A pointer is an offset into it. Loading an <code>int</code> is a reference modification, <code>CC-MEM(addr + 1:4)</code>, with a <code>+ 1</code> because COBOL counts from one.</dd>
+    <dt>And floating point?</dt>
+    <dd>GnuCOBOL's floats are decimal underneath, so 0.1 + 0.2 came out 2 units in the last place wrong. COBOLC now does IEEE 754 itself, in integer COBOL, with round-to-nearest-even. Its output is checked against gcc's, digit for digit.</dd>
+    <dt>Should I use it in production?</dt>
+    <dd>It would make an incredible story at your next incident review.</dd>
+    <dt>Does it compile Linux?</dt>
+    <dd>No. It compiles Lua 5.4 (and passes 18 files of Lua's own test suite), a Forth interpreter, musl, GnuCOBOL's runtime, GMP, DOOM, and itself. Linux has been informed.</dd>
+    <dt>Who made this?</dt>
+    <dd><a href="https://github.com/iladin">iladin</a>, with Claude doing a great deal of the typing. The rule they agreed on: every feature must run, be tested, and exit 42.</dd>
+  </dl>
+</section>
+
+<!-- ================================================================ trailer page -->
+<section class="page trailer" aria-labelledby="end-h">
+  <header class="runhead"><span>COBOLC CORPORATION</span><span>END OF JOB</span><span>PAGE 0011</span></header>
+  <h2 id="end-h" class="sr-only">End of job</h2>
+  <pre class="banner small" id="trailer-banner" aria-hidden="true"></pre>
+  <p class="credits">Source: <a href="https://github.com/iladin/cobolc">github.com/iladin/cobolc</a>. DOOM via <a href="https://github.com/ozkl/doomgeneric">doomgeneric</a> (GPL-2.0). Game data: <a href="https://freedoom.github.io/">Freedoom</a> (BSD). COBOL by <a href="https://gnucobol.sourceforge.io/">GnuCOBOL</a>. Built from commit <a id="commit-link" data-stat="commit">this one</a>, on <span data-stat="built">a day that ended in y</span>.</p>
+  <p class="stoprun">STOP RUN.</p>
+</section>
+
+</main>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

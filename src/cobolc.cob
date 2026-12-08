@@ -116,6 +116,8 @@ WORKING-STORAGE SECTION.
 01 INIT-BUF.
    05 INIT-LINE          PIC X(256) OCCURS 200000.
 01 INIT-N                BINARY-LONG VALUE 0.
+01 INIT-PARTS            BINARY-LONG VALUE 0.
+01 INIT-CHUNK            BINARY-LONG VALUE 0.
 01 E-LINE                PIC X(256).
 01 EMIT-TO               PIC X VALUE "B".
 
@@ -5519,7 +5521,53 @@ WRITE-PROLOGUE.
     MOVE "END PROGRAM COBOLC-START." TO E-LINE
     PERFORM WRITE-OUT.
 
+*> The initializers go in parts of about 2,000 lines, each its own program,
+*> called in order. DOOM's were one 64,000-line program, which took clang
+*> longer than the rest of DOOM together and which V8 refused to load (over
+*> 50,000 locals in one function). A part never ends between "MOVE n TO T32"
+*> and the "MOVE T32B TO CC-MEM(...)" that uses it: the temporaries live in
+*> each program's own WORKING-STORAGE.
 WRITE-INIT-PROGRAM.
+    MOVE 0 TO INIT-PARTS
+    MOVE 1 TO K
+    PERFORM UNTIL K > INIT-N
+        ADD 1 TO INIT-PARTS
+        MOVE INIT-PARTS TO NUM-VAL
+        PERFORM ED-NUM
+        MOVE " " TO E-LINE
+        PERFORM WRITE-OUT
+        MOVE "IDENTIFICATION DIVISION." TO E-LINE
+        PERFORM WRITE-OUT
+        MOVE SPACES TO E-LINE
+        STRING "PROGRAM-ID. COBOLC-INIT-" DELIMITED BY SIZE
+               NUM-TXT DELIMITED BY SPACE
+               ' AS "cobolc_init_globals_' DELIMITED BY SIZE
+               NUM-TXT DELIMITED BY SPACE '".' DELIMITED BY SIZE INTO E-LINE
+        PERFORM WRITE-OUT
+        MOVE "DATA DIVISION." TO E-LINE
+        PERFORM WRITE-OUT
+        MOVE "WORKING-STORAGE SECTION." TO E-LINE
+        PERFORM WRITE-OUT
+        MOVE 'COPY "cobolc-abi.cpy".' TO E-LINE
+        PERFORM WRITE-OUT
+        MOVE "PROCEDURE DIVISION." TO E-LINE
+        PERFORM WRITE-OUT
+        MOVE 0 TO INIT-CHUNK
+        PERFORM UNTIL K > INIT-N
+            IF INIT-CHUNK >= 2000 AND INIT-LINE(K)(1:10) NOT = "    MOVE T"
+                EXIT PERFORM
+            END-IF
+            MOVE INIT-LINE(K) TO E-LINE
+            PERFORM WRITE-OUT
+            ADD 1 TO INIT-CHUNK K
+        END-PERFORM
+        MOVE "    GOBACK." TO E-LINE
+        PERFORM WRITE-OUT
+        MOVE SPACES TO E-LINE
+        STRING "END PROGRAM COBOLC-INIT-" DELIMITED BY SIZE
+               NUM-TXT DELIMITED BY SPACE "." DELIMITED BY SIZE INTO E-LINE
+        PERFORM WRITE-OUT
+    END-PERFORM
     MOVE " " TO E-LINE
     PERFORM WRITE-OUT
     MOVE "IDENTIFICATION DIVISION." TO E-LINE
@@ -5534,8 +5582,12 @@ WRITE-INIT-PROGRAM.
     PERFORM WRITE-OUT
     MOVE "PROCEDURE DIVISION." TO E-LINE
     PERFORM WRITE-OUT
-    PERFORM VARYING K FROM 1 BY 1 UNTIL K > INIT-N
-        MOVE INIT-LINE(K) TO E-LINE
+    PERFORM VARYING K FROM 1 BY 1 UNTIL K > INIT-PARTS
+        MOVE K TO NUM-VAL
+        PERFORM ED-NUM
+        MOVE SPACES TO E-LINE
+        STRING '    CALL "cobolc_init_globals_' DELIMITED BY SIZE
+               NUM-TXT DELIMITED BY SPACE '"' DELIMITED BY SIZE INTO E-LINE
         PERFORM WRITE-OUT
     END-PERFORM
     *> malloc's heap starts after the globals, 16-byte aligned

@@ -1,0 +1,83 @@
+# The site: https://iladin.github.io/cobolc/
+#
+# Built by the pipeline it describes. Every number on the page is measured
+# here, DOOM and the translator are compiled to WebAssembly (by way of COBOL),
+# and both are checked against native before anything is published:
+#   - DOOM in WebAssembly must draw frame 60 of Freedoom's demo with the same
+#     hash as DOOM compiled natively by gcc;
+#   - the translator in WebAssembly must write the same COBOL, byte for byte,
+#     as the native translator.
+name: pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0          # the job log on the page is the git log
+      - uses: ./.github/actions/toolchain
+      - name: Cache libcob and GMP as bitcode
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/ouro
+            !build/ouro/stage2
+          key: libcob-bc-${{ hashFiles('tools/build-libcob-bc.sh', 'tools/ouroboros/wcc', 'tools/ouroboros/shim.c') }}
+      - run: make libcob-bc
+      - name: Cache Freedoom and wasi-sdk
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/freedoom
+            build/tools/wasi-sdk
+          key: web-deps-${{ hashFiles('tools/get-freedoom.sh', 'tools/web/get-wasi-sdk.sh') }}
+      - run: make freedoom && tools/web/get-wasi-sdk.sh
+      # DOOM's COBOL is compiled in parts; parts that come out the same as last
+      # time keep their objects, so a cache from an older commit still helps.
+      - name: Cache DOOM's WebAssembly objects
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/web/doom-parts
+            build/web/obj-doom
+          key: doom-wasm-${{ hashFiles('src/cobolc.cob', 'runtime/**', 'web/doom/**', 'third_party/doomgeneric/**', 'tools/web/*.sh', 'tools/build-libcob-bc.sh') }}
+          restore-keys: doom-wasm-
+      - name: Build the site (DOOM and the translator, as WebAssembly)
+        run: JOBS=4 tools/web/build-site.sh
+      - name: Check DOOM in WebAssembly against native
+        run: tools/web/check-site.sh doom
+      - name: Check the translator in WebAssembly against native
+        run: tools/web/check-site.sh translator
+      - name: Check the page in a browser
+        run: |
+          npm install --no-save --silent playwright@1 && npx playwright install --with-deps chromium > /dev/null
+          tools/web/check-site.sh browser
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
