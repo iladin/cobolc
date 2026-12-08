@@ -15,6 +15,7 @@
 # out right without a wasm linker. tools/ouroboros/shim.c supplies the
 # POSIX pieces WASI lacks (raise, signal, dlopen, getpid, getlogin).
 set -euo pipefail
+trap 'echo "build-libcob-bc: failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="$ROOT/build/ouro"
 SRC="$OUT/src"
@@ -24,6 +25,7 @@ WCC="$ROOT/tools/ouroboros/wcc"
 mkdir -p "$SRC" "$OUT/lib" "$OUT/include" "$OUT/libcob"
 
 # 1. sources
+echo "build-libcob-bc: sources (apt-get source gnucobol3 gmp)"
 if [[ ! -d "$SRC/gnucobol3-3.1.2" ]] || ! ls -d "$SRC"/gmp-6.3.0* >/dev/null 2>&1; then
     if ! (cd "$SRC" && apt-get source -qq gnucobol3 gmp > "$OUT/apt-source.log" 2>&1); then
         # no deb-src configured: add one for this release, then retry
@@ -35,8 +37,12 @@ if [[ ! -d "$SRC/gnucobol3-3.1.2" ]] || ! ls -d "$SRC"/gmp-6.3.0* >/dev/null 2>&
             { cat "$OUT/apt-source.log" >&2; echo "build-libcob-bc: apt-get source failed (see above)" >&2; exit 1; }
     fi
 fi
-GMPSRC="$(ls -d "$SRC"/gmp-6.3.0*/ | head -1)"
+GMPSRC="$(ls -d "$SRC"/gmp-6.3.0*/ 2>/dev/null | head -1 || true)"
 COBSRC="$SRC/gnucobol3-3.1.2"
+if [[ -z "$GMPSRC" || ! -d "$COBSRC" ]]; then
+    echo "build-libcob-bc: expected gnucobol3-3.1.2 and gmp-6.3.0 sources; apt-get source gave:" >&2
+    ls "$SRC" >&2; cat "$OUT/apt-source.log" >&2 2>/dev/null || true; exit 1
+fi
 
 # 2. the shim
 "$WCC" -c "$ROOT/tools/ouroboros/shim.c" -o "$OUT/shim.o"
