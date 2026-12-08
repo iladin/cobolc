@@ -20,10 +20,10 @@ op_say: printf("acc=%d\n", acc); NEXT;
 op_halt: return acc;
 }
 
-/* a label address that escapes into a variable, then a two-way goto */
+/* label addresses as ordinary call arguments: blockaddress as an operand */
+__attribute__((noinline)) void *choose(void *a, void *b, int which) { return which ? a : b; }
 __attribute__((noinline)) int pick(int which) {
-    void *where = which ? &&yes : &&no;
-    goto *where;
+    goto *choose(&&yes, &&no, which);
 yes: return 2;
 no:  return 1;
 }

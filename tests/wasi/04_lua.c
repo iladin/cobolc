@@ -5,8 +5,12 @@
 /* WASI has no signals (Lua only wants the sig_atomic_t type), no tmpnam and
    no system(); Lua's own configuration hooks cover the last two. */
 #define _WASI_EMULATED_SIGNAL
-/* the interpreter loop's GCC computed-goto table needs indirectbr; use
-   Lua's portable switch instead */
+/* Lua's GCC computed-goto jump table (ljumptab.h) works: cobolc turns the
+   indirectbr into GO TO ... DEPENDING ON, and the output is identical. But
+   it is ~20% SLOWER here (12.2 s vs 9.9 s): clang tail-merges all 83
+   `goto *disptab[op]` sites into one block, and reg2mem demotes every value
+   flowing through it to memory, where each access is a CC-MEM slice and a
+   decimal conversion. The portable switch keeps those values local. */
 #define LUA_USE_JUMPTABLE 0
 #define LUA_TMPNAMBUFSIZE 32
 #define lua_tmpnam(b, e) { b[0] = 0; e = 1; }

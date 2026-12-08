@@ -52,6 +52,7 @@ your program. The bottom of the stack is `runtime/wasi.cob`, the "operating syst
   are decimal approximations. Verified against x86 hardware on thousands of random operations.
 - Variadic functions (`stdarg.h`: `va_arg`, `va_copy`, `va_list` forwarding).
 - Function pointers, callbacks and vtables (an indirect call is an `EVALUATE` that `CALL`s the right program).
+- Computed goto (`goto *ptr`, GCC's labels-as-values) as `GO TO ... DEPENDING ON`, a COBOL feature older than C.
 - Structs and unions: nested, packed, arrays of structs, passed and returned by value, and statically initialized.
 - Global variables and string literals.
 - A libc subset in COBOL: `printf` (`%d %i %u %x %X %c %s %p %f %%`, width, precision, `-`, `0`, with exact `%f`), `puts`, `putchar`,
@@ -72,7 +73,7 @@ is computed in Forth.
 
 ## What doesn't (yet): see [docs/ROADMAP.md](docs/ROADMAP.md)
 
-stdin, files, more than 4 MB of memory, computed goto, `long double`, and speed (one `xor` is 32 divisions).
+stdin, files, more than 4 MB of memory, `long double`, and speed (one `xor` is 32 divisions).
 Phase 2 fixes those, then fuzzes the compiler against native, then aims at DOOM, then at compiling itself.
 
 ## Quick start

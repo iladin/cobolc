@@ -79,6 +79,7 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
 - **Function pointers:** ID = `16777216 + index`. An indirect call sets `CC-FN` and calls the generated
   `cobolc_dispatch` (an `EVALUATE`, `RECURSIVE`).
 - **Control flow:** basic blocks become paragraphs `BB-<label>`, and `br` becomes `GO TO`. `switch` becomes `EVALUATE`.
+  Computed goto: `blockaddress` is `2130706432 + n`, and `indirectbr` is `GO TO ... DEPENDING ON` (COBOL's own computed goto).
   Phi nodes are removed beforehand by `opt -passes=reg2mem`.
 - **Floats:** raw IEEE bits in `V()`. All arithmetic is in `runtime/softfloat.cob` (exact integer softfloat,
   round-to-nearest-even), called as `CALL "cobolc_fop" USING FOP-BLOCK`. `FCTX` tells `RESOLVE-OPERAND`
@@ -150,6 +151,8 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
 - **Profile with callgrind, not gprof:** the time is in libcob and GMP (shared libraries). The cost of a `COMPUTE` is
   converting `COMP-3` fields to and from GMP numbers, not the arithmetic itself.
 - **`actions/checkout` can't fetch SHA-256 repos** (this is one). CI checks out with plain git.
+- **reg2mem makes phi values memory traffic, and memory is the expensive part here.** Lua's computed-goto
+  build is 20% slower than its `switch` because clang merges all dispatch sites into one block full of phis.
 - `byval` means the callee owns a copy. Pass the original pointer and a callee that writes to its param
   corrupts the caller. (`14_structs_edge` checks this.)
 

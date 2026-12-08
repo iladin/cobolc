@@ -344,6 +344,35 @@ WORKING-STORAGE SECTION.
 01 CX-TO                 BINARY-LONG.
 01 CX-T1                 PIC X(256).
 01 CX-T2                 PIC X(256).
+*> computed goto: blockaddress(@f, %bb) <-> a number, 2130706432 + n.
+*> Registered on first sight, from either end (the constant or the
+*> indirectbr that lists it), so the order they appear in doesn't matter.
+01 BA-TABLE.
+   05 BA-KEY             PIC X(256) OCCURS 1024.
+01 BA-N                  BINARY-LONG VALUE 0.
+01 BA-FN                 PIC X(128).
+01 BA-LBL                PIC X(128).
+01 BA-WANT               PIC X(256).
+01 BA-ID                 BINARY-DOUBLE SIGNED.
+01 BA-I                  BINARY-LONG.
+01 BA-J                  BINARY-LONG.
+01 BA-K                  BINARY-LONG.
+01 BA-CNT                BINARY-LONG.
+01 BA-ARGS               PIC X(512).
+01 IB-OPX                PIC X(256).
+01 IB-TXT                PIC X(8192).
+01 IB-LEN                BINARY-LONG.
+01 IB-N                  BINARY-LONG.
+01 IB-SEQ                BINARY-LONG VALUE 0.
+01 IB-LO                 BINARY-DOUBLE SIGNED.
+01 IB-HI                 BINARY-DOUBLE SIGNED.
+01 IB-V                  BINARY-DOUBLE SIGNED.
+01 IB-LO-TXT             PIC X(40).
+01 IB-BAD                PIC X(40).
+01 IB-TARGETS.
+   05 IB-TGT OCCURS 1024.
+      10 IB-ID           BINARY-DOUBLE SIGNED.
+      10 IB-PARA         PIC X(80).
 01 CX-V1                 PIC S9(38) COMP-3.
 01 CX-V2                 PIC S9(38) COMP-3.
 01 CX-R                  PIC S9(38) COMP-3.
@@ -655,6 +684,7 @@ PROCESS-LINE.
     IF LN-LEN = 0
         EXIT PARAGRAPH
     END-IF
+    PERFORM NORMALIZE-BLOCKADDR
     PERFORM FOLD-CONST-EXPRS
     PERFORM TOKENIZE
     IF TOK-N = 0
@@ -1300,6 +1330,8 @@ TRANSLATE-INSTR.
             PERFORM DO-BR
         WHEN "switch"
             PERFORM DO-SWITCH
+        WHEN "indirectbr"
+            PERFORM DO-INDIRECTBR
         WHEN "ret"
             PERFORM DO-RET
         WHEN "unreachable"
@@ -3093,6 +3125,208 @@ DO-BR.
                " END-IF." DELIMITED BY SIZE INTO E-LINE
         PERFORM EMIT
     END-IF.
+
+*> ---- computed goto (GCC's labels-as-values) --------------------------
+*> blockaddress(@f, %bb) anywhere in the line -> its number. The label's
+*> "address" is just a ticket that DO-INDIRECTBR knows how to redeem.
+NORMALIZE-BLOCKADDR.
+    MOVE 0 TO BA-CNT
+    INSPECT LN(1:LN-LEN) TALLYING BA-CNT FOR ALL "blockaddress("
+    IF BA-CNT = 0
+        EXIT PARAGRAPH
+    END-IF
+    MOVE 1 TO BA-I
+    PERFORM UNTIL BA-I > LN-LEN - 13
+        IF LN(BA-I:13) = "blockaddress("
+            COMPUTE BA-J = BA-I + 13
+            PERFORM UNTIL BA-J > LN-LEN
+                IF LN(BA-J:1) = ")"
+                    EXIT PERFORM
+                END-IF
+                ADD 1 TO BA-J
+            END-PERFORM
+            IF BA-J > LN-LEN OR BA-J - BA-I - 13 > 512
+                MOVE "malformed blockaddress (ROADMAP 13: computed goto)"
+                    TO FATAL-MSG
+                PERFORM FATAL
+            END-IF
+            MOVE SPACES TO BA-ARGS BA-FN BA-LBL
+            MOVE LN(BA-I + 13:BA-J - BA-I - 13) TO BA-ARGS
+            UNSTRING BA-ARGS DELIMITED BY "," INTO BA-FN BA-LBL
+            MOVE FUNCTION TRIM(BA-FN) TO BA-FN
+            MOVE BA-FN(2:) TO BA-FN
+            INSPECT BA-FN REPLACING ALL "." BY "_"
+            MOVE FUNCTION TRIM(BA-LBL) TO BA-LBL
+            MOVE BA-LBL(2:) TO BA-LBL
+            PERFORM BA-LOOKUP
+            MOVE BA-ID TO NUM-VAL
+            MOVE BA-I TO CX-START
+            MOVE BA-J TO CX-RP
+            PERFORM CX-SPLICE
+        END-IF
+        ADD 1 TO BA-I
+    END-PERFORM.
+
+*> BA-FN (C name, "." -> "_") + BA-LBL (no "%") -> BA-ID
+BA-LOOKUP.
+    MOVE SPACES TO BA-WANT
+    STRING BA-FN DELIMITED BY SPACE "%" DELIMITED BY SIZE
+           BA-LBL DELIMITED BY SPACE INTO BA-WANT
+    MOVE 0 TO BA-K
+    PERFORM VARYING BA-ID FROM 1 BY 1 UNTIL BA-ID > BA-N
+        IF BA-KEY(BA-ID) = BA-WANT
+            MOVE BA-ID TO BA-K
+            EXIT PERFORM
+        END-IF
+    END-PERFORM
+    IF BA-K = 0
+        IF BA-N >= 1024
+            MOVE "more than 1024 label addresses (ROADMAP 13)" TO FATAL-MSG
+            PERFORM FATAL
+        END-IF
+        ADD 1 TO BA-N
+        MOVE BA-WANT TO BA-KEY(BA-N)
+        MOVE BA-N TO BA-K
+    END-IF
+    COMPUTE BA-ID = 2130706432 + BA-K.
+
+*> indirectbr ptr %p, [label %a, label %b, ...]
+*> LLVM lists every block the jump can reach. Label numbers are handed out
+*> in order of first sight, so one function's labels are (nearly) dense,
+*> and COBOL has had a computed goto since 1960: GO TO ... DEPENDING ON,
+*> which GnuCOBOL compiles to a C switch. Sparse sets fall back to an
+*> EVALUATE. Anything else is a jump to nowhere: crash like a segfault.
+DO-INDIRECTBR.
+    MOVE A(2) TO OPND
+    PERFORM RESOLVE-OPERAND
+    MOVE OPX TO IB-OPX
+    MOVE A(3) TO IB-TXT
+    COMPUTE IB-LEN = FUNCTION LENGTH(FUNCTION TRIM(IB-TXT TRAILING))
+    MOVE 0 TO IB-N
+    MOVE 1 TO BA-I
+    PERFORM UNTIL BA-I > IB-LEN
+        IF IB-TXT(BA-I:1) = "%"
+            COMPUTE BA-J = BA-I + 1
+            PERFORM UNTIL BA-J > IB-LEN
+                IF IB-TXT(BA-J:1) = "," OR IB-TXT(BA-J:1) = "]"
+                   OR IB-TXT(BA-J:1) = SPACE
+                    EXIT PERFORM
+                END-IF
+                ADD 1 TO BA-J
+            END-PERFORM
+            IF IB-N >= 1024
+                MOVE "indirectbr with over 1024 targets (ROADMAP 13)" TO FATAL-MSG
+                PERFORM FATAL
+            END-IF
+            ADD 1 TO IB-N
+            MOVE SPACES TO PR-IN BA-LBL
+            MOVE IB-TXT(BA-I:BA-J - BA-I) TO PR-IN
+            MOVE IB-TXT(BA-I + 1:BA-J - BA-I - 1) TO BA-LBL
+            PERFORM MAKE-PARA
+            MOVE PARA TO IB-PARA(IB-N)
+            MOVE FN-NAME TO BA-FN
+            PERFORM BA-LOOKUP
+            MOVE BA-ID TO IB-ID(IB-N)
+            MOVE BA-J TO BA-I
+        END-IF
+        ADD 1 TO BA-I
+    END-PERFORM
+    ADD 1 TO IB-SEQ
+    MOVE IB-SEQ TO NUM-VAL
+    PERFORM ED-NUM
+    MOVE SPACES TO IB-BAD
+    STRING "IB-BAD-" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE INTO IB-BAD
+    IF IB-N > 0
+        MOVE IB-ID(1) TO IB-LO
+        MOVE IB-ID(1) TO IB-HI
+        PERFORM VARYING BA-K FROM 2 BY 1 UNTIL BA-K > IB-N
+            IF IB-ID(BA-K) < IB-LO
+                MOVE IB-ID(BA-K) TO IB-LO
+            END-IF
+            IF IB-ID(BA-K) > IB-HI
+                MOVE IB-ID(BA-K) TO IB-HI
+            END-IF
+        END-PERFORM
+    END-IF
+    EVALUATE TRUE
+        WHEN IB-N = 0
+            CONTINUE
+        WHEN IB-HI - IB-LO < 2 * IB-N + 16
+            PERFORM EMIT-IB-GO-DEPENDING
+        WHEN OTHER
+            PERFORM EMIT-IB-EVALUATE
+    END-EVALUATE
+    *> fell through: not one of this function's label addresses
+    MOVE SPACES TO E-LINE
+    STRING IB-BAD DELIMITED BY SPACE "." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    MOVE '    DISPLAY "cobolc: computed goto to a bad label address" UPON SYSERR.'
+        TO E-LINE
+    PERFORM EMIT
+    MOVE "    MOVE 139 TO RETURN-CODE." TO E-LINE
+    PERFORM EMIT
+    MOVE "    STOP RUN." TO E-LINE
+    PERFORM EMIT.
+
+*> IF v in [lo, hi]: T32 = v - lo + 1, GO TO (one paragraph per slot,
+*> IB-BAD for gaps) DEPENDING ON T32. Out of range falls through.
+EMIT-IB-GO-DEPENDING.
+    MOVE IB-LO TO NUM-VAL
+    PERFORM ED-NUM
+    MOVE NUM-TXT TO IB-LO-TXT
+    MOVE IB-HI TO NUM-VAL
+    PERFORM ED-NUM
+    MOVE SPACES TO E-LINE
+    STRING "    IF " DELIMITED BY SIZE IB-OPX DELIMITED BY SPACE
+           " >= " DELIMITED BY SIZE IB-LO-TXT DELIMITED BY SPACE
+           " AND " DELIMITED BY SIZE IB-OPX DELIMITED BY SPACE
+           " <= " DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE INTO E-LINE
+    PERFORM EMIT
+    MOVE SPACES TO E-LINE
+    STRING "        COMPUTE T32 = " DELIMITED BY SIZE IB-OPX DELIMITED BY SPACE
+           " - " DELIMITED BY SIZE IB-LO-TXT DELIMITED BY SPACE
+           " + 1" DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    MOVE "        GO TO" TO E-LINE
+    PERFORM EMIT
+    PERFORM VARYING IB-V FROM IB-LO BY 1 UNTIL IB-V > IB-HI
+        MOVE IB-BAD TO PARA
+        PERFORM VARYING BA-K FROM 1 BY 1 UNTIL BA-K > IB-N
+            IF IB-ID(BA-K) = IB-V
+                MOVE IB-PARA(BA-K) TO PARA
+                EXIT PERFORM
+            END-IF
+        END-PERFORM
+        MOVE SPACES TO E-LINE
+        STRING "            " DELIMITED BY SIZE PARA DELIMITED BY SPACE
+               INTO E-LINE
+        PERFORM EMIT
+    END-PERFORM
+    MOVE "            DEPENDING ON T32" TO E-LINE
+    PERFORM EMIT
+    MOVE "    END-IF." TO E-LINE
+    PERFORM EMIT.
+
+EMIT-IB-EVALUATE.
+    MOVE SPACES TO E-LINE
+    STRING "    EVALUATE " DELIMITED BY SIZE IB-OPX DELIMITED BY SPACE
+           INTO E-LINE
+    PERFORM EMIT
+    PERFORM VARYING BA-K FROM 1 BY 1 UNTIL BA-K > IB-N
+        MOVE IB-ID(BA-K) TO NUM-VAL
+        PERFORM ED-NUM
+        MOVE SPACES TO E-LINE
+        STRING "        WHEN " DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+               " GO TO " DELIMITED BY SIZE IB-PARA(BA-K) DELIMITED BY SPACE
+               INTO E-LINE
+        PERFORM EMIT
+    END-PERFORM
+    MOVE SPACES TO E-LINE
+    STRING "        WHEN OTHER GO TO " DELIMITED BY SIZE
+           IB-BAD DELIMITED BY SPACE INTO E-LINE
+    PERFORM EMIT
+    MOVE "    END-EVALUATE." TO E-LINE
+    PERFORM EMIT.
 
 *> switch T v, label %default [      (cases follow on their own lines)
 DO-SWITCH.

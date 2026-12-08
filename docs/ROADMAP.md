@@ -32,7 +32,7 @@ benchmarks are only comparable on one machine, which is why milestone 12 records
 |---|---|---|---|---|
 | 11 | CI on GitHub Actions ✅ | — | `make test` green on every push; wasi tests nightly | the badge |
 | 12 | `make bench` ✅ | — | the table above is one command, recorded in `docs/BENCH.md` | — |
-| 13 | Computed goto (`indirectbr`, `blockaddress`) | — | `23_computed_goto` passes; Lua builds with `LUA_USE_JUMPTABLE 1` | `23_computed_goto` |
+| 13 | Computed goto (`indirectbr`, `blockaddress`) ✅ | — | `23_computed_goto` passes; Lua builds with `LUA_USE_JUMPTABLE 1` | `23_computed_goto` |
 | 14 | Memory beyond 4 MB | — | `24_bigmem` passes; `c2cob --mem=N` | `24_bigmem` |
 | 15 | stdin, byte-exact | — | `25_stdin` passes | `25_stdin` (+ `.in`) |
 | 16 | Files | 15 | `26_files` passes | `26_files` |
@@ -44,7 +44,7 @@ benchmarks are only comparable on one machine, which is why milestone 12 records
 | 22 | Capstone: DOOM | 14, 16, 18 | a Freedoom demo plays to the end in ASCII; exit 42 | `wasi/06_doom` |
 | 23 | Ouroboros²: cobolc compiles cobolc | 14, 18, 19 | the translator, via cobc's C, via cobolc, translates `03_fib` identically | `selfhost/` |
 
-Milestones 11 and 12 are done. Milestones 13–16 have pending tests already. The rest add theirs when they start (CLAUDE.md, rule 4).
+Milestones 11–13 are done. Milestones 13–16 have pending tests already. The rest add theirs when they start (CLAUDE.md, rule 4).
 
 ---
 
@@ -89,6 +89,18 @@ Plan:
 
 Also, while here: unsupported operands should `FATAL` with the roadmap item they belong to (CLAUDE.md, rule 5).
 This one said only "unsupported operand".
+
+**Done** (`23_computed_goto`). As built:
+- `blockaddress(@f, %bb)` is rewritten in the line text to `2130706432 + n` (0x7F000000, above any possible
+  data address and clear of function IDs). `n` comes from a (function, label) table filled on first sight from
+  either end, so no pass-1 work is needed.
+- `indirectbr` becomes **`GO TO p1 p2 ... DEPENDING ON T32`**, COBOL's own computed goto (1960), which GnuCOBOL
+  compiles to a C `switch`. Gaps and out-of-range values go to an `IB-BAD-n` paragraph that exits 139. A sparse
+  target set falls back to an `EVALUATE`.
+- **Lua's jump table works, and it's slower:** 12.2 s vs 9.9 s with the `switch`. clang tail-merges all 83
+  `goto *disptab[op]` sites into one block, and `reg2mem` demotes every value flowing through it to memory,
+  where each access costs a `CC-MEM` slice and a decimal conversion. So `04_lua` keeps `LUA_USE_JUMPTABLE 0`.
+  The lesson for milestone 18: in this compiler, **memory traffic from phi demotion is a cost worth measuring**.
 
 ## 14. Memory beyond 4 MB
 
