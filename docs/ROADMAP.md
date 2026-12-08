@@ -30,21 +30,21 @@ benchmarks are only comparable on one machine, which is why milestone 12 records
 
 | # | Milestone | Needs | Done when | Test |
 |---|---|---|---|---|
-| 11 | CI on GitHub Actions | — | `make test` green on every push; wasi tests nightly | the badge |
-| 12 | `make bench` | — | the table above is one command, recorded in `docs/BENCH.md` | — |
+| 11 | CI on GitHub Actions ✅ | — | `make test` green on every push; wasi tests nightly | the badge |
+| 12 | `make bench` ✅ | — | the table above is one command, recorded in `docs/BENCH.md` | — |
 | 13 | Computed goto (`indirectbr`, `blockaddress`) | — | `23_computed_goto` passes; Lua builds with `LUA_USE_JUMPTABLE 1` | `23_computed_goto` |
 | 14 | Memory beyond 4 MB | — | `24_bigmem` passes; `c2cob --mem=N` | `24_bigmem` |
 | 15 | stdin, byte-exact | — | `25_stdin` passes | `25_stdin` (+ `.in`) |
 | 16 | Files | 15 | `26_files` passes | `26_files` |
-| 17 | Speed I: bitwise ops without `MOD 2` | 12 | FNV loop ≤ 1.5 s, `08_bits` still exact | bench |
-| 18 | Speed II: arithmetic and calls | 12, 17 | `fib(25)` ≤ 0.3 s, Lua script ≤ 5 s | bench |
+| 17 | Speed I: bitwise ops without `MOD 2` | 12 | `fnv` ≤ 1.0 s (from 6.6), `08_bits` still exact | bench |
+| 18 | Speed II: arithmetic and calls | 12, 17 | `fib` ≤ 0.25 s (from 0.68), Lua ≤ 4 s (from 9.7) | bench |
 | 19 | Csmith differential fuzzing | 11 | 1,000 consecutive seeds agree with native | regression tests per bug |
 | 20 | The Lua test suite | 13, 15, 16, 18 | a chosen subset of `lua-5.4.7-tests` passes | `wasi/05_lua_suite` |
 | 21 | COBOL ⇄ C interop | — | C calls a COBOL money routine; COBOL calls C's `qsort` | `27_interop` |
 | 22 | Capstone: DOOM | 14, 16, 18 | a Freedoom demo plays to the end in ASCII; exit 42 | `wasi/06_doom` |
 | 23 | Ouroboros²: cobolc compiles cobolc | 14, 18, 19 | the translator, via cobc's C, via cobolc, translates `03_fib` identically | `selfhost/` |
 
-Milestones 13–16 have pending tests already. The rest add theirs when they start (CLAUDE.md, rule 4).
+Milestones 11 and 12 are done. Milestones 13–16 have pending tests already. The rest add theirs when they start (CLAUDE.md, rule 4).
 
 ---
 
@@ -58,6 +58,10 @@ both in the workflow. If GCC runs out of memory on the Lua build, that is the `C
 
 **Done when:** a green badge in the README, and a PR that breaks `08_bits` goes red.
 
+**Done** (`.github/workflows/test.yml`). One surprise: `actions/checkout` can't fetch SHA-256 repositories,
+so the workflow checks out with plain `git init --object-format=sha256` + `fetch`. A commit message containing
+`[wasi]` also runs the real-libc suite.
+
 ## 12. `make bench`
 
 Measure first, then optimize (DESIGN.md §9 has said so all along). `bench/*.c` holds the programs above, plus
@@ -66,8 +70,9 @@ table of best-of-3 times and ratios, with the machine (`nproc`, CPU model) in th
 is a row too, because the toolchain's speed is a feature. Results are appended to `docs/BENCH.md` by hand
 when a milestone lands, so the history of speedups is in the repo.
 
-Profiling recipe for the next milestones (documented in BENCH.md): `COBOLC_CFLAGS='-O0 -pg'`, then `gprof`;
-the hot spots will be in libcob (`cob_decimal_*`, `cob_mod`) and in our runtime programs.
+**Done.** `make bench` / `make bench-lua`; baseline and the profiling recipe are in `docs/BENCH.md`.
+gprof turned out to be useless (the time is in libcob and GMP, shared libraries it can't see); callgrind
+works. First profile: the cost is converting between `COMP-3` fields and GMP numbers, not the arithmetic.
 
 ## 13. Computed goto: `indirectbr` and `blockaddress`
 
@@ -141,7 +146,7 @@ Also: `shl`/`lshr`/`ashr` by a *constant* use a literal power of two instead of 
 `and x, 2^k-1` becomes `MOD`, and `ctpop`/`bswap` get the same treatment. `08_bits` and `09_overflow` must
 stay exact. Add a differential bitwise test (random operands, hash, native `.out`) like `18_float_exact` before changing anything.
 
-**Target:** FNV loop ≤ 1.5 s (from 10.7 s).
+**Target:** `fnv` ≤ 1.0 s (from 6.6 s in `docs/BENCH.md`'s baseline).
 
 ## 18. Speed II: arithmetic and calls
 
@@ -157,7 +162,7 @@ Profile first (milestone 12's recipe). Candidates, cheapest first:
   Measure what libcob does per `CALL` of a `RECURSIVE` program before deciding anything.
 - **`cobc -O`** for small programs (with `-O0` kept for Lua-sized ones, which made GCC run out of memory).
 
-**Targets:** `fib(25)` ≤ 0.3 s; the Lua script ≤ 5 s. Correctness first: every change runs the full suite,
+**Targets:** `fib` ≤ 0.25 s (from 0.68 s); Lua ≤ 4 s (from 9.7 s), on the BENCH.md baseline machine. Correctness first: every change runs the full suite,
 and `18_float_exact` must stay bit-exact.
 
 ## 19. Csmith differential fuzzing

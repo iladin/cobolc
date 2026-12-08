@@ -1,5 +1,7 @@
 # COBOLC
 
+[![test](https://github.com/iladin/cobolc/actions/workflows/test.yml/badge.svg)](https://github.com/iladin/cobolc/actions/workflows/test.yml)
+
 **A C compiler that targets COBOL. Written in COBOL.**
 
 ```
@@ -86,7 +88,9 @@ Declare what you use: `int printf(const char *, ...);`.
 
 ## Performance
 
-`fib(25)`: **0.58 s** via COBOL, 0.002 s native. About 300× slower, which is honestly better than expected.
+`fib(25)`: **0.68 s** via COBOL, 0.002 s native. About 300× slower, which is honestly better than expected.
+One `xor` costs ten times the rest of a loop, because COBOL has no bitwise operators. `make bench` and
+[docs/BENCH.md](docs/BENCH.md) have the numbers.
 
 ## Why
 

@@ -37,6 +37,7 @@ make test-wasi  # tests/wasi: programs using #include <stdio.h> and the real lib
                 # (a test anywhere can opt in with a first line of: // c2cob: --wasi)
 bin/c2cob -k foo.c -o foo    # compile one file, keep foo.ll + foo.cob for inspection
 make ouroboros T=tests/03_fib.c   # show the C that cobc generates from our COBOL
+make bench      # timings vs native (bench/*.c); make bench-lua adds Lua. History: docs/BENCH.md
 ```
 
 Toolchain: GnuCOBOL **3.x** (`cobc`), clang + `opt` (LLVM 18 tested). Ubuntu: `apt install gnucobol3 clang llvm`.
@@ -58,6 +59,7 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
 | `tests/`, `tests/pending/` | Passing tests, and future milestones. |
 | `docs/DESIGN.md` | How C semantics are mapped onto COBOL. Read it before changing lowering. |
 | `docs/ROADMAP.md` | Phase 2 milestones (11–23), in dependency order, with a plan and a measurable "done when" for each. |
+| `docs/BENCH.md` | Benchmark history, and how to profile (callgrind, not gprof). |
 | `docs/HISTORY.md` | Phase 1 (milestones 1–10): how each was built and what it taught. |
 | `docs/LLVM-IR-PRIMER.md` | Just enough LLVM IR and C-toolchain background to work on this. |
 
@@ -145,6 +147,9 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
   only initializer buffers are 32 KB (taken from `LN` via `TOK-POS`/`TOK-LEN`).
 - An `EVALUATE` whose only branch is `WHEN OTHER` is a syntax error in GnuCOBOL. The dispatcher
   always emits `WHEN 0` (NULL) for this reason. (Every test broke the moment that went missing.)
+- **Profile with callgrind, not gprof:** the time is in libcob and GMP (shared libraries). The cost of a `COMPUTE` is
+  converting `COMP-3` fields to and from GMP numbers, not the arithmetic itself.
+- **`actions/checkout` can't fetch SHA-256 repos** (this is one). CI checks out with plain git.
 - `byval` means the callee owns a copy. Pass the original pointer and a callee that writes to its param
   corrupts the caller. (`14_structs_edge` checks this.)
 

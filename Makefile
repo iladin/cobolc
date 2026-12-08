@@ -58,4 +58,13 @@ test-wasi: all build/wasi/libc.bc
 pending: all
 	@tests/run.sh tests/pending
 
-.PHONY: all test clean ouroboros pending wasi-libc test-wasi
+
+
+# Wall-clock benchmarks vs native (docs/BENCH.md has the history).
+#   make bench           quick set, ~30 s
+#   make bench-lua       plus Lua on COBOL: build and run (minutes)
+bench: all
+	@bench/run.sh
+
+bench-lua: all build/wasi/libc.bc
+	@bench/run.sh --lua
