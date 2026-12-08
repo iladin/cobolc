@@ -114,3 +114,51 @@ does natively: `MOVE` between same-sized binary or alphanumeric items (`memcpy`)
 DOOM's numbers are from `tools/web/doom-verify.mjs` (node 22): frames after `doom_init`, which itself draws ~41 cheap ones
 (title screens, the wipe). The frame 60 hash stayed `9d926b6d9c032a99`, the native one. What's left on top:
 `cob_move` between 4- and 8-byte binaries (24%), on every load and store.
+
+## 2026-12-08: byte moves and native arithmetic
+
+Same machine. After the decimal-free hot paths, DOOM's profile was `cob_move` (22%: every i32 load went `T32` → `V(n)`,
+a move between binary items of different sizes, which GnuCOBOL does with its general conversion routine) and GMP
+divisions: `R_DrawSpan`'s `>> 4` and `>> 26` cost three each, per pixel. So the generated code stopped asking GnuCOBOL
+to compute (DESIGN.md §3 has the forms, `tests/40_native_alu.c` checks them against `gcc -m32`):
+
+- **Byte moves.** Each slot has a byte view `VX(n)`. Loads, stores, `zext`, `trunc`, byte shifts, byte masks
+  (`x & 255`) and constants (`X"..."`) are `memcpy`; sign-extension is a one-byte compare and a `memset`.
+- **Native arithmetic.** GnuCOBOL compiles `SET` of an `INDEX` item, `ADD`/`SUBTRACT` of an int to a field, and
+  reference-modification offsets to plain C. Adds, subtracts and address arithmetic go through `CC-XI`;
+  multiplication by a constant doubles and adds; shifts, divisions, remainders, rotates and general multiplication
+  write each result byte with `MOVE CC-ID(<C expression> + 1:1)`. i64 add/sub work in 32-bit halves, i64 mul on 16-bit
+  limbs.
+- **norecurse functions** (LLVM's attribute) keep their slots in `WORKING-STORAGE`: no allocation per call.
+
+| | before | after | |
+|---|---|---|---|
+| fib | 0.124 s | **0.037 s** | 3.4× |
+| arith | 0.050 s | **0.021 s** | 2.4× |
+| fnv | 0.046 s | **0.021 s** | 2.2× |
+| harmonic | 0.436 s | 0.431 s | unchanged: softfloat's own arithmetic is still `COMP-3` |
+| lua (wasi/04_lua) | 1.198 s | **0.154 s** | 7.8× |
+| lua build (c2cob, all stages) | 101.4 s | 81.1 s | |
+| DOOM in WebAssembly, `doom_init` | 8.6 s | **0.9 s** | 9.5× |
+| DOOM in WebAssembly, demo frames | 1.81 fps | **36-44 fps** | ~22× (three runs) |
+| DOOM's COBOL / its C (cobc's) | 279,790 / 2,524,115 lines | 341,775 / 1,818,287 lines | more COBOL, less C |
+
+DOOM, step by step (`node --cpu-prof` of `tools/web/doom-verify.mjs` after each; frame 60 hashed `9d926b6d9c032a99` every
+time):
+
+| step | `doom_init` | frames |
+|---|---|---|
+| decimal-free hot paths (above) | 8.8 s | 2.1 fps |
+| byte moves for loads, stores, casts, constants | 3.9 s | 3.2 fps |
+| native add/sub, address arithmetic, constant multiplies and shifts | 2.4 s | 21.8 fps |
+| division, variable shifts, rotates, `mul` of two variables | 1.1 s | 28.9 fps |
+| byte masks, byte shifts straight into slots, `norecurse` slots in WORKING-STORAGE | 1.0 s | ~29 fps |
+| i64 add/sub/mul (the verify hash: FNV-1a 64 over 64,000 pixels) | 0.9 s | 36-44 fps |
+
+The jump at the third step is `R_DrawSpan`: its `position >> 4` and `>> 26` per pixel were three GMP divisions each.
+What's left on top: `cmap_to_fb` (palette to RGBA, three variable shifts and two `CBL_OR`s per pixel) is a third of a
+frame, and `LOCAL-STORAGE` allocation for the functions that may recurse is ~8%.
+
+The translator gains too, where it runs as generated COBOL: stage 2 (`make stage2`, cobolc compiled by cobolc)
+translates `18_float_exact` in 8 s instead of 72, `20_varargs_mixed` in 6 s instead of 64, and the whole `make stage2`
+takes under two minutes.

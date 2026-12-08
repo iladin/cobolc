@@ -81,9 +81,14 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
   Globals start at 1024 and grow up, `malloc` bumps up from `CC-BRK`, and the stack grows down
   from the top (the stack is the top quarter, at most 1 MB). Access goes through reference modification, `CC-MEM(addr + 1:len)`, which is 1-based, hence the `+ 1`.
 - **Values:** each SSA value is `V(n)` in the function's LOCAL-STORAGE, kept in **canonical signed form** for its
-  LLVM type. `V` is `BINARY-DOUBLE` unless the function touches an integer wider than 64 bits (`FN-WIDE`), then
-  `PIC S9(38) COMP-3`. i8/i16/i32 `add/sub/mul/shl` compute into `T64` and wrap by taking its low bytes; `nsw` ops
-  don't wrap; everything else goes through `TBIG` (`COMP-3`) and `FUNCTION MOD(TBIG + 2**(w-1), 2**w) - 2**(w-1)`.
+  LLVM type. `V` is `BINARY-DOUBLE` (with a byte view `VX(n)`) unless the function touches an integer wider than 64
+  bits (`FN-WIDE`), then `PIC S9(38) COMP-3`. Narrow functions use byte moves and native C (next bullet); the general
+  form is `TBIG` (`COMP-3`) and `FUNCTION MOD(TBIG + 2**(w-1), 2**w) - 2**(w-1)`.
+- **Native arithmetic (DESIGN.md §3):** loads/stores/casts move bytes and sign-fill; add/sub/GEP use `SET CC-XI` (an
+  `INDEX`: a C int) and `ADD CC-XI TO V(n)` (C `+=`); `mul` by a constant doubles and adds; shifts, `div`, `rem` and
+  general `mul` write each result byte with `MOVE CC-ID(<C expression> + 1:1)`, because a reference modification's
+  offset is the one place GnuCOBOL evaluates `*` and `/` in C. FN-WIDE can turn "Y" mid-function, so these are emitted
+  as `!N` lines next to `!W` (general) lines, and END-FUNCTION keeps one set (`NARROW-START/ELSE/END`).
 - **Functions:** one `RECURSIVE` program per C function, `PROGRAM-ID. CFN-nnnn AS "c_<name>"`.
   Args arrive in `CC-ARG(i)` and the result goes in `CC-RET`. The frame saves `CC-SP` on entry and restores it on `ret`.
   Linking uses `-fstatic-call`, so `CALL "c_fib"` is a direct C call.
@@ -170,10 +175,13 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
 - **GnuCOBOL 3.1 does every `COMPUTE`, `ADD ... GIVING`, `MULTIPLY` and `DIVIDE` in GMP decimals**, even on
   `BINARY-DOUBLE` (no flag changes that: not `-O`, not `-fnotrunc`), and a decimal division trims trailing zeros one digit
   at a time. Binary fields only make it cheaper (`set_llint`, not packed-decimal conversion). Native: `MOVE` between
-  same-sized binary or alphanumeric items (`memcpy`), comparisons, `ADD`/`SUBTRACT` *literal* TO/FROM a field. So the hot
-  paths avoid arithmetic: byte shifts (`EMIT-BYTE-SHIFT`), `zext`/`trunc` as byte moves, unsigned compares as sign tests,
-  `CC-P2(n + 1)` for variable shifts, and allocas laid out at compile time (`CC-SP` 16-byte aligned at every call). Any
-  `FUNCTION` call (`MOD`, `INTEGER`) is a GMP division. docs/BENCH.md has the profile.
+  same-sized binary or alphanumeric items (`memcpy`), comparisons, `SET` of an `INDEX` item, `ADD`/`SUBTRACT` of
+  anything that fits an int TO/FROM a binary field, subscripts by literals or `INDEX` items, and reference-modification
+  offsets (any `+ - * /`). **Not** native: `MOVE` between binaries of different sizes or of a literal into one
+  (`cob_move`: 22% of DOOM until byte moves; `MOVE ZERO` is a store, `MOVE CC-ONE` a memcpy), and a subscript that is an
+  expression (`P2(n + 1)` is `cob_intr_binop`). Any `FUNCTION` call (`MOD`, `INTEGER`) is a GMP division. A literal in
+  a reference modification must fit in 31 bits (cobc rejects 2147483648), hence `CC-P2(33)` for 2^32. docs/BENCH.md has
+  the profiles.
 - **This repo is SHA-256:** `actions/checkout` needs `@v6` (6.0.3+) or `@v7`; older versions init a SHA-1 repo and fail
   with "mismatched algorithms". A test in `tests/` that
   uses `--wasi` needs wasi-libc, so CI's `make test` job builds it (cached).
@@ -211,7 +219,7 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
   and paragraph names over 56 the same way (`MAKE-PARA`): `SYM-NAME` holds 128 and COBOL words stop at 63. Cut
   instead, they collided *silently* (`38_many_labels`).
 - **Tokens are 8 KB and 64 per line; anything longer FATALs** (an `indirectbr` reads its list from `LN` by `TOK-POS`).
-  cobc's C has one `goto *` target per `PERFORM` return point: 9,873 bytes of targets in the translator itself.
+  cobc's C has one `goto *` target per `PERFORM` return point: over 1,024 of them in the translator itself (limit 8,192).
 - **Cross-compiling libcob:** configure can't run test programs, so it *assumed* `long` is 64-bit and left
   `#define COB_LI_IS_LL $COB_LI_IS_LL` in `config.h` (defined, so `#ifdef` is true). On wasm32 every decimal → 64-bit
   binary move then kept 32 bits. `build-libcob-bc.sh` fixes it and fails on any leftover `$placeholder`.
@@ -233,6 +241,12 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
   The only hand-written facts are in `web/content/content.json`, and each names its source.
 - `byval` means the callee owns a copy. Pass the original pointer and a callee that writes to its param
   corrupts the caller. (`14_structs_edge` checks this.)
+- **A PIC X(n) flag truncates a longer value silently:** `MOVE "MUL64" TO NA-KIND` with NA-KIND `PIC X(4)` stores
+  "MUL6", no `WHEN` matched, and every i64 `mul` vanished from the output. Emitter dispatch ends in `WHEN OTHER FATAL`.
+- `CALLEE` has no `@`: `llvm.fshl.i32`'s l/r is `CALLEE(9:1)`. It was `(10:1)`, a ".", so every `fshr` (a variable
+  rotate right) was computed as `fshl` until `40_native_alu` compared rotates with gcc.
+- **CC-SP is 16-byte aligned between any two instructions** (prologue allocas, dynamic allocas, byval copies and the
+  varargs buffer all round to 16), so nothing re-aligns it at run time.
 
 ## Style
 

@@ -79,9 +79,36 @@ operation decides, so:
 | `sext` | no-op (already canonical), except from i1: 1 becomes -1 |
 | `trunc` | wrap to the target width |
 
-`TBIG` is `PIC S9(38) COMP-3`: 38 decimal digits, enough for an i64 × i64 (or `i64 << 63`) before
+That table is the general form, and what a function with wide (`COMP-3`) slots still gets. Narrow functions get
+the native forms below. `TBIG` is `PIC S9(38) COMP-3`: 38 decimal digits, enough for an i64 × i64 (or `i64 << 63`) before
 wrapping. GnuCOBOL does intermediate arithmetic with arbitrary precision (GMP), so none of this
 overflows. COBOL's decimal heritage turns out to be very good at being wrong in exactly C's way on purpose.
+
+**Native forms (narrow functions).** GnuCOBOL 3.1 sends every `COMPUTE` through GMP decimals, even on
+`BINARY-DOUBLE`. Four things it compiles to plain C, measured in its output: a `MOVE` between alphanumeric items (or
+same-sized binaries) is `memcpy`; `SET` of an `INDEX` item is an `int` assignment, so it wraps mod 2^32; `ADD`/`SUBTRACT`
+of something that fits an `int` (a literal, an `INDEX` item) to a binary item is `+=`; and a reference modification's
+offset is C arithmetic, `*` and `/` included. So each slot `V(n)` has a byte view `VX(n)`, and:
+
+| IR | COBOL |
+|---|---|
+| `load i32` | the 4 bytes into `VX(n)(1:4)`, then sign-fill bytes 5-8 from byte 4 (`IF VX(n)(4:1) >= X"80"`, a C compare) |
+| `store`, `zext`, `trunc`, constants | byte `MOVE`s; a constant is an `X"..."` literal |
+| `add/sub` (i8-i32), `getelementptr` | `MOVE a TO V(d)`, `SET CC-XI TO b`, `ADD CC-XI TO V(d)`, then sign-fill to the width |
+| `mul` by a constant, `shl` | doubling and adding: `SET CC-XI TO V(d)`, `ADD CC-XI TO V(d)` (which is `2·d mod 2^32`) |
+| `lshr`, `ashr`, `udiv`, `sdiv`, `urem`, `srem`, `mul` | the result's bytes, one `MOVE` each, read back from `CC-ID` |
+
+`CC-ID` (in the ABI) is the 256 bytes 0..255, so `MOVE CC-ID(e + 1:1) TO VX(d)(j:1)` stores the value of the C
+expression `e` as a byte, if it is in 0..255. Byte j of any nonnegative quantity Q is `Q / 2^8j - Q / 2^(8j+8) * 256`,
+so a quotient, a remainder or a product's low 32 bits (split so that nothing passes 2^63) is a few such `MOVE`s.
+Signed results are made nonnegative first (`+ 2^31`) and the bias taken off after. i64 `add`/`sub` work in 32-bit
+halves (the carry is part of the high half's expression), i64 `mul` on 16-bit limbs with the carries stored a byte at a
+time, and i64 `sdiv` checks at run time that its operands are under 2^62, divides magnitudes, and jumps to the general
+`COMPUTE` otherwise. `tests/40_native_alu.c` checks all of it against `gcc -m32`.
+
+A function only learns that it is wide (an `i128` further down) after its earlier instructions are emitted, so each
+narrow instruction is emitted twice, tagged: `!N` lines (byte views, native forms) and `!W` lines (the general form).
+`END-FUNCTION` keeps the set that matches the slots it declares.
 
 **Bitwise ops** have no COBOL equivalent. Options considered:
 GnuCOBOL's `CBL_AND`/`CBL_OR`/`CBL_XOR` (which work on byte buffers, not numbers), or arithmetic. We chose
@@ -202,6 +229,9 @@ The short list: floats
 are out of scope forever. Probably.
 
 ## 9. Performance
+
+*(This section is the phase 1 view; docs/BENCH.md has what was done since: binary slots, then byte moves and the native
+forms in §3, which took DOOM in the browser from under one frame a second to twenty.)*
 
 There's no performance to speak of. Each `i32` add is a GMP-backed decimal computation and a modulus. Each `&` is
 a loop of up to 32 divisions. Measured: `fib(25)` takes 0.58 s through COBOL vs 0.002 s native (~300×). Optimizing it would be a valid project

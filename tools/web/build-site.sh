@@ -96,12 +96,15 @@ if [[ -f "$WEB/doom.wasm" ]]; then
     gzip -9 -c "$WEB/doom.wasm" > "$OUT/wasm/doom.wasm.gz"
     gzip -9 -c build/freedoom/freedoom1.wad > "$OUT/wasm/freedoom1.wad.gz"
     cp build/freedoom/COPYING-freedoom.txt "$OUT/wasm/"
+    # the page's startup time and frame rate: measured here, on this machine
+    echo "site: timing DOOM (tools/web/doom-verify.mjs)"
+    node tools/web/doom-verify.mjs "$WEB/doom.wasm" build/freedoom/freedoom1.wad > "$W/doom-verify.txt" 2>&1 || true
 fi
 
 echo "site: site.json"
 git log --reverse --format='%h%x09%ct%x09%s' > "$W/gitlog.tsv"
 python3 - "$OUT" "$W" "$EXJSON" "$OURO_JSON" "$TRANSLATOR_LINES" "$RUNTIME_LINES" "$HELLO_OUT" <<'PY'
-import json, os, subprocess, sys, datetime
+import json, os, re, subprocess, sys, datetime
 out, w, ex, ouro, tl, rl, hello = sys.argv[1:8]
 n = lambda p: sum(1 for _ in open(p, errors="replace"))
 size = lambda p: os.path.getsize(p) if os.path.exists(p) else 0
@@ -124,6 +127,13 @@ if os.path.exists(f"{web}/doom.cob"):
                         for n in ("FixedMul", "R_DrawColumn", "R_DrawSpan") if os.path.exists(f"{out}/data/doom/{n}.cob")]
     doom["wasm_gz_mb"] = f'{doom["wasm_gz_bytes"] / 1048576:.0f}'
     doom["wad_gz_mb"] = f'{doom["wad_gz_bytes"] / 1048576:.0f}'
+    vt = os.path.join(w, "doom-verify.txt")
+    m = re.search(r"init ([\d.]+) s \((\d+) frames\); then (\d+) frames in ([\d.]+) s = ([\d.]+) fps", open(vt).read()) if os.path.exists(vt) else None
+    if m:
+        doom["init_s"] = f"{float(m.group(1)):.1f}"
+        doom["fps"] = f"{float(m.group(5)):.0f}"
+        cpu = next((l.split(":", 1)[1] for l in open("/proc/cpuinfo") if l.startswith("model name")), "a server core")
+        doom["cpu"] = " ".join(re.sub(r"\((R|TM)\)|CPU|Processor", "", cpu).split())
 gitlog = []
 for line in open(os.path.join(w, "gitlog.tsv")):
     h, t, s = line.rstrip("\n").split("\t", 2)

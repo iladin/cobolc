@@ -17,9 +17,11 @@
 *>
 *> Value model: every SSA value lives in V(n), a BINARY-DOUBLE in the
 *> function's LOCAL-STORAGE, held in CANONICAL SIGNED form for its LLVM
-*> type (i32 -1 is -1, never 4294967295). i1 is 0/1. Every arithmetic
-*> result is wrapped back into range with FUNCTION MOD. Unsigned ops
-*> reinterpret on the fly with MOD 2**w.
+*> type (i32 -1 is -1, never 4294967295). i1 is 0/1. The general form of
+*> an operation computes exactly and wraps back into range with FUNCTION
+*> MOD; the narrow forms (EMIT-NATIVE-ARITH) move bytes and smuggle C
+*> arithmetic through SET, ADD and reference modification instead,
+*> because GnuCOBOL sends every COMPUTE through GMP.
 *>
 *> See docs/DESIGN.md for the full story and docs/ROADMAP.md for the
 *> list of things that make this program say FATAL.
@@ -131,6 +133,89 @@ WORKING-STORAGE SECTION.
 01 INIT-CHUNK            BINARY-LONG VALUE 0.
 01 E-LINE                PIC X(256).
 01 EMIT-TO               PIC X VALUE "B".
+*> narrow/wide variants (EMIT, END-FUNCTION): " " both, "N" or "W" one
+01 EMIT-TAG              PIC X VALUE SPACE.
+01 EM-SAVE               PIC X(256).
+*> byte-level code (NARROW-*, LIT-HEX, EMIT-SIGN-FILL)
+01 NV-ON                 PIC X VALUE "N".
+01 NV-WANT               PIC X VALUE "N".
+01 NV-DEPTH              BINARY-LONG VALUE 0.
+01 VXD                   PIC X(64).
+01 VXS                   PIC X(64).
+01 SF-VX                 PIC X(64).
+01 SF-NB                 BINARY-LONG.
+01 SF-TXT                PIC X(4).
+01 SF-REST-TXT           PIC X(4).
+01 LH-SRC                PIC X(64).
+01 LH-NB                 BINARY-LONG.
+01 LH-TXT                PIC X(24).
+01 LH-V                  PIC S9(20) COMP-3.
+01 LH-Q                  PIC S9(20) COMP-3.
+01 LH-R                  BINARY-LONG.
+01 LH-H                  BINARY-LONG.
+01 LH-L                  BINARY-LONG.
+01 LH-I                  BINARY-LONG.
+01 LH-P                  BINARY-LONG.
+01 HEXD                  PIC X(16) VALUE "0123456789ABCDEF".
+01 MS-SRC                PIC X(64).
+01 MS-DST                PIC X(64).
+01 MS-TXT                PIC X(160).
+01 MS-LIT                PIC X.
+01 MS-NARROW             PIC X VALUE "N".
+01 SEL-COND              PIC X(240).
+*> native arithmetic (NATIVE-PLAN, EMIT-NATIVE-ARITH, EMIT-MUL-CONST)
+01 NA-A                  PIC X(64).
+01 NA-B                  PIC X(64).
+01 NA-T                  PIC X(64).
+01 NA-ALIT               PIC X.
+01 NA-BLIT               PIC X.
+01 NA-KIND               PIC X(8).
+01 NA-C                  BINARY-DOUBLE SIGNED.
+01 NA-K                  BINARY-LONG.
+01 NA-NB                 BINARY-LONG.
+01 FS-K                  BINARY-LONG.
+01 BM-SRC                PIC X(64).
+01 BM-HEX                PIC X(16).
+01 BM-I                  BINARY-LONG.
+01 BM-J                  BINARY-LONG.
+01 MC-X                  PIC X(64).
+01 MC-ACC                PIC X(64).
+01 MC-C                  BINARY-DOUBLE SIGNED.
+01 MC-Q                  BINARY-DOUBLE SIGNED.
+01 MC-Q2                 BINARY-DOUBLE SIGNED.
+01 MC-BITS.
+   05 MC-BIT             BINARY-LONG OCCURS 64.
+01 MC-NBITS              BINARY-LONG.
+01 MC-I                  BINARY-LONG.
+01 SR-E                  BINARY-LONG.
+01 SR-J                  BINARY-LONG.
+01 SR-D1                 PIC X(48).
+01 SR-D2                 PIC X(48).
+01 SR-EXPR               PIC X(160).
+01 GN-OK                 PIC X.
+01 GN-BASE               PIC X(64).
+01 GN-K                  BINARY-DOUBLE SIGNED.
+01 GN-N                  BINARY-LONG.
+01 GN-TERMS.
+   05 GN-TERM OCCURS 16.
+      10 GN-IDX          PIC X(64).
+      10 GN-SZ           BINARY-DOUBLE SIGNED.
+01 GN-I                  BINARY-LONG.
+01 ZX-SRC                PIC X(64).
+01 ZX-NB                 BINARY-LONG.
+01 ZX-DST                PIC X(8).
+01 CB-Q                  PIC X(200).
+01 CB-NB                 BINARY-LONG.
+01 CB-DST                PIC X(64).
+01 CB-J                  BINARY-LONG.
+01 CB-OFF                BINARY-LONG VALUE 0.
+01 CB-E                  BINARY-LONG.
+01 CB-D1                 PIC X(40).
+01 CB-D2                 PIC X(40).
+01 NA-CHK                PIC X(240).
+01 NA-SEQ-TXT            PIC X(12).
+01 NA-X1                 PIC X(64).
+01 NA-X2                 PIC X(64).
 
 *> ----------------------------------------------------- function state
 01 IN-FUNC               PIC X VALUE "N".
@@ -161,6 +246,12 @@ WORKING-STORAGE SECTION.
       10 FN-T-DEF        PIC X.
       10 FN-T-ALIAS      BINARY-LONG.
 01 FN-T-N                BINARY-LONG VALUE 0.
+*> attribute groups that say norecurse ("attributes #N = { ... }", pass 1)
+01 AT-TABLE.
+   05 AT-NOREC           PIC X OCCURS 8192 VALUE "N".
+01 AT-N                  BINARY-LONG.
+01 AT-CNT                BINARY-LONG.
+01 FN-NOREC              PIC X VALUE "N".
 01 FN-T-IDX              BINARY-LONG.
 01 FF-I                  BINARY-LONG.
 01 FN-ID-BASE            BINARY-DOUBLE SIGNED VALUE 1879048192.
@@ -382,7 +473,7 @@ WORKING-STORAGE SECTION.
 *> Registered on first sight, from either end (the constant or the
 *> indirectbr that lists it), so the order they appear in doesn't matter.
 01 BA-TABLE.
-   05 BA-KEY             PIC X(256) OCCURS 1024.
+   05 BA-KEY             PIC X(256) OCCURS 8192.
 01 BA-N                  BINARY-LONG VALUE 0.
 01 BA-FN                 PIC X(128).
 01 BA-LBL                PIC X(128).
@@ -405,7 +496,7 @@ WORKING-STORAGE SECTION.
 01 IB-LO-TXT             PIC X(40).
 01 IB-BAD                PIC X(40).
 01 IB-TARGETS.
-   05 IB-TGT OCCURS 1024.
+   05 IB-TGT OCCURS 8192.
       10 IB-ID           BINARY-DOUBLE SIGNED.
       10 IB-PARA         PIC X(80).
 01 CX-V1                 PIC S9(38) COMP-3.
@@ -691,6 +782,8 @@ SCAN-FUNCTIONS.
                     WHEN LN(1:7) = "define " OR LN(1:8) = "declare "
                         PERFORM TOKENIZE
                         PERFORM REGISTER-FUNCTION
+                    WHEN LN(1:12) = "attributes #"
+                        PERFORM REGISTER-ATTRIBUTES
                     WHEN LN(1:1) = "%" OR LN(1:1) = "@"
                         PERFORM NORMALIZE-CONST-GEP
                         PERFORM TOKENIZE
@@ -705,6 +798,23 @@ SCAN-FUNCTIONS.
                 END-EVALUATE
         END-READ
     END-PERFORM.
+
+*> "attributes #N = { ... norecurse ... }": remember N. A function that
+*> LLVM proved never re-entered keeps its slots in WORKING-STORAGE, which
+*> is static, instead of LOCAL-STORAGE, which GnuCOBOL allocates (and
+*> zeroes, and frees) on every call (END-FUNCTION).
+REGISTER-ATTRIBUTES.
+    MOVE 0 TO AT-N
+    MOVE 13 TO K
+    PERFORM UNTIL K > LN-LEN OR LN(K:1) NOT NUMERIC
+        COMPUTE AT-N = AT-N * 10 + FUNCTION NUMVAL(LN(K:1))
+        ADD 1 TO K
+    END-PERFORM
+    MOVE 0 TO AT-CNT
+    INSPECT LN(1:LN-LEN) TALLYING AT-CNT FOR ALL " norecurse "
+    IF AT-CNT > 0 AND AT-N < 8192
+        MOVE "Y" TO AT-NOREC(AT-N + 1)
+    END-IF.
 
 REGISTER-FUNCTION.
     PERFORM VARYING K FROM 1 BY 1 UNTIL K > TOK-N
@@ -1236,6 +1346,20 @@ START-FUNCTION.
     END-IF
     ADD 1 TO FN-COUNT
     MOVE "N" TO FN-WIDE
+    MOVE "N" TO FN-NOREC
+    PERFORM VARYING K2 FROM 1 BY 1 UNTIL K2 > TOK-N
+        IF TOK(K2)(1:1) = "#" AND TOK(K2)(2:1) IS NUMERIC
+            MOVE 0 TO AT-N
+            MOVE 2 TO K
+            PERFORM UNTIL K > 12 OR TOK(K2)(K:1) NOT NUMERIC
+                COMPUTE AT-N = AT-N * 10 + FUNCTION NUMVAL(TOK(K2)(K:1))
+                ADD 1 TO K
+            END-PERFORM
+            IF AT-N < 8192
+                MOVE AT-NOREC(AT-N + 1) TO FN-NOREC
+            END-IF
+        END-IF
+    END-PERFORM
     MOVE 0 TO SJ-N
     MOVE SYM-GN TO SYM-N
     MOVE 0 TO V-COUNT BODY-N
@@ -1300,8 +1424,10 @@ END-FUNCTION.
     PERFORM WRITE-OUT
     MOVE 'COPY "cobolc-abi.cpy".' TO E-LINE
     PERFORM WRITE-OUT
-    MOVE "LOCAL-STORAGE SECTION." TO E-LINE
-    PERFORM WRITE-OUT
+    IF FN-NOREC = "N"
+        MOVE "LOCAL-STORAGE SECTION." TO E-LINE
+        PERFORM WRITE-OUT
+    END-IF
     MOVE "01 LS-FRAME." TO E-LINE
     PERFORM WRITE-OUT
     MOVE "   05 FRAME-SP USAGE BINARY-DOUBLE SIGNED." TO E-LINE
@@ -1316,9 +1442,14 @@ END-FUNCTION.
                NUM-TXT DELIMITED BY SPACE
                "." DELIMITED BY SIZE INTO E-LINE
     ELSE
-        STRING "   05 V USAGE BINARY-DOUBLE SIGNED OCCURS " DELIMITED BY SIZE
+        *> VX(n) is V(n)'s eight bytes, for the narrow code (NARROW-*)
+        STRING "   05 V-E OCCURS " DELIMITED BY SIZE
                NUM-TXT DELIMITED BY SPACE
                "." DELIMITED BY SIZE INTO E-LINE
+        PERFORM WRITE-OUT
+        MOVE "      10 V USAGE BINARY-DOUBLE SIGNED." TO E-LINE
+        PERFORM WRITE-OUT
+        MOVE "      10 VX REDEFINES V PIC X(8)." TO E-LINE
     END-IF
     PERFORM WRITE-OUT
     MOVE "PROCEDURE DIVISION." TO E-LINE
@@ -1333,9 +1464,19 @@ END-FUNCTION.
         MOVE "    MOVE CC-FRAMES TO FRAME-ID." TO E-LINE
         PERFORM WRITE-OUT
     END-IF
+    *> "!N..." lines need BINARY-DOUBLE slots, "!W..." lines are the
+    *> general code for the same instructions (EMIT): keep one set
     PERFORM VARYING K FROM 1 BY 1 UNTIL K > BODY-N
-        MOVE BODY-LINE(K) TO E-LINE
-        PERFORM WRITE-OUT
+        IF BODY-LINE(K)(1:1) = "!"
+            IF (BODY-LINE(K)(2:1) = "N" AND FN-WIDE = "N")
+               OR (BODY-LINE(K)(2:1) = "W" AND FN-WIDE = "Y")
+                MOVE BODY-LINE(K)(3:) TO E-LINE
+                PERFORM WRITE-OUT
+            END-IF
+        ELSE
+            MOVE BODY-LINE(K) TO E-LINE
+            PERFORM WRITE-OUT
+        END-IF
     END-PERFORM
     IF SJ-MODULE = "Y"
         PERFORM WRITE-LJ-CHECK
@@ -1607,7 +1748,7 @@ DO-BINOP.
             STRING "    IF " DELIMITED BY SIZE SH-AMT DELIMITED BY SPACE
                    " < 0 OR " DELIMITED BY SIZE SH-AMT DELIMITED BY SPACE
                    " >= " DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
-                   " MOVE 0 TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
+                   " MOVE ZERO TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
                    INTO E-LINE
             PERFORM EMIT
             MOVE SH-SEQ TO NUM-VAL
@@ -1635,9 +1776,11 @@ DO-BINOP-BODY.
     MOVE A(2) TO OPND
     PERFORM RESOLVE-OPERAND
     MOVE OPE TO X1
+    MOVE OPX TO NA-A
     MOVE A(3) TO OPND
     PERFORM RESOLVE-OPERAND
     MOVE OPE TO X2
+    MOVE OPX TO NA-B
     PERFORM SHIFT-POWER
     IF FN-WIDE = "N" AND (OP = "lshr" OR OP = "ashr" OR OP = "shl")
        AND (TW = 16 OR TW = 32 OR TW = 64)
@@ -1648,6 +1791,18 @@ DO-BINOP-BODY.
             EXIT PARAGRAPH
         END-IF
     END-IF
+    *> narrow: native C arithmetic where GnuCOBOL has any (EMIT-NATIVE-ARITH),
+    *> then the general COMPUTE for the same instruction
+    PERFORM NATIVE-PLAN
+    PERFORM NARROW-START
+    IF NV-ON = "Y"
+        PERFORM EMIT-NATIVE-ARITH
+    END-IF
+    PERFORM NARROW-ELSE
+    PERFORM DO-BINOP-GENERAL
+    PERFORM NARROW-END.
+
+DO-BINOP-GENERAL.
     MOVE SPACES TO EXPR
     MOVE 1 TO EXPR-PTR
     EVALUATE OP
@@ -1737,22 +1892,8 @@ DO-BINOP-BODY.
                        EXPR(1:EXPR-PTR - 1) DELIMITED BY SIZE
                        "." DELIMITED BY SIZE INTO E-LINE
                 PERFORM EMIT
-                EVALUATE TW
-                    WHEN 8  MOVE "    MOVE T64B(1:1) TO T8B." TO E-LINE
-                    WHEN 16 MOVE "    MOVE T64B(1:2) TO T16B." TO E-LINE
-                    WHEN 32 MOVE "    MOVE T64B(1:4) TO T32B." TO E-LINE
-                END-EVALUATE
-                PERFORM EMIT
-                MOVE SPACES TO E-LINE
-                EVALUATE TW
-                    WHEN 8  STRING "    MOVE T8 TO " DELIMITED BY SIZE
-                                DX DELIMITED BY SPACE "." DELIMITED BY SIZE INTO E-LINE
-                    WHEN 16 STRING "    MOVE T16 TO " DELIMITED BY SIZE
-                                DX DELIMITED BY SPACE "." DELIMITED BY SIZE INTO E-LINE
-                    WHEN 32 STRING "    MOVE T32 TO " DELIMITED BY SIZE
-                                DX DELIMITED BY SPACE "." DELIMITED BY SIZE INTO E-LINE
-                END-EVALUATE
-                PERFORM EMIT
+                MOVE TW TO LOWB-W
+                PERFORM EMIT-LOW-BYTES-T64
                 EXIT PARAGRAPH
         END-EVALUATE
     END-IF
@@ -1782,6 +1923,110 @@ DO-BINOP-BODY.
 EMIT-BYTE-SHIFT.
     MOVE A(2) TO OPND
     PERFORM RESOLVE-OPERAND
+    COMPUTE BS-KB = BS-K / 8
+    COMPUTE BS-NB = TW / 8
+    *> narrow: straight from the source slot's bytes to the result's
+    IF OPX(1:2) = "V(" AND DX(1:2) = "V("
+        MOVE "Y" TO NV-WANT
+    ELSE
+        MOVE "N" TO NV-WANT
+    END-IF
+    PERFORM NARROW-START
+    IF NV-ON = "Y"
+        PERFORM EMIT-BYTE-SHIFT-N
+    END-IF
+    PERFORM NARROW-ELSE
+    PERFORM EMIT-BYTE-SHIFT-W
+    PERFORM NARROW-END.
+
+*>   lshr: the high bytes down into a zeroed slot (the result is < 2^(w-8))
+*>   ashr: all 8 sign-extended bytes down, the top ones filled with the sign
+*>   shl:  the low bytes up over zeros, then sign-filled from byte w/8
+EMIT-BYTE-SHIFT-N.
+    MOVE OPX TO MS-SRC
+    PERFORM MAKE-VX
+    MOVE VXS TO SF-VX
+    MOVE DX TO MS-SRC
+    PERFORM MAKE-VX
+    MOVE VXS TO VXD
+    MOVE SF-VX TO VXS
+    IF OP = "ashr"
+        COMPUTE BS-LEN = 8 - BS-KB
+    ELSE
+        COMPUTE BS-LEN = BS-NB - BS-KB
+    END-IF
+    MOVE BS-LEN TO NUM-VAL
+    PERFORM ED-NUM
+    MOVE NUM-TXT TO BS-LEN-TXT
+    COMPUTE NUM-VAL = BS-KB + 1
+    PERFORM ED-NUM
+    MOVE NUM-TXT TO SF-REST-TXT
+    MOVE BS-KB TO NUM-VAL
+    PERFORM ED-NUM
+    EVALUATE OP
+        WHEN "lshr"
+            MOVE SPACES TO E-LINE
+            STRING "    MOVE LOW-VALUES TO " DELIMITED BY SIZE VXD DELIMITED BY SPACE
+                   "." DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
+            MOVE SPACES TO E-LINE
+            STRING "    MOVE " DELIMITED BY SIZE VXS DELIMITED BY SPACE
+                   "(" DELIMITED BY SIZE SF-REST-TXT DELIMITED BY SPACE
+                   ":" DELIMITED BY SIZE BS-LEN-TXT DELIMITED BY SPACE
+                   ") TO " DELIMITED BY SIZE VXD DELIMITED BY SPACE
+                   "(1:" DELIMITED BY SIZE BS-LEN-TXT DELIMITED BY SPACE
+                   ")." DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
+        WHEN "ashr"
+            MOVE SPACES TO E-LINE
+            STRING "    MOVE " DELIMITED BY SIZE VXS DELIMITED BY SPACE
+                   "(" DELIMITED BY SIZE SF-REST-TXT DELIMITED BY SPACE
+                   ":" DELIMITED BY SIZE BS-LEN-TXT DELIMITED BY SPACE
+                   ") TO " DELIMITED BY SIZE VXD DELIMITED BY SPACE
+                   "(1:" DELIMITED BY SIZE BS-LEN-TXT DELIMITED BY SPACE
+                   ")." DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
+            COMPUTE NUM-VAL = BS-LEN + 1
+            PERFORM ED-NUM
+            MOVE NUM-TXT TO SF-TXT
+            MOVE BS-KB TO NUM-VAL
+            PERFORM ED-NUM
+            MOVE SPACES TO E-LINE
+            STRING "    IF " DELIMITED BY SIZE OPX DELIMITED BY SPACE
+                   ' < 0 MOVE ALL X"FF" TO ' DELIMITED BY SIZE VXD DELIMITED BY SPACE
+                   "(" DELIMITED BY SIZE SF-TXT DELIMITED BY SPACE
+                   ":" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                   ")" DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
+            MOVE SPACES TO E-LINE
+            STRING "        ELSE MOVE LOW-VALUES TO " DELIMITED BY SIZE
+                   VXD DELIMITED BY SPACE
+                   "(" DELIMITED BY SIZE SF-TXT DELIMITED BY SPACE
+                   ":" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                   ") END-IF." DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
+        WHEN OTHER
+            MOVE SPACES TO E-LINE
+            STRING "    MOVE LOW-VALUES TO " DELIMITED BY SIZE VXD DELIMITED BY SPACE
+                   "(1:" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                   ")." DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
+            MOVE SPACES TO E-LINE
+            STRING "    MOVE " DELIMITED BY SIZE VXS DELIMITED BY SPACE
+                   "(1:" DELIMITED BY SIZE BS-LEN-TXT DELIMITED BY SPACE
+                   ") TO " DELIMITED BY SIZE VXD DELIMITED BY SPACE
+                   "(" DELIMITED BY SIZE SF-REST-TXT DELIMITED BY SPACE
+                   ":" DELIMITED BY SIZE BS-LEN-TXT DELIMITED BY SPACE
+                   ")." DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
+            IF TW < 64
+                MOVE VXD TO SF-VX
+                MOVE BS-NB TO SF-NB
+                PERFORM EMIT-SIGN-FILL
+            END-IF
+    END-EVALUATE.
+
+EMIT-BYTE-SHIFT-W.
     MOVE SPACES TO E-LINE
     STRING "    MOVE " DELIMITED BY SIZE OPX DELIMITED BY SPACE
            " TO T64." DELIMITED BY SIZE INTO E-LINE
@@ -1832,6 +2077,32 @@ EMIT-BYTE-SHIFT.
 
 *> DX = the low LOWB-W (8/16/32) bits of T64, as a signed number
 EMIT-LOW-BYTES-T64.
+    IF DX(1:2) = "V("
+        MOVE "Y" TO NV-WANT
+    ELSE
+        MOVE "N" TO NV-WANT
+    END-IF
+    PERFORM NARROW-START
+    IF NV-ON = "Y"
+        MOVE DX TO MS-SRC
+        PERFORM MAKE-VX
+        COMPUTE SF-NB = LOWB-W / 8
+        MOVE SF-NB TO NUM-VAL
+        PERFORM ED-NUM
+        MOVE SPACES TO E-LINE
+        STRING "    MOVE T64B(1:" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+               ") TO " DELIMITED BY SIZE VXS DELIMITED BY SPACE
+               "(1:" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+               ")." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+        MOVE VXS TO SF-VX
+        PERFORM EMIT-SIGN-FILL
+    END-IF
+    PERFORM NARROW-ELSE
+    PERFORM EMIT-LOW-BYTES-T64-W
+    PERFORM NARROW-END.
+
+EMIT-LOW-BYTES-T64-W.
     EVALUATE LOWB-W
         WHEN 8  MOVE "    MOVE T64B(1:1) TO T8B." TO E-LINE
         WHEN 16 MOVE "    MOVE T64B(1:2) TO T16B." TO E-LINE
@@ -1867,6 +2138,1077 @@ EMIT-WRAP-TBIG.
     END-IF
     PERFORM EMIT.
 
+*> ------------------------------------------------------- narrow code
+*> In a function whose slots are BINARY-DOUBLE (FN-WIDE = "N"), V(n) has a
+*> byte view, VX(n). cobc compiles a MOVE between alphanumeric items, or
+*> between binary items of the same size, to memcpy, but a MOVE between
+*> binary items of different sizes, or of a literal into one, to
+*> cob_move: a general conversion routine, and 22% of DOOM's frame time
+*> (every i32 load went T32 -> V). Narrow code moves bytes instead.
+*> FN-WIDE can still turn "Y" further down the function (an i128 at the
+*> end), so a narrow sequence is always followed by the general one for
+*> the same instruction: NARROW-START, NARROW-ELSE and NARROW-END tag
+*> them, and END-FUNCTION keeps one. They don't nest.
+*> The caller sets NV-WANT ("Y": a narrow variant makes sense here) and
+*> always performs all three. Nested inside another pair (a helper called
+*> while emitting a variant), a pair emits only the general code, which
+*> is right in either variant.
+NARROW-START.
+    ADD 1 TO NV-DEPTH
+    IF NV-DEPTH = 1 AND FN-WIDE = "N" AND NV-WANT = "Y"
+        MOVE "Y" TO NV-ON
+        MOVE "N" TO EMIT-TAG
+    ELSE
+        MOVE "N" TO NV-ON
+    END-IF
+    MOVE "N" TO NV-WANT.
+
+NARROW-ELSE.
+    IF NV-DEPTH = 1 AND EMIT-TAG = "N"
+        MOVE "W" TO EMIT-TAG
+    END-IF
+    MOVE "N" TO NV-ON.
+
+NARROW-END.
+    SUBTRACT 1 FROM NV-DEPTH
+    IF NV-DEPTH = 0
+        MOVE SPACE TO EMIT-TAG
+    END-IF
+    MOVE "N" TO NV-ON.
+
+*> MS-SRC "V(12)" -> VXS "VX(12)" (spaces if MS-SRC is not a slot)
+MAKE-VX.
+    MOVE SPACES TO VXS
+    IF MS-SRC(1:2) = "V("
+        STRING "VX" DELIMITED BY SIZE MS-SRC(2:) DELIMITED BY SPACE
+               INTO VXS
+    END-IF.
+
+*> SF-VX (a slot's bytes, "VX(12)") already holds a SF-NB-byte value in
+*> its low bytes: sign-extend it to 8, by its top byte. The compare of one
+*> byte with X"80" is a C comparison, and the fill a memset.
+EMIT-SIGN-FILL.
+    MOVE SF-NB TO NUM-VAL
+    PERFORM ED-NUM
+    MOVE NUM-TXT TO SF-TXT
+    COMPUTE NUM-VAL = SF-NB + 1
+    PERFORM ED-NUM
+    MOVE NUM-TXT TO SF-REST-TXT
+    COMPUTE NUM-VAL = 8 - SF-NB
+    PERFORM ED-NUM
+    MOVE SPACES TO E-LINE
+    STRING "    IF " DELIMITED BY SIZE SF-VX DELIMITED BY SPACE
+           "(" DELIMITED BY SIZE SF-TXT DELIMITED BY SPACE
+           ':1) >= X"80" MOVE ALL X"FF" TO ' DELIMITED BY SIZE
+           SF-VX DELIMITED BY SPACE
+           "(" DELIMITED BY SIZE SF-REST-TXT DELIMITED BY SPACE
+           ":" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+           ")" DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    MOVE SPACES TO E-LINE
+    STRING "        ELSE MOVE LOW-VALUES TO " DELIMITED BY SIZE
+           SF-VX DELIMITED BY SPACE
+           "(" DELIMITED BY SIZE SF-REST-TXT DELIMITED BY SPACE
+           ":" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+           ") END-IF." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT.
+
+*> LH-SRC (a decimal literal, within 64 bits either signed or not) ->
+*> LH-TXT: its LH-NB low bytes, little-endian two's complement, as an
+*> X"..." literal. MOVE X"..." TO a byte view is a memcpy of a constant.
+LIT-HEX.
+    COMPUTE LH-V = FUNCTION NUMVAL(LH-SRC)
+    IF LH-V < 0
+        ADD 18446744073709551616 TO LH-V
+    END-IF
+    MOVE SPACES TO LH-TXT
+    MOVE 'X"' TO LH-TXT(1:2)
+    MOVE 3 TO LH-P
+    PERFORM VARYING LH-I FROM 1 BY 1 UNTIL LH-I > LH-NB
+        DIVIDE LH-V BY 256 GIVING LH-Q REMAINDER LH-R
+        MOVE LH-Q TO LH-V
+        DIVIDE LH-R BY 16 GIVING LH-H REMAINDER LH-L
+        MOVE HEXD(LH-H + 1:1) TO LH-TXT(LH-P:1)
+        MOVE HEXD(LH-L + 1:1) TO LH-TXT(LH-P + 1:1)
+        ADD 2 TO LH-P
+    END-PERFORM
+    MOVE '"' TO LH-TXT(LH-P:1).
+
+*> MS-SRC (an operand: a slot or a literal) -> MS-TXT, the statement
+*> "MOVE <it> TO MS-DST" without its period. 0, 1 and -1 become ZERO (a
+*> store), CC-ONE and CC-MONE (memcpy) instead of cob_move. Valid
+*> whatever the slots are, so it needs no narrow variant.
+MOVE-SRC-TXT.
+    MOVE SPACES TO MS-TXT
+    EVALUATE MS-SRC
+        WHEN "0"
+            STRING "MOVE ZERO TO " DELIMITED BY SIZE MS-DST DELIMITED BY SPACE
+                   INTO MS-TXT
+        WHEN "1"
+            STRING "MOVE CC-ONE TO " DELIMITED BY SIZE MS-DST DELIMITED BY SPACE
+                   INTO MS-TXT
+        WHEN "-1"
+            STRING "MOVE CC-MONE TO " DELIMITED BY SIZE MS-DST DELIMITED BY SPACE
+                   INTO MS-TXT
+        WHEN OTHER
+            *> in a narrow variant (MS-NARROW), a constant goes in as bytes
+            MOVE "N" TO MS-LIT
+            IF MS-NARROW = "Y" AND MS-DST(1:2) = "V("
+                PERFORM IS-LITERAL
+            END-IF
+            IF MS-LIT = "Y"
+                MOVE MS-SRC TO LH-SRC
+                MOVE 8 TO LH-NB
+                PERFORM LIT-HEX
+                STRING "MOVE " DELIMITED BY SIZE LH-TXT DELIMITED BY SPACE
+                       " TO VX" DELIMITED BY SIZE MS-DST(2:) DELIMITED BY SPACE
+                       INTO MS-TXT
+            ELSE
+                STRING "MOVE " DELIMITED BY SIZE MS-SRC DELIMITED BY SPACE
+                       " TO " DELIMITED BY SIZE MS-DST DELIMITED BY SPACE
+                       INTO MS-TXT
+            END-IF
+    END-EVALUATE.
+
+*> MS-SRC is a literal (not a slot, not a register name)?  -> MS-LIT
+IS-LITERAL.
+    MOVE "N" TO MS-LIT
+    IF MS-SRC NOT = SPACES AND MS-SRC(1:2) NOT = "V(" AND MS-SRC(1:3) NOT = "CC-"
+        IF FUNCTION TEST-NUMVAL(MS-SRC) = 0
+            MOVE "Y" TO MS-LIT
+        END-IF
+    END-IF.
+
+*> MS-SRC (an operand) -> the BINARY-DOUBLE register MS-DST, whose bytes
+*> are VXD: a literal as X"..." into the bytes (a memcpy, not cob_move).
+*> The registers are in the ABI, so this is right whatever the slots are.
+EMIT-MOVE-TO-REG.
+    PERFORM IS-LITERAL
+    MOVE SPACES TO E-LINE
+    IF MS-LIT = "Y"
+        MOVE MS-SRC TO LH-SRC
+        MOVE 8 TO LH-NB
+        PERFORM LIT-HEX
+        STRING "    MOVE " DELIMITED BY SIZE LH-TXT DELIMITED BY SPACE
+               " TO " DELIMITED BY SIZE VXD DELIMITED BY SPACE
+               "." DELIMITED BY SIZE INTO E-LINE
+    ELSE
+        STRING "    MOVE " DELIMITED BY SIZE MS-SRC DELIMITED BY SPACE
+               " TO " DELIMITED BY SIZE MS-DST DELIMITED BY SPACE
+               "." DELIMITED BY SIZE INTO E-LINE
+    END-IF
+    PERFORM EMIT.
+
+*> --------------------------------------------- native arithmetic
+*> GnuCOBOL 3.1 sends every COMPUTE through GMP decimals. Three things
+*> it does compile to plain C, and they are enough for most of an i32
+*> ALU (measured in the generated C):
+*>   SET index TO x               an int assignment: wraps mod 2^32
+*>   ADD/SUBTRACT int TO/FROM v   v += n, when n fits an int (a literal,
+*>                                an INDEX item, a BINARY-LONG)
+*>   CC-ID(expr + 1:1)            reference modification: the offset is
+*>                                C arithmetic, / and * included. CC-ID
+*>                                (in the ABI) holds the bytes 0..255, so
+*>                                this reads back any expr in 0..255.
+*> So: add/sub are ADD/SUBTRACT (a value through CC-XI); multiplying by a
+*> constant is doubling and adding (SET CC-XI TO v, ADD CC-XI TO v); and
+*> a right shift by a constant writes each result byte from the quotient
+*> CC-ID computes. Results are wrapped to the width by EMIT-SIGN-FILL.
+
+*> -> NV-WANT "Y" and NA-KIND when the binop in OP/TW/NA-A/NA-B has a
+*> native form (only for FN-WIDE = "N" and an SSA destination).
+NATIVE-PLAN.
+    MOVE "N" TO NV-WANT
+    MOVE SPACES TO NA-KIND
+    IF FN-WIDE NOT = "N" OR DX(1:2) NOT = "V("
+        EXIT PARAGRAPH
+    END-IF
+    MOVE NA-A TO MS-SRC
+    PERFORM IS-LITERAL
+    MOVE MS-LIT TO NA-ALIT
+    MOVE NA-B TO MS-SRC
+    PERFORM IS-LITERAL
+    MOVE MS-LIT TO NA-BLIT
+    IF NA-ALIT = "Y" AND NA-BLIT = "Y"
+        EXIT PARAGRAPH
+    END-IF
+    IF NA-ALIT = "N" AND NA-A(1:2) NOT = "V("
+        EXIT PARAGRAPH
+    END-IF
+    IF NA-BLIT = "N" AND NA-B(1:2) NOT = "V("
+        EXIT PARAGRAPH
+    END-IF
+    *> a literal operand -> NA-C
+    MOVE 0 TO NA-C
+    IF NA-ALIT = "Y"
+        COMPUTE NA-C = FUNCTION NUMVAL(NA-A)
+    END-IF
+    IF NA-BLIT = "Y"
+        COMPUTE NA-C = FUNCTION NUMVAL(NA-B)
+    END-IF
+    EVALUATE TRUE
+        WHEN (OP = "add" OR OP = "sub")
+             AND (TW = 8 OR TW = 16 OR TW = 32)
+            MOVE "ADD" TO NA-KIND
+        WHEN (OP = "add" AND TW = 64 AND (NA-ALIT = "Y" OR NA-BLIT = "Y"))
+          OR (OP = "sub" AND TW = 64 AND NA-BLIT = "Y")
+            *> i64 plus a constant that fits an int: v += n
+            IF NA-C >= -2147483648 AND NA-C <= 2147483647
+                MOVE "ADD" TO NA-KIND
+            ELSE
+                MOVE "ADD64" TO NA-KIND
+            END-IF
+        WHEN (OP = "add" OR OP = "sub") AND TW = 64
+            MOVE "ADD64" TO NA-KIND
+        WHEN OP = "mul" AND (TW = 8 OR TW = 16 OR TW = 32)
+             AND (NA-ALIT = "Y" OR NA-BLIT = "Y")
+             AND NA-C > -65536 AND NA-C < 65536
+            MOVE "MUL" TO NA-KIND
+        WHEN OP = "mul" AND (TW = 8 OR TW = 16 OR TW = 32)
+            MOVE "MULV" TO NA-KIND
+        WHEN OP = "mul" AND TW = 64
+            MOVE "MUL64" TO NA-KIND
+        WHEN OP = "shl" AND (TW = 8 OR TW = 16 OR TW = 32) AND NA-BLIT = "Y"
+             AND NA-ALIT = "N"
+            IF NA-C > 0 AND NA-C < TW
+                MOVE "SHL" TO NA-KIND
+            END-IF
+        WHEN OP = "shl" AND (TW = 8 OR TW = 16 OR TW = 32) AND NA-BLIT = "N"
+            *> a variable amount, which DO-BINOP's guard put in [0, w)
+            MOVE "SHLV" TO NA-KIND
+        WHEN (OP = "lshr" OR OP = "ashr") AND (TW = 8 OR TW = 16 OR TW = 32)
+             AND NA-ALIT = "N" AND NA-BLIT = "Y"
+            IF NA-C > 0 AND NA-C < TW
+                MOVE "SHR" TO NA-KIND
+            END-IF
+        WHEN (OP = "lshr" OR OP = "ashr") AND (TW = 8 OR TW = 16 OR TW = 32)
+             AND NA-ALIT = "N" AND NA-BLIT = "N"
+            MOVE "SHRV" TO NA-KIND
+        WHEN (OP = "sdiv" OR OP = "udiv" OR OP = "srem" OR OP = "urem")
+             AND (TW = 8 OR TW = 16 OR TW = 32)
+            *> (never a literal 0 divisor: that would be a C compile error;
+            *> and a literal goes into a reference modification, which
+            *> takes none outside +-(2^31 - 1))
+            IF (NA-BLIT = "N" OR NA-C NOT = 0)
+               AND NA-C >= -2147483647 AND NA-C <= 2147483647
+                MOVE "DIV" TO NA-KIND
+            END-IF
+        WHEN OP = "sdiv" AND TW = 64
+            IF NA-BLIT = "N" OR NA-C NOT = 0
+                MOVE "DIV64" TO NA-KIND
+            END-IF
+    END-EVALUATE
+    IF NA-KIND NOT = SPACES
+        MOVE "Y" TO NV-WANT
+    END-IF.
+
+EMIT-NATIVE-ARITH.
+    COMPUTE NA-NB = TW / 8
+    MOVE DX TO MS-SRC
+    PERFORM MAKE-VX
+    MOVE VXS TO VXD
+    EVALUATE NA-KIND
+        WHEN "ADD"  PERFORM EMIT-NATIVE-ADD
+        WHEN "MUL"  PERFORM EMIT-NATIVE-MUL
+        WHEN "SHL"  PERFORM EMIT-NATIVE-SHL
+        WHEN "SHLV" PERFORM EMIT-NATIVE-SHLV
+        WHEN "SHR"  PERFORM EMIT-NATIVE-SHR
+        WHEN "SHRV" PERFORM EMIT-NATIVE-SHRV
+        WHEN "MULV" PERFORM EMIT-NATIVE-MULV
+        WHEN "DIV"  PERFORM EMIT-NATIVE-DIV
+        WHEN "ADD64" PERFORM EMIT-NATIVE-ADD64
+        WHEN "MUL64" PERFORM EMIT-NATIVE-MUL64
+        WHEN "DIV64" PERFORM EMIT-NATIVE-WIDE
+        WHEN OTHER
+            *> a plan with no emitter would drop the instruction silently
+            MOVE SPACES TO FATAL-MSG
+            STRING "internal: no native emitter for " DELIMITED BY SIZE
+                   NA-KIND DELIMITED BY SPACE INTO FATAL-MSG
+            PERFORM FATAL
+    END-EVALUATE.
+
+*> add/sub: DX = a, then ADD/SUBTRACT b (a literal, or a slot via CC-XI)
+EMIT-NATIVE-ADD.
+    IF OP = "add" AND NA-ALIT = "Y"
+        MOVE NA-A TO NA-T
+        MOVE NA-B TO NA-A
+        MOVE NA-T TO NA-B
+        MOVE "N" TO NA-ALIT
+        MOVE "Y" TO NA-BLIT
+    END-IF
+    IF NA-ALIT = "Y"
+        *> a constant minus a slot
+        MOVE NA-A TO LH-SRC
+        MOVE 8 TO LH-NB
+        PERFORM LIT-HEX
+        MOVE SPACES TO E-LINE
+        STRING "    MOVE " DELIMITED BY SIZE LH-TXT DELIMITED BY SPACE
+               " TO " DELIMITED BY SIZE VXD DELIMITED BY SPACE
+               "." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+    ELSE
+        MOVE SPACES TO E-LINE
+        STRING "    MOVE " DELIMITED BY SIZE NA-A DELIMITED BY SPACE
+               " TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
+               "." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+    END-IF
+    IF NA-BLIT = "N"
+        MOVE SPACES TO E-LINE
+        STRING "    SET CC-XI TO " DELIMITED BY SIZE NA-B DELIMITED BY SPACE
+               "." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+        MOVE "CC-XI" TO NA-T
+    ELSE
+        MOVE NA-B TO NA-T
+    END-IF
+    MOVE SPACES TO E-LINE
+    IF OP = "add"
+        STRING "    ADD " DELIMITED BY SIZE NA-T DELIMITED BY SPACE
+               " TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
+               "." DELIMITED BY SIZE INTO E-LINE
+    ELSE
+        STRING "    SUBTRACT " DELIMITED BY SIZE NA-T DELIMITED BY SPACE
+               " FROM " DELIMITED BY SIZE DX DELIMITED BY SPACE
+               "." DELIMITED BY SIZE INTO E-LINE
+    END-IF
+    PERFORM EMIT
+    *> nsw: no signed wrap, so the exact sum is the value
+    IF INS-NSW = "N" AND TW < 64
+        MOVE VXD TO SF-VX
+        MOVE NA-NB TO SF-NB
+        PERFORM EMIT-SIGN-FILL
+    END-IF.
+
+*> mul by a constant c: |c| by doubling and adding, then the sign
+EMIT-NATIVE-MUL.
+    IF NA-ALIT = "Y"
+        MOVE NA-B TO MC-X
+    ELSE
+        MOVE NA-A TO MC-X
+    END-IF
+    IF NA-C = 0
+        MOVE SPACES TO E-LINE
+        STRING "    MOVE ZERO TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
+               "." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+        EXIT PARAGRAPH
+    END-IF
+    MOVE DX TO MC-ACC
+    IF NA-C < 0
+        COMPUTE MC-C = 0 - NA-C
+    ELSE
+        MOVE NA-C TO MC-C
+    END-IF
+    PERFORM EMIT-MUL-CONST
+    IF NA-C < 0
+        MOVE SPACES TO E-LINE
+        STRING "    SET CC-XI TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
+               "." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+        MOVE SPACES TO E-LINE
+        STRING "    MOVE ZERO TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
+               "." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+        MOVE SPACES TO E-LINE
+        STRING "    SUBTRACT CC-XI FROM " DELIMITED BY SIZE DX DELIMITED BY SPACE
+               "." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+    END-IF
+    MOVE VXD TO SF-VX
+    MOVE NA-NB TO SF-NB
+    PERFORM EMIT-SIGN-FILL.
+
+*> MC-ACC := MC-X * MC-C (MC-C >= 1), mod 2^32, |MC-ACC| < 2^37: Horner
+*> over MC-C's bits. MC-X goes through CC-XJ, so it is first wrapped to
+*> 32 bits (right for i32 and for address arithmetic, which is 32-bit).
+*> Each doubling wraps the accumulator again: SET CC-XI TO acc, ADD CC-XI
+*> TO acc is acc + (acc mod 2^32), which is 2*acc mod 2^32.
+EMIT-MUL-CONST.
+    MOVE 0 TO MC-NBITS
+    MOVE MC-C TO MC-Q
+    PERFORM UNTIL MC-Q = 0
+        ADD 1 TO MC-NBITS
+        DIVIDE MC-Q BY 2 GIVING MC-Q2 REMAINDER MC-BIT(MC-NBITS)
+        MOVE MC-Q2 TO MC-Q
+    END-PERFORM
+    MOVE SPACES TO E-LINE
+    STRING "    SET CC-XJ TO " DELIMITED BY SIZE MC-X DELIMITED BY SPACE
+           "." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    MOVE SPACES TO E-LINE
+    STRING "    MOVE ZERO TO " DELIMITED BY SIZE MC-ACC DELIMITED BY SPACE
+           "." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    MOVE SPACES TO E-LINE
+    STRING "    ADD CC-XJ TO " DELIMITED BY SIZE MC-ACC DELIMITED BY SPACE
+           "." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    PERFORM VARYING MC-I FROM MC-NBITS BY -1 UNTIL MC-I < 2
+        PERFORM EMIT-DOUBLE-ACC
+        IF MC-BIT(MC-I - 1) = 1
+            MOVE SPACES TO E-LINE
+            STRING "    ADD CC-XJ TO " DELIMITED BY SIZE MC-ACC DELIMITED BY SPACE
+                   "." DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
+        END-IF
+    END-PERFORM.
+
+*> MC-ACC := 2 * MC-ACC mod 2^32 (see EMIT-MUL-CONST)
+EMIT-DOUBLE-ACC.
+    MOVE SPACES TO E-LINE
+    STRING "    SET CC-XI TO " DELIMITED BY SIZE MC-ACC DELIMITED BY SPACE
+           ". ADD CC-XI TO " DELIMITED BY SIZE MC-ACC DELIMITED BY SPACE
+           "." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT.
+
+*> shl by a constant k = 8*kb + kr: kb whole bytes moved up (zero-filled,
+*> then sign-extended so the slot is a proper number again), then kr
+*> doublings, then wrapped to the width.
+EMIT-NATIVE-SHL.
+    MOVE NA-C TO NA-K
+    MOVE NA-A TO MS-SRC
+    PERFORM MAKE-VX
+    DIVIDE NA-K BY 8 GIVING BS-KB REMAINDER BS-K
+    IF BS-KB > 0
+        MOVE BS-KB TO NUM-VAL
+        PERFORM ED-NUM
+        MOVE SPACES TO E-LINE
+        STRING "    MOVE LOW-VALUES TO " DELIMITED BY SIZE VXD DELIMITED BY SPACE
+               "(1:" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+               ")." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+        COMPUTE BS-LEN = NA-NB - BS-KB
+        MOVE BS-LEN TO NUM-VAL
+        PERFORM ED-NUM
+        MOVE NUM-TXT TO BS-LEN-TXT
+        COMPUTE NUM-VAL = BS-KB + 1
+        PERFORM ED-NUM
+        MOVE SPACES TO E-LINE
+        STRING "    MOVE " DELIMITED BY SIZE VXS DELIMITED BY SPACE
+               "(1:" DELIMITED BY SIZE BS-LEN-TXT DELIMITED BY SPACE
+               ") TO " DELIMITED BY SIZE VXD DELIMITED BY SPACE
+               "(" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+               ":" DELIMITED BY SIZE BS-LEN-TXT DELIMITED BY SPACE
+               ")." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+        MOVE VXD TO SF-VX
+        MOVE NA-NB TO SF-NB
+        PERFORM EMIT-SIGN-FILL
+    ELSE
+        MOVE SPACES TO E-LINE
+        STRING "    MOVE " DELIMITED BY SIZE NA-A DELIMITED BY SPACE
+               " TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
+               "." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+    END-IF
+    IF BS-K > 0
+        MOVE DX TO MC-ACC
+        PERFORM BS-K TIMES
+            PERFORM EMIT-DOUBLE-ACC
+        END-PERFORM
+        MOVE VXD TO SF-VX
+        MOVE NA-NB TO SF-NB
+        PERFORM EMIT-SIGN-FILL
+    END-IF.
+
+*> shl by a slot's amount s (in [0, w): DO-BINOP's guard): 2^s from the
+*> CC-P2 table (subscripted by an INDEX item: plain C), and the bytes of
+*> zext(x) * 2^s (< 2^63) read back through CC-ID
+EMIT-NATIVE-SHLV.
+    PERFORM EMIT-P2-OF-B
+    MOVE NA-A TO ZX-SRC
+    MOVE NA-NB TO ZX-NB
+    MOVE "T64X" TO ZX-DST
+    PERFORM EMIT-ZEXT-TO
+    MOVE "(T64X * T64Y)" TO CB-Q
+    MOVE NA-NB TO CB-NB
+    MOVE VXD TO CB-DST
+    PERFORM EMIT-CCID-BYTES
+    MOVE VXD TO SF-VX
+    MOVE NA-NB TO SF-NB
+    PERFORM EMIT-SIGN-FILL.
+
+*> T64Y := 2^NA-B (NA-B a slot holding a shift amount in [0, 63))
+EMIT-P2-OF-B.
+    MOVE SPACES TO E-LINE
+    STRING "    SET CC-XJ TO " DELIMITED BY SIZE NA-B DELIMITED BY SPACE
+           ". SET CC-XJ UP BY 1. MOVE CC-P2(CC-XJ) TO T64Y." DELIMITED BY SIZE
+           INTO E-LINE
+    PERFORM EMIT.
+
+*> lshr/ashr by a slot's amount s: lshr is zext(x) / 2^s; ashr shifts the
+*> range up by B = 2^(w-1) first: floor((x + B) / 2^s) - B / 2^s + B is
+*> in [0, 2^w), and taking B off again leaves floor(x / 2^s)
+EMIT-NATIVE-SHRV.
+    PERFORM EMIT-P2-OF-B
+    MOVE SPACES TO E-LINE
+    STRING "    MOVE LOW-VALUES TO " DELIMITED BY SIZE VXD DELIMITED BY SPACE
+           "." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    IF OP = "lshr"
+        MOVE NA-A TO ZX-SRC
+        MOVE NA-NB TO ZX-NB
+        MOVE "T64X" TO ZX-DST
+        PERFORM EMIT-ZEXT-TO
+        MOVE "(T64X / T64Y)" TO CB-Q
+    ELSE
+        MOVE SPACES TO E-LINE
+        STRING "    MOVE " DELIMITED BY SIZE NA-A DELIMITED BY SPACE
+               " TO T64X." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+        PERFORM EMIT-ADD-HALF-T64X
+        MOVE TW TO NUM-VAL
+        PERFORM ED-NUM
+        MOVE SPACES TO CB-Q
+        STRING "(T64X / T64Y - CC-P2(" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+               ") / T64Y + CC-P2(" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+               "))" DELIMITED BY SIZE INTO CB-Q
+    END-IF
+    MOVE NA-NB TO CB-NB
+    MOVE VXD TO CB-DST
+    PERFORM EMIT-CCID-BYTES
+    IF OP = "lshr"
+        MOVE VXD TO SF-VX
+        MOVE NA-NB TO SF-NB
+        PERFORM EMIT-SIGN-FILL
+    ELSE
+        PERFORM EMIT-SUB-HALF-DX
+    END-IF.
+
+*> T64X += 2^(TW-1);  DX -= 2^(TW-1)  (2^31 is two steps: ADD takes ints)
+EMIT-ADD-HALF-T64X.
+    EVALUATE TW
+        WHEN 8  MOVE "    ADD 128 TO T64X." TO E-LINE
+        WHEN 16 MOVE "    ADD 32768 TO T64X." TO E-LINE
+        WHEN OTHER MOVE "    ADD 2147483647 TO T64X. ADD 1 TO T64X." TO E-LINE
+    END-EVALUATE
+    PERFORM EMIT.
+
+EMIT-SUB-HALF-DX.
+    MOVE SPACES TO E-LINE
+    EVALUATE TW
+        WHEN 8
+            STRING "    SUBTRACT 128 FROM " DELIMITED BY SIZE DX DELIMITED BY SPACE
+                   "." DELIMITED BY SIZE INTO E-LINE
+        WHEN 16
+            STRING "    SUBTRACT 32768 FROM " DELIMITED BY SIZE DX DELIMITED BY SPACE
+                   "." DELIMITED BY SIZE INTO E-LINE
+        WHEN OTHER
+            STRING "    SUBTRACT 2147483647 FROM " DELIMITED BY SIZE
+                   DX DELIMITED BY SPACE ". SUBTRACT 1 FROM " DELIMITED BY SIZE
+                   DX DELIMITED BY SPACE "." DELIMITED BY SIZE INTO E-LINE
+    END-EVALUATE
+    PERFORM EMIT.
+
+*> mul of two slots, mod 2^32: with x = zext(a) and zext(b) = yh*2^16 + yl,
+*> x*yl + (x*yh mod 2^16)*2^16 is < 2^49 and the product mod 2^32: no
+*> overflow anywhere in C's 64 bits, nsw or not
+EMIT-NATIVE-MULV.
+    MOVE NA-A TO ZX-SRC
+    MOVE NA-NB TO ZX-NB
+    MOVE "T64X" TO ZX-DST
+    PERFORM EMIT-ZEXT-TO
+    MOVE NA-B TO ZX-SRC
+    MOVE "T64" TO ZX-DST
+    IF NA-NB > 2
+        MOVE 2 TO ZX-NB
+    END-IF
+    PERFORM EMIT-ZEXT-TO
+    MOVE "    MOVE LOW-VALUES TO T64YB." TO E-LINE
+    PERFORM EMIT
+    IF NA-NB = 4
+        MOVE NA-B TO MS-SRC
+        PERFORM IS-LITERAL
+        IF MS-LIT = "Y"
+            MOVE NA-B TO LH-SRC
+            MOVE 4 TO LH-NB
+            PERFORM LIT-HEX
+            MOVE SPACES TO E-LINE
+            STRING "    MOVE " DELIMITED BY SIZE LH-TXT DELIMITED BY SPACE
+                   " TO T64YB(1:4)." DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
+            MOVE "    MOVE T64YB(3:2) TO T64YB(1:2). MOVE LOW-VALUES TO T64YB(3:2)."
+                TO E-LINE
+        ELSE
+            MOVE NA-B TO MS-SRC
+            PERFORM MAKE-VX
+            MOVE SPACES TO E-LINE
+            STRING "    MOVE " DELIMITED BY SIZE VXS DELIMITED BY SPACE
+                   "(3:2) TO T64YB(1:2)." DELIMITED BY SIZE INTO E-LINE
+        END-IF
+        PERFORM EMIT
+    END-IF
+    MOVE "(T64X * T64 + (T64X * T64Y - T64X * T64Y / 65536 * 65536) * 65536)"
+        TO CB-Q
+    MOVE NA-NB TO CB-NB
+    MOVE VXD TO CB-DST
+    PERFORM EMIT-CCID-BYTES
+    MOVE VXD TO SF-VX
+    MOVE NA-NB TO SF-NB
+    PERFORM EMIT-SIGN-FILL.
+
+*> sdiv/srem: C's / truncates toward zero, like LLVM, and its % is x -
+*> x / y * y; + 2^31 makes the result nonnegative for CC-ID. udiv/urem
+*> divide the zero-extended values. (A zero divisor traps, as in C.)
+EMIT-NATIVE-DIV.
+    MOVE SPACES TO E-LINE
+    STRING "    MOVE LOW-VALUES TO " DELIMITED BY SIZE VXD DELIMITED BY SPACE
+           "." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    MOVE SPACES TO CB-Q
+    EVALUATE OP
+        WHEN "sdiv"
+            STRING "(" DELIMITED BY SIZE X1 DELIMITED BY SPACE
+                   " / " DELIMITED BY SIZE X2 DELIMITED BY SPACE
+                   " + CC-P2(32))" DELIMITED BY SIZE INTO CB-Q
+        WHEN "srem"
+            STRING "(" DELIMITED BY SIZE X1 DELIMITED BY SPACE
+                   " - " DELIMITED BY SIZE X1 DELIMITED BY SPACE
+                   " / " DELIMITED BY SIZE X2 DELIMITED BY SPACE
+                   " * " DELIMITED BY SIZE X2 DELIMITED BY SPACE
+                   " + CC-P2(32))" DELIMITED BY SIZE INTO CB-Q
+        WHEN OTHER
+            MOVE NA-A TO ZX-SRC
+            MOVE NA-NB TO ZX-NB
+            MOVE "T64X" TO ZX-DST
+            PERFORM EMIT-ZEXT-TO
+            MOVE NA-B TO ZX-SRC
+            MOVE "T64Y" TO ZX-DST
+            PERFORM EMIT-ZEXT-TO
+            IF OP = "udiv"
+                MOVE "(T64X / T64Y)" TO CB-Q
+            ELSE
+                MOVE "(T64X - T64X / T64Y * T64Y)" TO CB-Q
+            END-IF
+    END-EVALUATE
+    MOVE 4 TO CB-NB
+    MOVE VXD TO CB-DST
+    PERFORM EMIT-CCID-BYTES
+    IF OP = "sdiv" OR OP = "srem"
+        MOVE SPACES TO E-LINE
+        STRING "    SUBTRACT 2147483647 FROM " DELIMITED BY SIZE
+               DX DELIMITED BY SPACE ". SUBTRACT 1 FROM " DELIMITED BY SIZE
+               DX DELIMITED BY SPACE "." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+    ELSE
+        MOVE VXD TO SF-VX
+        MOVE NA-NB TO SF-NB
+        PERFORM EMIT-SIGN-FILL
+    END-IF.
+
+*> i64 sdiv, when the operands are under 2^62 at run time (FixedDiv's
+*> a << 16): |a| / |b| on magnitudes, then the sign (CBL_NOT, + 1). Anything
+*> else jumps to the general COMPUTE (DO-BINOP-GENERAL) below it.
+EMIT-NATIVE-WIDE.
+    ADD 1 TO SH-SEQ
+    MOVE SH-SEQ TO NUM-VAL
+    PERFORM ED-NUM
+    MOVE NUM-TXT TO NA-SEQ-TXT
+    MOVE X1 TO NA-X1
+    MOVE X2 TO NA-X2
+    MOVE SPACES TO NA-CHK
+    MOVE "4611686018427387904" TO NUM-TXT
+    *> the range test: each slot operand within +-NUM-TXT
+    MOVE 1 TO EXPR-PTR
+    IF NA-ALIT = "N"
+        STRING NA-X1 DELIMITED BY SPACE " < -" DELIMITED BY SIZE
+               NUM-TXT DELIMITED BY SPACE " OR " DELIMITED BY SIZE
+               NA-X1 DELIMITED BY SPACE " > " DELIMITED BY SIZE
+               NUM-TXT DELIMITED BY SPACE INTO NA-CHK WITH POINTER EXPR-PTR
+    END-IF
+    IF NA-BLIT = "N"
+        IF EXPR-PTR > 1
+            STRING " OR " DELIMITED BY SIZE INTO NA-CHK WITH POINTER EXPR-PTR
+        END-IF
+        STRING NA-X2 DELIMITED BY SPACE " < -" DELIMITED BY SIZE
+               NUM-TXT DELIMITED BY SPACE " OR " DELIMITED BY SIZE
+               NA-X2 DELIMITED BY SPACE " > " DELIMITED BY SIZE
+               NUM-TXT DELIMITED BY SPACE INTO NA-CHK WITH POINTER EXPR-PTR
+        IF NA-KIND = "DIV64"
+            STRING " OR " DELIMITED BY SIZE NA-X2 DELIMITED BY SPACE
+                   " = 0" DELIMITED BY SIZE INTO NA-CHK WITH POINTER EXPR-PTR
+        END-IF
+    END-IF
+    MOVE SPACES TO E-LINE
+    STRING "    IF " DELIMITED BY SIZE NA-CHK DELIMITED BY "  " INTO E-LINE
+    PERFORM EMIT
+    MOVE SPACES TO E-LINE
+    STRING "        GO TO NM-" DELIMITED BY SIZE NA-SEQ-TXT DELIMITED BY SPACE
+           " END-IF." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    *> magnitudes into T64X, T64Y
+    MOVE NA-A TO MS-SRC
+    MOVE "T64X" TO MS-DST
+    MOVE "T64XB" TO VXD
+    PERFORM EMIT-MOVE-TO-REG
+    MOVE NA-B TO MS-SRC
+    MOVE "T64Y" TO MS-DST
+    MOVE "T64YB" TO VXD
+    PERFORM EMIT-MOVE-TO-REG
+    MOVE '    IF T64X < 0 CALL "CBL_NOT" USING T64XB BY VALUE 8 END-CALL ADD 1 TO T64X END-IF.'
+        TO E-LINE
+    PERFORM EMIT
+    MOVE '    IF T64Y < 0 CALL "CBL_NOT" USING T64YB BY VALUE 8 END-CALL ADD 1 TO T64Y END-IF.'
+        TO E-LINE
+    PERFORM EMIT
+    MOVE DX TO MS-SRC
+    PERFORM MAKE-VX
+    MOVE VXS TO VXD
+    MOVE "(T64X / T64Y)" TO CB-Q
+    MOVE 8 TO CB-NB
+    MOVE VXD TO CB-DST
+    PERFORM EMIT-CCID-BYTES
+    MOVE SPACES TO E-LINE
+    STRING "    IF (" DELIMITED BY SIZE NA-X1 DELIMITED BY SPACE
+           " < 0 AND " DELIMITED BY SIZE NA-X2 DELIMITED BY SPACE
+           " > 0) OR (" DELIMITED BY SIZE NA-X1 DELIMITED BY SPACE
+           " > 0 AND " DELIMITED BY SIZE NA-X2 DELIMITED BY SPACE
+           " < 0)" DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    MOVE SPACES TO E-LINE
+    STRING '        CALL "CBL_NOT" USING ' DELIMITED BY SIZE VXD DELIMITED BY SPACE
+           " BY VALUE 8 END-CALL ADD 1 TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
+           " END-IF." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    MOVE SPACES TO E-LINE
+    STRING "    GO TO NM-" DELIMITED BY SIZE NA-SEQ-TXT DELIMITED BY SPACE
+           "-E." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    MOVE SPACES TO E-LINE
+    STRING "NM-" DELIMITED BY SIZE NA-SEQ-TXT DELIMITED BY SPACE
+           "." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    PERFORM DO-BINOP-GENERAL
+    MOVE SPACES TO E-LINE
+    STRING "NM-" DELIMITED BY SIZE NA-SEQ-TXT DELIMITED BY SPACE
+           "-E." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT.
+
+*> i64 add/sub of anything, mod 2^64: in 32-bit halves. a = T64Y:T64X and
+*> b = BOP-B:BOP-A, unsigned; the low half's carry (or borrow) goes into
+*> the high half's expression, and each half's four bytes come out of
+*> CC-ID. Nothing in C passes 2^34.
+EMIT-NATIVE-ADD64.
+    MOVE NA-A TO ZX-SRC
+    MOVE "T64X" TO ZX-DST
+    MOVE "T64Y" TO NA-T
+    PERFORM EMIT-SPLIT-HALVES
+    MOVE NA-B TO ZX-SRC
+    MOVE "BOP-A" TO ZX-DST
+    MOVE "BOP-B" TO NA-T
+    PERFORM EMIT-SPLIT-HALVES
+    MOVE 4 TO CB-NB
+    MOVE VXD TO CB-DST
+    IF OP = "add"
+        MOVE "(T64X + BOP-A)" TO CB-Q
+        PERFORM EMIT-CCID-BYTES
+        MOVE "(T64Y + BOP-B + (T64X + BOP-A) / CC-P2(33))" TO CB-Q
+    ELSE
+        MOVE "(T64X - BOP-A + CC-P2(33))" TO CB-Q
+        PERFORM EMIT-CCID-BYTES
+        MOVE "(T64Y - BOP-B + CC-P2(33) - 1 + (T64X - BOP-A + CC-P2(33)) / CC-P2(33))"
+            TO CB-Q
+    END-IF
+    MOVE 4 TO CB-OFF
+    PERFORM EMIT-CCID-BYTES
+    MOVE 0 TO CB-OFF.
+
+*> ZX-SRC (a slot or a constant, 64 bits) -> its low 32 bits in ZX-DST and
+*> its high 32 bits in NA-T, both unsigned (8-byte fields with byte
+*> views <name>B, as T64X/T64XB; BOP-A's view is BOP-AB)
+EMIT-SPLIT-HALVES.
+    MOVE ZX-SRC TO MS-SRC
+    PERFORM IS-LITERAL
+    IF MS-LIT = "Y"
+        MOVE ZX-SRC TO LH-SRC
+        MOVE 8 TO LH-NB
+        PERFORM LIT-HEX
+        MOVE LH-TXT(3:16) TO BM-HEX
+    ELSE
+        PERFORM MAKE-VX
+    END-IF
+    PERFORM VARYING SR-J FROM 0 BY 1 UNTIL SR-J > 1
+        MOVE SPACES TO CB-D1
+        IF SR-J = 0
+            STRING ZX-DST DELIMITED BY SPACE "B" DELIMITED BY SIZE INTO CB-D1
+        ELSE
+            STRING NA-T DELIMITED BY SPACE "B" DELIMITED BY SIZE INTO CB-D1
+        END-IF
+        MOVE SPACES TO E-LINE
+        STRING "    MOVE LOW-VALUES TO " DELIMITED BY SIZE CB-D1 DELIMITED BY SPACE
+               "." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+        MOVE SPACES TO E-LINE
+        IF MS-LIT = "Y"
+            STRING '    MOVE X"' DELIMITED BY SIZE BM-HEX(SR-J * 8 + 1:8) DELIMITED BY SIZE
+                   '" TO ' DELIMITED BY SIZE CB-D1 DELIMITED BY SPACE
+                   "(1:4)." DELIMITED BY SIZE INTO E-LINE
+        ELSE
+            COMPUTE NUM-VAL = SR-J * 4 + 1
+            PERFORM ED-NUM
+            STRING "    MOVE " DELIMITED BY SIZE VXS DELIMITED BY SPACE
+                   "(" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                   ":4) TO " DELIMITED BY SIZE CB-D1 DELIMITED BY SPACE
+                   "(1:4)." DELIMITED BY SIZE INTO E-LINE
+        END-IF
+        PERFORM EMIT
+    END-PERFORM.
+
+*> i64 mul, mod 2^64, of anything: schoolbook on 16-bit limbs. a's limbs
+*> are CC-L(1..4), b's CC-L(5..8), low limb first; result limb k is the
+*> column sum k plus the carry from column k - 1, whose bytes go into
+*> CC-L(9) and CC-L(10) by turns (an expression can't read the field it
+*> is writing). Columns stay under 2^35.
+EMIT-NATIVE-MUL64.
+    MOVE NA-A TO ZX-SRC
+    MOVE 0 TO GN-I
+    PERFORM EMIT-SPLIT-LIMBS
+    MOVE NA-B TO ZX-SRC
+    MOVE 4 TO GN-I
+    PERFORM EMIT-SPLIT-LIMBS
+    MOVE "    MOVE LOW-VALUES TO CC-LB(9). MOVE LOW-VALUES TO CC-LB(10)." TO E-LINE
+    PERFORM EMIT
+    PERFORM VARYING SR-J FROM 0 BY 1 UNTIL SR-J > 3
+        *> column SR-J: sum of a(i) * b(SR-J - i), plus the last carry
+        MOVE SPACES TO CB-Q
+        MOVE 1 TO EXPR-PTR
+        STRING "(" DELIMITED BY SIZE INTO CB-Q WITH POINTER EXPR-PTR
+        PERFORM VARYING SR-E FROM 0 BY 1 UNTIL SR-E > SR-J
+            IF SR-E > 0
+                STRING " + " DELIMITED BY SIZE INTO CB-Q WITH POINTER EXPR-PTR
+            END-IF
+            COMPUTE NUM-VAL = SR-E + 1
+            PERFORM ED-NUM
+            STRING "CC-L(" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                   ") * CC-L(" DELIMITED BY SIZE INTO CB-Q WITH POINTER EXPR-PTR
+            COMPUTE NUM-VAL = SR-J - SR-E + 5
+            PERFORM ED-NUM
+            STRING NUM-TXT DELIMITED BY SPACE ")" DELIMITED BY SIZE
+                   INTO CB-Q WITH POINTER EXPR-PTR
+        END-PERFORM
+        IF SR-J > 0
+            IF FUNCTION MOD(SR-J, 2) = 1
+                STRING " + CC-L(9)" DELIMITED BY SIZE INTO CB-Q WITH POINTER EXPR-PTR
+            ELSE
+                STRING " + CC-L(10)" DELIMITED BY SIZE INTO CB-Q WITH POINTER EXPR-PTR
+            END-IF
+        END-IF
+        STRING ")" DELIMITED BY SIZE INTO CB-Q WITH POINTER EXPR-PTR
+        *> its low 16 bits are the result's bytes 2*SR-J + 1, + 2
+        MOVE CB-Q TO SR-EXPR
+        MOVE 2 TO CB-NB
+        MOVE VXD TO CB-DST
+        COMPUTE CB-OFF = SR-J * 2
+        PERFORM EMIT-CCID-BYTES
+        MOVE 0 TO CB-OFF
+        *> the rest is the next column's carry (under 2^19: three bytes)
+        IF SR-J < 3
+            MOVE SPACES TO CB-Q
+            STRING SR-EXPR DELIMITED BY "  " " / 65536" DELIMITED BY SIZE
+                   INTO CB-Q
+            MOVE CB-Q TO SR-EXPR
+            MOVE SPACES TO CB-Q
+            STRING "(" DELIMITED BY SIZE SR-EXPR DELIMITED BY "  "
+                   ")" DELIMITED BY SIZE INTO CB-Q
+            MOVE 3 TO CB-NB
+            IF FUNCTION MOD(SR-J, 2) = 0
+                MOVE "CC-LB(9)" TO CB-DST
+            ELSE
+                MOVE "CC-LB(10)" TO CB-DST
+            END-IF
+            PERFORM EMIT-CCID-BYTES
+        END-IF
+    END-PERFORM.
+
+*> ZX-SRC (64 bits) -> its four 16-bit limbs, unsigned, in CC-L(GN-I + 1..4)
+EMIT-SPLIT-LIMBS.
+    MOVE ZX-SRC TO MS-SRC
+    PERFORM IS-LITERAL
+    IF MS-LIT = "Y"
+        MOVE ZX-SRC TO LH-SRC
+        MOVE 8 TO LH-NB
+        PERFORM LIT-HEX
+        MOVE LH-TXT(3:16) TO BM-HEX
+    ELSE
+        PERFORM MAKE-VX
+    END-IF
+    PERFORM VARYING SR-J FROM 0 BY 1 UNTIL SR-J > 3
+        COMPUTE NUM-VAL = GN-I + SR-J + 1
+        PERFORM ED-NUM
+        MOVE NUM-TXT TO SF-TXT
+        MOVE SPACES TO E-LINE
+        STRING "    MOVE LOW-VALUES TO CC-LB(" DELIMITED BY SIZE
+               SF-TXT DELIMITED BY SPACE ")." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+        MOVE SPACES TO E-LINE
+        IF MS-LIT = "Y"
+            STRING '    MOVE X"' DELIMITED BY SIZE BM-HEX(SR-J * 4 + 1:4) DELIMITED BY SIZE
+                   '" TO CC-LB(' DELIMITED BY SIZE SF-TXT DELIMITED BY SPACE
+                   ")(1:2)." DELIMITED BY SIZE INTO E-LINE
+        ELSE
+            COMPUTE NUM-VAL = SR-J * 2 + 1
+            PERFORM ED-NUM
+            STRING "    MOVE " DELIMITED BY SIZE VXS DELIMITED BY SPACE
+                   "(" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                   ":2) TO CC-LB(" DELIMITED BY SIZE SF-TXT DELIMITED BY SPACE
+                   ")(1:2)." DELIMITED BY SIZE INTO E-LINE
+        END-IF
+        PERFORM EMIT
+    END-PERFORM.
+
+*> ZX-DST (T64X, T64Y or T64) := ZX-SRC zero-extended from ZX-NB bytes
+EMIT-ZEXT-TO.
+    MOVE SPACES TO E-LINE
+    STRING "    MOVE LOW-VALUES TO " DELIMITED BY SIZE ZX-DST DELIMITED BY SPACE
+           "B." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    MOVE ZX-NB TO NUM-VAL
+    PERFORM ED-NUM
+    MOVE ZX-SRC TO MS-SRC
+    PERFORM IS-LITERAL
+    IF MS-LIT = "Y"
+        MOVE ZX-SRC TO LH-SRC
+        MOVE ZX-NB TO LH-NB
+        PERFORM LIT-HEX
+        MOVE SPACES TO E-LINE
+        STRING "    MOVE " DELIMITED BY SIZE LH-TXT DELIMITED BY SPACE
+               " TO " DELIMITED BY SIZE ZX-DST DELIMITED BY SPACE
+               "B(1:" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+               ")." DELIMITED BY SIZE INTO E-LINE
+    ELSE
+        PERFORM MAKE-VX
+        MOVE SPACES TO E-LINE
+        STRING "    MOVE " DELIMITED BY SIZE VXS DELIMITED BY SPACE
+               "(1:" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+               ") TO " DELIMITED BY SIZE ZX-DST DELIMITED BY SPACE
+               "B(1:" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+               ")." DELIMITED BY SIZE INTO E-LINE
+    END-IF
+    PERFORM EMIT.
+
+*> CB-DST bytes CB-OFF+1..CB-OFF+CB-NB := bytes 0..CB-NB-1 of CB-Q (CB-OFF is
+*> normally 0; set it, then put it back), a parenthesized C-able
+*> expression whose value is in [0, 2^63): byte j is Q / 2^8j - Q / 2^(8j+8)
+*> * 256, read back through CC-ID. Two lines a byte: Q can be long.
+EMIT-CCID-BYTES.
+    PERFORM VARYING CB-J FROM 0 BY 1 UNTIL CB-J >= CB-NB
+        COMPUTE CB-E = 8 * CB-J
+        PERFORM CB-DIVISOR
+        MOVE CB-D2 TO CB-D1
+        COMPUTE CB-E = 8 * CB-J + 8
+        PERFORM CB-DIVISOR
+        MOVE SPACES TO E-LINE
+        STRING "    MOVE CC-ID(" DELIMITED BY SIZE CB-Q DELIMITED BY "  "
+               CB-D1 DELIMITED BY "  " INTO E-LINE
+        PERFORM EMIT
+        COMPUTE NUM-VAL = CB-OFF + CB-J + 1
+        PERFORM ED-NUM
+        MOVE SPACES TO E-LINE
+        IF CB-E < 64
+            STRING "        - " DELIMITED BY SIZE CB-Q DELIMITED BY "  "
+                   CB-D2 DELIMITED BY "  " " * 256" DELIMITED BY SIZE
+                   " + 1:1) TO " DELIMITED BY SIZE CB-DST DELIMITED BY SPACE
+                   "(" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                   ":1)." DELIMITED BY SIZE INTO E-LINE
+        ELSE
+            STRING "        + 1:1) TO " DELIMITED BY SIZE CB-DST DELIMITED BY SPACE
+                   "(" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                   ":1)." DELIMITED BY SIZE INTO E-LINE
+        END-IF
+        PERFORM EMIT
+    END-PERFORM.
+
+*> CB-E -> CB-D2: " / 2^CB-E" as text (empty for 2^0; cobc takes no
+*> literal past 2^31 - 1 in a reference modification, so CC-P2 past 2^24)
+CB-DIVISOR.
+    MOVE SPACES TO CB-D2
+    EVALUATE TRUE
+        WHEN CB-E = 0
+            CONTINUE
+        WHEN CB-E <= 24
+            COMPUTE NUM-VAL = TP2(CB-E + 1)
+            PERFORM ED-NUM
+            STRING " / " DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                   INTO CB-D2
+        WHEN OTHER
+            COMPUTE NUM-VAL = CB-E + 1
+            PERFORM ED-NUM
+            STRING " / CC-P2(" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                   ")" DELIMITED BY SIZE INTO CB-D2
+    END-EVALUATE.
+
+*> lshr/ashr by a constant k, for w = 8/16/32. T64X := the w-bit value
+*> as unsigned (lshr), or the value + 2^(w-1) (ashr: shifts the range to
+*> [0, 2^w), and floor(x / 2^k) = floor((x + 2^(w-1)) / 2^k) - 2^(w-1-k)).
+*> Byte j of the quotient is T64X / 2^k / 2^8j mod 256, which CC-ID reads.
+EMIT-NATIVE-SHR.
+    MOVE NA-C TO NA-K
+    MOVE NA-A TO MS-SRC
+    PERFORM MAKE-VX
+    IF OP = "lshr"
+        MOVE "    MOVE LOW-VALUES TO T64XB." TO E-LINE
+        PERFORM EMIT
+        MOVE NA-NB TO NUM-VAL
+        PERFORM ED-NUM
+        MOVE SPACES TO E-LINE
+        STRING "    MOVE " DELIMITED BY SIZE VXS DELIMITED BY SPACE
+               "(1:" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+               ") TO T64XB(1:" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+               ")." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+    ELSE
+        MOVE SPACES TO E-LINE
+        STRING "    MOVE " DELIMITED BY SIZE NA-A DELIMITED BY SPACE
+               " TO T64X." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+        EVALUATE TW
+            WHEN 8  MOVE "    ADD 128 TO T64X." TO E-LINE
+            WHEN 16 MOVE "    ADD 32768 TO T64X." TO E-LINE
+            WHEN 32 MOVE "    ADD 2147483647 TO T64X. ADD 1 TO T64X." TO E-LINE
+        END-EVALUATE
+        PERFORM EMIT
+    END-IF
+    MOVE SPACES TO E-LINE
+    STRING "    MOVE LOW-VALUES TO " DELIMITED BY SIZE VXD DELIMITED BY SPACE
+           "." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    *> the quotient's bytes: every one mod 256, so even a slot that is not
+    *> canonical (an nsw op that overflowed) can't index outside CC-ID
+    MOVE NA-K TO SR-E
+    PERFORM SR-QUOTIENT
+    MOVE SPACES TO CB-Q
+    STRING "(" DELIMITED BY SIZE SR-EXPR DELIMITED BY "  "
+           ")" DELIMITED BY SIZE INTO CB-Q
+    COMPUTE CB-NB = (TW - NA-K + 7) / 8
+    MOVE VXD TO CB-DST
+    PERFORM EMIT-CCID-BYTES
+    IF OP = "ashr"
+        COMPUTE NUM-VAL = TP2(TW - NA-K)
+        PERFORM ED-NUM
+        MOVE SPACES TO E-LINE
+        STRING "    SUBTRACT " DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+               " FROM " DELIMITED BY SIZE DX DELIMITED BY SPACE
+               "." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+    END-IF.
+
+*> SR-E -> SR-EXPR, the C-able text for T64X / 2^SR-E (cobc allows no
+*> literal past 2^31 - 1 in a reference modification: 2^31 is two steps)
+SR-QUOTIENT.
+    MOVE SPACES TO SR-EXPR
+    EVALUATE TRUE
+        WHEN SR-E = 0
+            MOVE "T64X" TO SR-EXPR
+        WHEN SR-E <= 30
+            COMPUTE NUM-VAL = TP2(SR-E + 1)
+            PERFORM ED-NUM
+            STRING "T64X / " DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                   INTO SR-EXPR
+        WHEN OTHER
+            MOVE "T64X / 1073741824 / 2" TO SR-EXPR
+    END-EVALUATE.
+
 *> --------------------------------------------- and / or / xor
 *> COBOL has no bitwise operators on numbers. i1 gets IF statements,
 *> "xor x, -1" (bitwise NOT) is -1 - x, and everything else is a call to
@@ -1888,24 +3230,24 @@ DO-BITOP.
         WHEN TW = 1 AND OP = "and"
             STRING "    IF " DELIMITED BY SIZE M1 DELIMITED BY SPACE
                    " NOT = 0 AND " DELIMITED BY SIZE M2 DELIMITED BY SPACE
-                   " NOT = 0 MOVE 1 TO " DELIMITED BY SIZE
-                   DX DELIMITED BY SPACE " ELSE MOVE 0 TO " DELIMITED BY SIZE
+                   " NOT = 0 MOVE CC-ONE TO " DELIMITED BY SIZE
+                   DX DELIMITED BY SPACE " ELSE MOVE ZERO TO " DELIMITED BY SIZE
                    DX DELIMITED BY SPACE " END-IF." DELIMITED BY SIZE
                    INTO E-LINE
             PERFORM EMIT
         WHEN TW = 1 AND OP = "or"
             STRING "    IF " DELIMITED BY SIZE M1 DELIMITED BY SPACE
                    " NOT = 0 OR " DELIMITED BY SIZE M2 DELIMITED BY SPACE
-                   " NOT = 0 MOVE 1 TO " DELIMITED BY SIZE
-                   DX DELIMITED BY SPACE " ELSE MOVE 0 TO " DELIMITED BY SIZE
+                   " NOT = 0 MOVE CC-ONE TO " DELIMITED BY SIZE
+                   DX DELIMITED BY SPACE " ELSE MOVE ZERO TO " DELIMITED BY SIZE
                    DX DELIMITED BY SPACE " END-IF." DELIMITED BY SIZE
                    INTO E-LINE
             PERFORM EMIT
         WHEN TW = 1 AND OP = "xor"
             STRING "    IF " DELIMITED BY SIZE M1 DELIMITED BY SPACE
                    " NOT = " DELIMITED BY SIZE M2 DELIMITED BY SPACE
-                   " MOVE 1 TO " DELIMITED BY SIZE
-                   DX DELIMITED BY SPACE " ELSE MOVE 0 TO " DELIMITED BY SIZE
+                   " MOVE CC-ONE TO " DELIMITED BY SIZE
+                   DX DELIMITED BY SPACE " ELSE MOVE ZERO TO " DELIMITED BY SIZE
                    DX DELIMITED BY SPACE " END-IF." DELIMITED BY SIZE
                    INTO E-LINE
             PERFORM EMIT
@@ -1917,19 +3259,27 @@ DO-BITOP.
         WHEN TW > 64
             PERFORM EMIT-WIDE-BITOP
         WHEN OTHER
+            *> narrow: and/or with a mask of whole bytes (x & 255, x | 0xFF00)
+            *> is byte moves
+            PERFORM BYTE-MASK-PLAN
+            PERFORM NARROW-START
+            IF NV-ON = "Y"
+                PERFORM EMIT-BYTE-MASK
+            END-IF
+            PERFORM NARROW-ELSE
             *> GnuCOBOL's CBL_AND / CBL_OR / CBL_XOR combine byte buffers:
             *> target := source op target. Both values are canonical
             *> (sign-extended to 64 bits), and and/or/xor of sign-extended
             *> values is sign-extended, so the result needs no wrap. 8.6x
             *> faster than peeling bits with MOD 2 (bench/fnv).
-            MOVE SPACES TO E-LINE
-            STRING "    MOVE " DELIMITED BY SIZE M1 DELIMITED BY SPACE
-                   " TO BOP-A." DELIMITED BY SIZE INTO E-LINE
-            PERFORM EMIT
-            MOVE SPACES TO E-LINE
-            STRING "    MOVE " DELIMITED BY SIZE M2 DELIMITED BY SPACE
-                   " TO BOP-B." DELIMITED BY SIZE INTO E-LINE
-            PERFORM EMIT
+            MOVE M1 TO MS-SRC
+            MOVE "BOP-A" TO MS-DST
+            MOVE "BOP-AB" TO VXD
+            PERFORM EMIT-MOVE-TO-REG
+            MOVE M2 TO MS-SRC
+            MOVE "BOP-B" TO MS-DST
+            MOVE "BOP-BB" TO VXD
+            PERFORM EMIT-MOVE-TO-REG
             EVALUATE OP
                 WHEN "and"
                     MOVE '    CALL "CBL_AND" USING BOP-A BOP-B BY VALUE 8.' TO E-LINE
@@ -1943,7 +3293,97 @@ DO-BITOP.
             STRING "    MOVE BOP-B TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
                    "." DELIMITED BY SIZE INTO E-LINE
             PERFORM EMIT
+            PERFORM NARROW-END
     END-EVALUATE.
+
+*> -> NV-WANT: and/or of a slot (BM-SRC) with a constant whose eight
+*> (sign-extended) bytes are each 00 or FF (BM-HEX, from LIT-HEX)
+BYTE-MASK-PLAN.
+    MOVE "N" TO NV-WANT
+    IF (OP NOT = "and" AND OP NOT = "or") OR DX(1:2) NOT = "V("
+        EXIT PARAGRAPH
+    END-IF
+    MOVE M2 TO MS-SRC
+    PERFORM IS-LITERAL
+    IF MS-LIT = "Y" AND M1(1:2) = "V("
+        MOVE M1 TO BM-SRC
+        MOVE M2 TO LH-SRC
+    ELSE
+        MOVE M1 TO MS-SRC
+        PERFORM IS-LITERAL
+        IF MS-LIT = "Y" AND M2(1:2) = "V("
+            MOVE M2 TO BM-SRC
+            MOVE M1 TO LH-SRC
+        ELSE
+            EXIT PARAGRAPH
+        END-IF
+    END-IF
+    MOVE 8 TO LH-NB
+    PERFORM LIT-HEX
+    MOVE LH-TXT(3:16) TO BM-HEX
+    PERFORM VARYING BM-I FROM 1 BY 1 UNTIL BM-I > 8
+        IF BM-HEX(2 * BM-I - 1:2) NOT = "00" AND BM-HEX(2 * BM-I - 1:2) NOT = "FF"
+            EXIT PARAGRAPH
+        END-IF
+    END-PERFORM
+    MOVE "Y" TO NV-WANT.
+
+*> and: zero, then copy the source's bytes under each run of FF;
+*> or: copy, then FF over each run of FF
+EMIT-BYTE-MASK.
+    MOVE DX TO MS-SRC
+    PERFORM MAKE-VX
+    MOVE VXS TO VXD
+    MOVE BM-SRC TO MS-SRC
+    PERFORM MAKE-VX
+    MOVE SPACES TO E-LINE
+    IF OP = "and"
+        STRING "    MOVE LOW-VALUES TO " DELIMITED BY SIZE VXD DELIMITED BY SPACE
+               "." DELIMITED BY SIZE INTO E-LINE
+    ELSE
+        STRING "    MOVE " DELIMITED BY SIZE BM-SRC DELIMITED BY SPACE
+               " TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
+               "." DELIMITED BY SIZE INTO E-LINE
+    END-IF
+    PERFORM EMIT
+    MOVE 1 TO BM-I
+    PERFORM UNTIL BM-I > 8
+        IF BM-HEX(2 * BM-I - 1:2) = "FF"
+            MOVE BM-I TO BM-J
+            PERFORM UNTIL BM-J > 8
+                IF BM-HEX(2 * BM-J - 1:2) NOT = "FF"
+                    EXIT PERFORM
+                END-IF
+                ADD 1 TO BM-J
+            END-PERFORM
+            *> bytes BM-I .. BM-J - 1
+            MOVE BM-I TO NUM-VAL
+            PERFORM ED-NUM
+            MOVE NUM-TXT TO SF-TXT
+            COMPUTE NUM-VAL = BM-J - BM-I
+            PERFORM ED-NUM
+            MOVE SPACES TO E-LINE
+            IF OP = "and"
+                STRING "    MOVE " DELIMITED BY SIZE VXS DELIMITED BY SPACE
+                       "(" DELIMITED BY SIZE SF-TXT DELIMITED BY SPACE
+                       ":" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                       ") TO " DELIMITED BY SIZE VXD DELIMITED BY SPACE
+                       "(" DELIMITED BY SIZE SF-TXT DELIMITED BY SPACE
+                       ":" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                       ")." DELIMITED BY SIZE INTO E-LINE
+            ELSE
+                STRING '    MOVE ALL X"FF" TO ' DELIMITED BY SIZE
+                       VXD DELIMITED BY SPACE
+                       "(" DELIMITED BY SIZE SF-TXT DELIMITED BY SPACE
+                       ":" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                       ")." DELIMITED BY SIZE INTO E-LINE
+            END-IF
+            PERFORM EMIT
+            MOVE BM-J TO BM-I
+        ELSE
+            ADD 1 TO BM-I
+        END-IF
+    END-PERFORM.
 
 *> and/or/xor on i65..i120: split each operand (unsigned, mod 2^w) into a
 *> low 64 bits (as a signed int64, so it fits BINARY-DOUBLE) and a high
@@ -2073,8 +3513,8 @@ DO-ICMP.
 *> "  MOVE 1 TO DX ELSE MOVE 0 TO DX END-IF."  (closes an IF from above)
 EMIT-BOOL-TAIL.
     MOVE SPACES TO E-LINE
-    STRING "        MOVE 1 TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
-           " ELSE MOVE 0 TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
+    STRING "        MOVE CC-ONE TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
+           " ELSE MOVE ZERO TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
            " END-IF." DELIMITED BY SIZE INTO E-LINE
     PERFORM EMIT.
 
@@ -2091,12 +3531,52 @@ DO-SELECT.
     MOVE A(6) TO OPND
     PERFORM RESOLVE-OPERAND
     MOVE OPX TO M2
+    MOVE SPACES TO SEL-COND
+    STRING X1 DELIMITED BY SPACE " NOT = 0" DELIMITED BY SIZE INTO SEL-COND
+    PERFORM EMIT-SELECT-MOVES.
+
+*> "IF SEL-COND, DX := M1, else DX := M2", with a narrow variant that puts
+*> other constants than 0, 1 and -1 in as bytes (MOVE-SRC-TXT)
+EMIT-SELECT-MOVES.
+    MOVE "N" TO NV-WANT
+    IF DX(1:2) = "V("
+        MOVE M1 TO MS-SRC
+        PERFORM IS-LITERAL
+        IF MS-LIT = "Y" AND M1 NOT = "0" AND M1 NOT = "1" AND M1 NOT = "-1"
+            MOVE "Y" TO NV-WANT
+        END-IF
+        MOVE M2 TO MS-SRC
+        PERFORM IS-LITERAL
+        IF MS-LIT = "Y" AND M2 NOT = "0" AND M2 NOT = "1" AND M2 NOT = "-1"
+            MOVE "Y" TO NV-WANT
+        END-IF
+    END-IF
+    PERFORM NARROW-START
+    IF NV-ON = "Y"
+        MOVE "Y" TO MS-NARROW
+        PERFORM EMIT-SELECT-PAIR
+        MOVE "N" TO MS-NARROW
+    END-IF
+    PERFORM NARROW-ELSE
+    PERFORM EMIT-SELECT-PAIR
+    PERFORM NARROW-END.
+
+EMIT-SELECT-PAIR.
+    MOVE DX TO MS-DST
+    MOVE M1 TO MS-SRC
+    PERFORM MOVE-SRC-TXT
     MOVE SPACES TO E-LINE
-    STRING "    IF " DELIMITED BY SIZE X1 DELIMITED BY SPACE
-           " NOT = 0 MOVE " DELIMITED BY SIZE M1 DELIMITED BY SPACE
-           " TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
-           " ELSE MOVE " DELIMITED BY SIZE M2 DELIMITED BY SPACE
-           " TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
+    STRING "    IF " DELIMITED BY SIZE SEL-COND DELIMITED BY "  "
+           INTO E-LINE
+    PERFORM EMIT
+    MOVE SPACES TO E-LINE
+    STRING "        " DELIMITED BY SIZE MS-TXT DELIMITED BY "  "
+           INTO E-LINE
+    PERFORM EMIT
+    MOVE M2 TO MS-SRC
+    PERFORM MOVE-SRC-TXT
+    MOVE SPACES TO E-LINE
+    STRING "        ELSE " DELIMITED BY SIZE MS-TXT DELIMITED BY "  "
            " END-IF." DELIMITED BY SIZE INTO E-LINE
     PERFORM EMIT.
 
@@ -2323,8 +3803,8 @@ DO-CMPXCHG.
            ")" DELIMITED BY SIZE INTO E-LINE
     PERFORM EMIT
     MOVE SPACES TO E-LINE
-    STRING "        MOVE 1 TO " DELIMITED BY SIZE X3 DELIMITED BY SPACE
-           " ELSE MOVE 0 TO " DELIMITED BY SIZE X3 DELIMITED BY SPACE
+    STRING "        MOVE CC-ONE TO " DELIMITED BY SIZE X3 DELIMITED BY SPACE
+           " ELSE MOVE ZERO TO " DELIMITED BY SIZE X3 DELIMITED BY SPACE
            " END-IF." DELIMITED BY SIZE INTO E-LINE
     PERFORM EMIT.
 
@@ -2367,8 +3847,8 @@ DO-OVERFLOW.
                FULL-TXT DELIMITED BY SPACE "))" DELIMITED BY SIZE INTO E-LINE
         PERFORM EMIT
         MOVE SPACES TO E-LINE
-        STRING "        MOVE 1 TO " DELIMITED BY SIZE X3 DELIMITED BY SPACE
-               " ELSE MOVE 0 TO " DELIMITED BY SIZE X3 DELIMITED BY SPACE
+        STRING "        MOVE CC-ONE TO " DELIMITED BY SIZE X3 DELIMITED BY SPACE
+               " ELSE MOVE ZERO TO " DELIMITED BY SIZE X3 DELIMITED BY SPACE
                " END-IF." DELIMITED BY SIZE INTO E-LINE
         PERFORM EMIT
         MOVE SPACES TO E-LINE
@@ -2405,8 +3885,8 @@ DO-OVERFLOW.
     END-IF
     PERFORM EMIT
     MOVE SPACES TO E-LINE
-    STRING "        MOVE 1 TO " DELIMITED BY SIZE X3 DELIMITED BY SPACE
-           " ELSE MOVE 0 TO " DELIMITED BY SIZE X3 DELIMITED BY SPACE
+    STRING "        MOVE CC-ONE TO " DELIMITED BY SIZE X3 DELIMITED BY SPACE
+           " ELSE MOVE ZERO TO " DELIMITED BY SIZE X3 DELIMITED BY SPACE
            " END-IF." DELIMITED BY SIZE INTO E-LINE
     PERFORM EMIT
     PERFORM EMIT-WRAP-TBIG.
@@ -2449,7 +3929,35 @@ DO-CAST.
             IF TW = 1
                 PERFORM EMIT-MOVE-M1-DX
             ELSE IF FN-WIDE = "N" AND (TW = 8 OR TW = 16 OR TW = 32)
-                *> the low bytes into a zeroed 8-byte field: memcpy, no GMP
+                *> the low bytes into a zeroed 8-byte field: memcpy, no GMP.
+                *> Narrow: straight into the zeroed slot.
+                IF M1(1:2) = "V(" AND DX(1:2) = "V("
+                    MOVE "Y" TO NV-WANT
+                ELSE
+                    MOVE "N" TO NV-WANT
+                END-IF
+                PERFORM NARROW-START
+                IF NV-ON = "Y"
+                    MOVE DX TO MS-SRC
+                    PERFORM MAKE-VX
+                    MOVE VXS TO VXD
+                    MOVE M1 TO MS-SRC
+                    PERFORM MAKE-VX
+                    COMPUTE NUM-VAL = TW / 8
+                    PERFORM ED-NUM
+                    MOVE SPACES TO E-LINE
+                    STRING "    MOVE LOW-VALUES TO " DELIMITED BY SIZE
+                           VXD DELIMITED BY SPACE "." DELIMITED BY SIZE INTO E-LINE
+                    PERFORM EMIT
+                    MOVE SPACES TO E-LINE
+                    STRING "    MOVE " DELIMITED BY SIZE VXS DELIMITED BY SPACE
+                           "(1:" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                           ") TO " DELIMITED BY SIZE VXD DELIMITED BY SPACE
+                           "(1:" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                           ")." DELIMITED BY SIZE INTO E-LINE
+                    PERFORM EMIT
+                END-IF
+                PERFORM NARROW-ELSE
                 MOVE SPACES TO E-LINE
                 STRING "    MOVE " DELIMITED BY SIZE M1 DELIMITED BY SPACE
                        " TO T64." DELIMITED BY SIZE INTO E-LINE
@@ -2467,6 +3975,7 @@ DO-CAST.
                 STRING "    MOVE T64X TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
                        "." DELIMITED BY SIZE INTO E-LINE
                 PERFORM EMIT
+                PERFORM NARROW-END
             ELSE
                 MOVE SPACES TO E-LINE
                 STRING "    COMPUTE " DELIMITED BY SIZE DX DELIMITED BY SPACE
@@ -2482,8 +3991,8 @@ DO-CAST.
             IF TW = 1
                 MOVE SPACES TO E-LINE
                 STRING "    IF " DELIMITED BY SIZE M1 DELIMITED BY SPACE
-                       " NOT = 0 MOVE -1 TO " DELIMITED BY SIZE
-                       DX DELIMITED BY SPACE " ELSE MOVE 0 TO " DELIMITED BY SIZE
+                       " NOT = 0 MOVE CC-MONE TO " DELIMITED BY SIZE
+                       DX DELIMITED BY SPACE " ELSE MOVE ZERO TO " DELIMITED BY SIZE
                        DX DELIMITED BY SPACE " END-IF." DELIMITED BY SIZE
                        INTO E-LINE
                 PERFORM EMIT
@@ -2494,13 +4003,41 @@ DO-CAST.
             MOVE A(4) TO TY
             PERFORM TYPE-WIDTH
             IF FN-WIDE = "N" AND (TW = 8 OR TW = 16 OR TW = 32)
-                *> the low bytes, read back as signed: two's complement
+                *> the low bytes, read back as signed: two's complement.
+                *> Narrow: the low bytes of the slot, sign-extended.
+                IF M1(1:2) = "V(" AND DX(1:2) = "V("
+                    MOVE "Y" TO NV-WANT
+                ELSE
+                    MOVE "N" TO NV-WANT
+                END-IF
+                PERFORM NARROW-START
+                IF NV-ON = "Y"
+                    MOVE DX TO MS-SRC
+                    PERFORM MAKE-VX
+                    MOVE VXS TO VXD
+                    MOVE M1 TO MS-SRC
+                    PERFORM MAKE-VX
+                    COMPUTE SF-NB = TW / 8
+                    MOVE SF-NB TO NUM-VAL
+                    PERFORM ED-NUM
+                    MOVE SPACES TO E-LINE
+                    STRING "    MOVE " DELIMITED BY SIZE VXS DELIMITED BY SPACE
+                           "(1:" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                           ") TO " DELIMITED BY SIZE VXD DELIMITED BY SPACE
+                           "(1:" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                           ")." DELIMITED BY SIZE INTO E-LINE
+                    PERFORM EMIT
+                    MOVE VXD TO SF-VX
+                    PERFORM EMIT-SIGN-FILL
+                END-IF
+                PERFORM NARROW-ELSE
                 MOVE SPACES TO E-LINE
                 STRING "    MOVE " DELIMITED BY SIZE M1 DELIMITED BY SPACE
                        " TO T64." DELIMITED BY SIZE INTO E-LINE
                 PERFORM EMIT
                 MOVE TW TO LOWB-W
                 PERFORM EMIT-LOW-BYTES-T64
+                PERFORM NARROW-END
                 EXIT PARAGRAPH
             END-IF
             MOVE SPACES TO E-LINE
@@ -2513,9 +4050,11 @@ DO-CAST.
     END-EVALUATE.
 
 EMIT-MOVE-M1-DX.
+    MOVE M1 TO MS-SRC
+    MOVE DX TO MS-DST
+    PERFORM MOVE-SRC-TXT
     MOVE SPACES TO E-LINE
-    STRING "    MOVE " DELIMITED BY SIZE M1 DELIMITED BY SPACE
-           " TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
+    STRING "    " DELIMITED BY SIZE MS-TXT DELIMITED BY "  "
            "." DELIMITED BY SIZE INTO E-LINE
     PERFORM EMIT.
 
@@ -2648,6 +4187,39 @@ DO-LOAD.
         PERFORM EMIT-WRAP-TBIG
         EXIT PARAGRAPH
     END-IF
+    *> narrow: the bytes straight into the slot, then sign-extended
+    IF DX(1:2) = "V("
+        MOVE "Y" TO NV-WANT
+    ELSE
+        MOVE "N" TO NV-WANT
+    END-IF
+    PERFORM NARROW-START
+    IF NV-ON = "Y"
+        MOVE DX TO MS-SRC
+        PERFORM MAKE-VX
+        MOVE SPACES TO E-LINE
+        IF SZ-TXT = "8"
+            STRING "    MOVE CC-MEM(" DELIMITED BY SIZE X1 DELIMITED BY SPACE
+                   " + 1:8) TO " DELIMITED BY SIZE VXS DELIMITED BY SPACE
+                   "." DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
+        ELSE
+            STRING "    MOVE CC-MEM(" DELIMITED BY SIZE X1 DELIMITED BY SPACE
+                   " + 1:" DELIMITED BY SIZE SZ-TXT DELIMITED BY SPACE
+                   ") TO " DELIMITED BY SIZE VXS DELIMITED BY SPACE
+                   "(1:" DELIMITED BY SIZE SZ-TXT DELIMITED BY SPACE
+                   ")." DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
+            EVALUATE SZ-TXT
+                WHEN "1" MOVE 1 TO SF-NB
+                WHEN "2" MOVE 2 TO SF-NB
+                WHEN OTHER MOVE 4 TO SF-NB
+            END-EVALUATE
+            MOVE VXS TO SF-VX
+            PERFORM EMIT-SIGN-FILL
+        END-IF
+    END-IF
+    PERFORM NARROW-ELSE
     MOVE SPACES TO E-LINE
     STRING "    MOVE CC-MEM(" DELIMITED BY SIZE X1 DELIMITED BY SPACE
            " + 1:" DELIMITED BY SIZE SZ-TXT DELIMITED BY SPACE
@@ -2658,7 +4230,8 @@ DO-LOAD.
     STRING "    MOVE " DELIMITED BY SIZE M1 DELIMITED BY SPACE
            " TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
            "." DELIMITED BY SIZE INTO E-LINE
-    PERFORM EMIT.
+    PERFORM EMIT
+    PERFORM NARROW-END.
 
 *> store T v, ptr p
 DO-STORE.
@@ -2697,6 +4270,56 @@ DO-STORE.
         PERFORM EMIT
         EXIT PARAGRAPH
     END-IF
+    PERFORM EMIT-STORE-X3.
+
+*> CC-MEM(X1 + 1:SZ-TXT) := X3 (a slot or a constant; X1 may hold spaces,
+*> "CC-SP + 8"), M1/M2 the punning
+*> registers for the size (SET-PUN-REGS)
+EMIT-STORE-X3.
+    *> a constant: its bytes, as an X"..." literal (any slots)
+    MOVE X3 TO MS-SRC
+    PERFORM IS-LITERAL
+    IF MS-LIT = "Y"
+        MOVE X3 TO LH-SRC
+        EVALUATE SZ-TXT
+            WHEN "1" MOVE 1 TO LH-NB
+            WHEN "2" MOVE 2 TO LH-NB
+            WHEN "4" MOVE 4 TO LH-NB
+            WHEN OTHER MOVE 8 TO LH-NB
+        END-EVALUATE
+        PERFORM LIT-HEX
+        MOVE SPACES TO E-LINE
+        STRING "    MOVE " DELIMITED BY SIZE LH-TXT DELIMITED BY SPACE
+               " TO CC-MEM(" DELIMITED BY SIZE X1 DELIMITED BY "  "
+               " + 1:" DELIMITED BY SIZE SZ-TXT DELIMITED BY SPACE
+               ")." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+        EXIT PARAGRAPH
+    END-IF
+    *> narrow: the slot's low bytes are the value's bytes
+    IF X3(1:2) = "V("
+        MOVE "Y" TO NV-WANT
+    ELSE
+        MOVE "N" TO NV-WANT
+    END-IF
+    PERFORM NARROW-START
+    IF NV-ON = "Y"
+        PERFORM MAKE-VX
+        MOVE SPACES TO E-LINE
+        IF SZ-TXT = "8"
+            STRING "    MOVE " DELIMITED BY SIZE VXS DELIMITED BY SPACE
+                   " TO CC-MEM(" DELIMITED BY SIZE X1 DELIMITED BY "  "
+                   " + 1:8)." DELIMITED BY SIZE INTO E-LINE
+        ELSE
+            STRING "    MOVE " DELIMITED BY SIZE VXS DELIMITED BY SPACE
+                   "(1:" DELIMITED BY SIZE SZ-TXT DELIMITED BY SPACE
+                   ") TO CC-MEM(" DELIMITED BY SIZE X1 DELIMITED BY "  "
+                   " + 1:" DELIMITED BY SIZE SZ-TXT DELIMITED BY SPACE
+                   ")." DELIMITED BY SIZE INTO E-LINE
+        END-IF
+        PERFORM EMIT
+    END-IF
+    PERFORM NARROW-ELSE
     MOVE SPACES TO E-LINE
     STRING "    MOVE " DELIMITED BY SIZE X3 DELIMITED BY SPACE
            " TO " DELIMITED BY SIZE M1 DELIMITED BY SPACE
@@ -2704,10 +4327,11 @@ DO-STORE.
     PERFORM EMIT
     MOVE SPACES TO E-LINE
     STRING "    MOVE " DELIMITED BY SIZE M2 DELIMITED BY SPACE
-           " TO CC-MEM(" DELIMITED BY SIZE X1 DELIMITED BY SPACE
+           " TO CC-MEM(" DELIMITED BY SIZE X1 DELIMITED BY "  "
            " + 1:" DELIMITED BY SIZE SZ-TXT DELIMITED BY SPACE
            ")." DELIMITED BY SIZE INTO E-LINE
-    PERFORM EMIT.
+    PERFORM EMIT
+    PERFORM NARROW-END.
 
 *> i65..i120 live in 16 bytes: low 64 bits, then the (signed) rest.
 EMIT-WIDE-LOAD.
@@ -2918,6 +4542,11 @@ DO-GEP.
     MOVE SPACES TO EXPR
     MOVE 1 TO EXPR-PTR
     STRING OPE DELIMITED BY SPACE INTO EXPR WITH POINTER EXPR-PTR
+    *> the narrow form (GEP-NATIVE) collects the same sum as base + GN-K +
+    *> the GN-N terms index * size
+    MOVE "Y" TO GN-OK
+    MOVE OPX TO GN-BASE
+    MOVE 0 TO GN-K GN-N
     MOVE A(1) TO CUR-TY
     PERFORM VARYING K FROM 5 BY 2 UNTIL K > AN
         IF K > 5 AND CUR-TY(1:1) NOT = "["
@@ -2947,6 +4576,7 @@ DO-GEP.
                 PERFORM ED-NUM
                 STRING " + " DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
                        INTO EXPR WITH POINTER EXPR-PTR
+                ADD ST-FOFF(FS-IDX, GEP-FIELD) TO GN-K
             END-IF
             MOVE ST-FTY(FS-IDX, GEP-FIELD) TO CUR-TY
         ELSE
@@ -2965,14 +4595,101 @@ DO-GEP.
                 STRING " + (" DELIMITED BY SIZE OPE DELIMITED BY SPACE
                        " * " DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
                        ")" DELIMITED BY SIZE INTO EXPR WITH POINTER EXPR-PTR
+                MOVE OPX TO MS-SRC
+                PERFORM IS-LITERAL
+                EVALUATE TRUE
+                    WHEN MS-LIT = "Y"
+                        COMPUTE GN-K = GN-K + FUNCTION NUMVAL(OPX) * TS-SIZE
+                            ON SIZE ERROR MOVE "N" TO GN-OK
+                        END-COMPUTE
+                    WHEN OPX(1:2) = "V(" AND GN-N < 16
+                         AND TS-SIZE > 0 AND TS-SIZE < 65536
+                        ADD 1 TO GN-N
+                        MOVE OPX TO GN-IDX(GN-N)
+                        MOVE TS-SIZE TO GN-SZ(GN-N)
+                    WHEN OTHER
+                        MOVE "N" TO GN-OK
+                END-EVALUATE
             END-IF
         END-IF
     END-PERFORM
+    MOVE GN-BASE TO MS-SRC
+    PERFORM IS-LITERAL
+    IF MS-LIT = "Y"
+        COMPUTE GN-K = GN-K + FUNCTION NUMVAL(GN-BASE)
+            ON SIZE ERROR MOVE "N" TO GN-OK
+        END-COMPUTE
+        MOVE SPACES TO GN-BASE
+    ELSE
+        IF GN-BASE(1:2) NOT = "V("
+            MOVE "N" TO GN-OK
+        END-IF
+    END-IF
+    IF GN-K < -2147483648 OR GN-K > 2147483647 OR DX(1:2) NOT = "V("
+        MOVE "N" TO GN-OK
+    END-IF
+    MOVE GN-OK TO NV-WANT
+    PERFORM NARROW-START
+    IF NV-ON = "Y"
+        PERFORM GEP-NATIVE
+    END-IF
+    PERFORM NARROW-ELSE
     MOVE SPACES TO E-LINE
     STRING "    COMPUTE " DELIMITED BY SIZE DX DELIMITED BY SPACE
            " = " DELIMITED BY SIZE EXPR(1:EXPR-PTR - 1) DELIMITED BY SIZE
            "." DELIMITED BY SIZE INTO E-LINE
-    PERFORM EMIT.
+    PERFORM EMIT
+    PERFORM NARROW-END.
+
+*> DX := GN-BASE + GN-K + sum of GN-IDX(i) * GN-SZ(i), mod 2^32 (wasm32
+*> addresses), with native adds (EMIT-NATIVE-ARITH's notes): each
+*> index * size is made in T64X by EMIT-MUL-CONST, or goes straight
+*> through CC-XI when the size is 1.
+GEP-NATIVE.
+    MOVE DX TO MS-SRC
+    PERFORM MAKE-VX
+    MOVE VXS TO VXD
+    MOVE SPACES TO E-LINE
+    IF GN-BASE = SPACES
+        STRING "    MOVE ZERO TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
+               "." DELIMITED BY SIZE INTO E-LINE
+    ELSE
+        STRING "    MOVE " DELIMITED BY SIZE GN-BASE DELIMITED BY SPACE
+               " TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
+               "." DELIMITED BY SIZE INTO E-LINE
+    END-IF
+    PERFORM EMIT
+    PERFORM VARYING GN-I FROM 1 BY 1 UNTIL GN-I > GN-N
+        IF GN-SZ(GN-I) = 1
+            MOVE SPACES TO E-LINE
+            STRING "    SET CC-XI TO " DELIMITED BY SIZE
+                   GN-IDX(GN-I) DELIMITED BY SPACE
+                   ". ADD CC-XI TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
+                   "." DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
+        ELSE
+            MOVE GN-IDX(GN-I) TO MC-X
+            MOVE GN-SZ(GN-I) TO MC-C
+            MOVE "T64X" TO MC-ACC
+            PERFORM EMIT-MUL-CONST
+            MOVE SPACES TO E-LINE
+            STRING "    SET CC-XI TO T64X. ADD CC-XI TO " DELIMITED BY SIZE
+                   DX DELIMITED BY SPACE "." DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
+        END-IF
+    END-PERFORM
+    IF GN-K NOT = 0
+        MOVE GN-K TO NUM-VAL
+        PERFORM ED-NUM
+        MOVE SPACES TO E-LINE
+        STRING "    ADD " DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+               " TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
+               "." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+    END-IF
+    MOVE VXD TO SF-VX
+    MOVE 4 TO SF-NB
+    PERFORM EMIT-SIGN-FILL.
 
 *> ---------------------------------------------------------------- call
 DO-CALL.
@@ -3232,12 +4949,16 @@ EMIT-ARG-MOVES.
             STRING "    MOVE " DELIMITED BY SIZE OPX DELIMITED BY SPACE
                    " TO CC-WARG(" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
                    ")." DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
         ELSE
-            STRING "    MOVE " DELIMITED BY SIZE OPX DELIMITED BY SPACE
-                   " TO CC-ARG(" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
-                   ")." DELIMITED BY SIZE INTO E-LINE
+            MOVE OPX TO MS-SRC
+            MOVE SPACES TO MS-DST VXD
+            STRING "CC-ARG(" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                   ")" DELIMITED BY SIZE INTO MS-DST
+            STRING "CC-ARGX(" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                   ")" DELIMITED BY SIZE INTO VXD
+            PERFORM EMIT-MOVE-TO-REG
         END-IF
-        PERFORM EMIT
     END-PERFORM
     IF VA-MODE = "Y"
         COMPUTE NUM-VAL = VA-NFIX + 1
@@ -3265,8 +4986,7 @@ EMIT-VA-BUFFER.
     STRING "    SUBTRACT " DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
            " FROM CC-SP." DELIMITED BY SIZE INTO E-LINE
     PERFORM EMIT
-    MOVE "    COMPUTE CC-SP = CC-SP - FUNCTION MOD(CC-SP, 16)." TO E-LINE
-    PERFORM EMIT
+    *> (VA-TOTAL is a multiple of 16, so CC-SP stays aligned)
     MOVE 0 TO VA-OFF
     PERFORM VARYING SJ FROM VA-FIRST BY 1 UNTIL SJ > SPLIT-N
         PERFORM VA-SLOT
@@ -3276,19 +4996,13 @@ EMIT-VA-BUFFER.
         MOVE SPLIT-TY(SJ) TO FCTX
         MOVE SPLIT-VAL(SJ) TO OPND
         PERFORM RESOLVE-OPERAND
-        MOVE SPACES TO E-LINE
-        STRING "    MOVE " DELIMITED BY SIZE OPX DELIMITED BY SPACE
-               " TO " DELIMITED BY SIZE M1 DELIMITED BY SPACE
-               "." DELIMITED BY SIZE INTO E-LINE
-        PERFORM EMIT
+        MOVE OPX TO X3
         MOVE VA-OFF TO NUM-VAL
         PERFORM ED-NUM
-        MOVE SPACES TO E-LINE
-        STRING "    MOVE " DELIMITED BY SIZE M2 DELIMITED BY SPACE
-               " TO CC-MEM(CC-SP + " DELIMITED BY SIZE
-               NUM-TXT DELIMITED BY SPACE " + 1:" DELIMITED BY SIZE
-               SZ-TXT DELIMITED BY SPACE ")." DELIMITED BY SIZE INTO E-LINE
-        PERFORM EMIT
+        MOVE SPACES TO X1
+        STRING "CC-SP + " DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+               INTO X1
+        PERFORM EMIT-STORE-X3
         ADD VA-SIZE TO VA-OFF
     END-PERFORM.
 
@@ -3342,12 +5056,14 @@ EMIT-BYVAL-COPY.
     MOVE TS-SIZE TO NUM-VAL
     PERFORM ED-NUM
     MOVE NUM-TXT TO BV-SIZE-TXT
+    *> CC-SP is always 16-byte aligned (DO-ALLOCA), so taking the size
+    *> rounded up to 16 keeps it so: no FUNCTION MOD at run time
+    COMPUTE NUM-VAL = TS-SIZE + 15
+    COMPUTE NUM-VAL = NUM-VAL - FUNCTION MOD(NUM-VAL, 16)
+    PERFORM ED-NUM
     MOVE SPACES TO E-LINE
-    STRING "    SUBTRACT " DELIMITED BY SIZE BV-SIZE-TXT DELIMITED BY SPACE
+    STRING "    SUBTRACT " DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
            " FROM CC-SP." DELIMITED BY SIZE INTO E-LINE
-    PERFORM EMIT
-    *> 16, not 8: CC-SP stays 16-byte aligned for the callee (DO-ALLOCA)
-    MOVE "    COMPUTE CC-SP = CC-SP - FUNCTION MOD(CC-SP, 16)." TO E-LINE
     PERFORM EMIT
     MOVE SPACES TO E-LINE
     STRING "    MOVE CC-MEM(" DELIMITED BY SIZE BV-SRC DELIMITED BY SPACE
@@ -3573,51 +5289,15 @@ DO-INTRINSIC.
             PERFORM EMIT
             PERFORM EMIT-WRAP-TBIG
         WHEN CALLEE(1:10) = "llvm.fshl." OR CALLEE(1:10) = "llvm.fshr."
-            *> funnel shift (a rotate when a = b): concatenate a:b, shift,
-            *> keep one word. Done with powers of two, naturally.
-            MOVE SPLIT-TY(1) TO TY
-            PERFORM TYPE-WIDTH
-            MOVE SPLIT-VAL(1) TO OPND
-            PERFORM RESOLVE-OPERAND
-            MOVE OPE TO X1
-            MOVE SPLIT-VAL(2) TO OPND
-            PERFORM RESOLVE-OPERAND
-            MOVE OPE TO X2
-            MOVE SPLIT-VAL(3) TO OPND
-            PERFORM RESOLVE-OPERAND
-            MOVE TW TO NUM-VAL
-            PERFORM ED-NUM
-            *> T64 = shift amount mod width (for fshr: width - that)
-            MOVE SPACES TO E-LINE
-            STRING "    COMPUTE T64 = FUNCTION MOD(" DELIMITED BY SIZE
-                   OPE DELIMITED BY SPACE ", " DELIMITED BY SIZE
-                   NUM-TXT DELIMITED BY SPACE ")." DELIMITED BY SIZE
-                   INTO E-LINE
-            PERFORM EMIT
-            IF CALLEE(10:1) = "r"
-                MOVE SPACES TO E-LINE
-                STRING "    IF T64 NOT = 0 COMPUTE T64 = " DELIMITED BY SIZE
-                       NUM-TXT DELIMITED BY SPACE " - T64 END-IF." DELIMITED BY SIZE
-                       INTO E-LINE
-                PERFORM EMIT
+            *> narrow: an i32 funnel shift by a constant (SHA-1's rotates)
+            PERFORM FSH-PLAN
+            PERFORM NARROW-START
+            IF NV-ON = "Y"
+                PERFORM EMIT-NATIVE-FSH
             END-IF
-            MOVE SPACES TO E-LINE
-            *> (a mod 2^(w-k)) * 2^k, not (a mod 2^w) * 2^k: for an i64 the
-            *> latter reaches 2^127, past TBIG's 38 digits, silently.
-            STRING "    COMPUTE TBIG = FUNCTION MOD(" DELIMITED BY SIZE
-                   X1 DELIMITED BY SPACE ", (2 ** (" DELIMITED BY SIZE
-                   NUM-TXT DELIMITED BY SPACE " - T64))) * (2 ** T64)" DELIMITED BY SIZE
-                   INTO E-LINE
-            PERFORM EMIT
-            MOVE SPACES TO E-LINE
-            STRING "        + FUNCTION INTEGER(FUNCTION MOD(" DELIMITED BY SIZE
-                   X2 DELIMITED BY SPACE ", " DELIMITED BY SIZE
-                   FULL-TXT DELIMITED BY SPACE ") / (2 ** (" DELIMITED BY SIZE
-                   NUM-TXT DELIMITED BY SPACE " - T64)))." DELIMITED BY SIZE
-                   INTO E-LINE
-            PERFORM EMIT
-            *> T64 = 0: the second term is b / 2^w = 0 (floor), as required
-            PERFORM EMIT-WRAP-TBIG
+            PERFORM NARROW-ELSE
+            PERFORM DO-FSH-GENERAL
+            PERFORM NARROW-END
         WHEN CALLEE(1:13) = "llvm.va_start"
             *> *ap = the hidden buffer pointer this function was given
             MOVE "%__va" TO OPND
@@ -3784,27 +5464,151 @@ DO-MINMAX.
     ELSE
         MOVE "<" TO COP
     END-IF
-    MOVE SPACES TO E-LINE
-    IF CALLEE(6:1) = "u"
-        STRING "    IF FUNCTION MOD(" DELIMITED BY SIZE
-               X1 DELIMITED BY SPACE ", " DELIMITED BY SIZE
-               FULL-TXT DELIMITED BY SPACE ") " DELIMITED BY SIZE
-               COP DELIMITED BY SPACE " FUNCTION MOD(" DELIMITED BY SIZE
-               X2 DELIMITED BY SPACE ", " DELIMITED BY SIZE
-               FULL-TXT DELIMITED BY SPACE ")" DELIMITED BY SIZE
-               INTO E-LINE
+    MOVE SPACES TO SEL-COND
+    IF CALLEE(6:1) = "u" AND TW > 1
+        *> unsigned order on canonical values, as in DO-ICMP: no MOD
+        IF COP = "<"
+            STRING "(" DELIMITED BY SIZE X1 DELIMITED BY SPACE
+                   " >= 0 AND " DELIMITED BY SIZE X2 DELIMITED BY SPACE
+                   " < 0) OR ((" DELIMITED BY SIZE INTO SEL-COND
+        ELSE
+            STRING "(" DELIMITED BY SIZE X1 DELIMITED BY SPACE
+                   " < 0 AND " DELIMITED BY SIZE X2 DELIMITED BY SPACE
+                   " >= 0) OR ((" DELIMITED BY SIZE INTO SEL-COND
+        END-IF
+        MOVE SPACES TO NA-CHK
+        STRING SEL-COND DELIMITED BY "  "
+               X1 DELIMITED BY SPACE " >= 0 AND " DELIMITED BY SIZE
+               X2 DELIMITED BY SPACE " >= 0 OR " DELIMITED BY SIZE
+               X1 DELIMITED BY SPACE " < 0 AND " DELIMITED BY SIZE
+               X2 DELIMITED BY SPACE " < 0) AND " DELIMITED BY SIZE
+               X1 DELIMITED BY SPACE " " DELIMITED BY SIZE
+               COP DELIMITED BY SPACE " " DELIMITED BY SIZE
+               X2 DELIMITED BY SPACE ")" DELIMITED BY SIZE INTO NA-CHK
+        MOVE NA-CHK TO SEL-COND
     ELSE
-        STRING "    IF " DELIMITED BY SIZE X1 DELIMITED BY SPACE
-               " " DELIMITED BY SIZE COP DELIMITED BY SPACE
-               " " DELIMITED BY SIZE X2 DELIMITED BY SPACE INTO E-LINE
+        STRING X1 DELIMITED BY SPACE " " DELIMITED BY SIZE COP DELIMITED BY SPACE
+               " " DELIMITED BY SIZE X2 DELIMITED BY SPACE INTO SEL-COND
     END-IF
+    PERFORM EMIT-SELECT-MOVES.
+
+*> funnel shift (a rotate when a = b): concatenate a:b, shift, keep one
+*> word. Done with powers of two, naturally.
+DO-FSH-GENERAL.
+    MOVE SPLIT-TY(1) TO TY
+    PERFORM TYPE-WIDTH
+    MOVE SPLIT-VAL(1) TO OPND
+    PERFORM RESOLVE-OPERAND
+    MOVE OPE TO X1
+    MOVE SPLIT-VAL(2) TO OPND
+    PERFORM RESOLVE-OPERAND
+    MOVE OPE TO X2
+    MOVE SPLIT-VAL(3) TO OPND
+    PERFORM RESOLVE-OPERAND
+    MOVE TW TO NUM-VAL
+    PERFORM ED-NUM
+    *> T64 = shift amount mod width (for fshr: width - that)
+    MOVE SPACES TO E-LINE
+    STRING "    COMPUTE T64 = FUNCTION MOD(" DELIMITED BY SIZE
+           OPE DELIMITED BY SPACE ", " DELIMITED BY SIZE
+           NUM-TXT DELIMITED BY SPACE ")." DELIMITED BY SIZE
+           INTO E-LINE
+    PERFORM EMIT
+    IF CALLEE(9:1) = "r"
+        MOVE SPACES TO E-LINE
+        STRING "    IF T64 NOT = 0 COMPUTE T64 = " DELIMITED BY SIZE
+               NUM-TXT DELIMITED BY SPACE " - T64 END-IF." DELIMITED BY SIZE
+               INTO E-LINE
+        PERFORM EMIT
+    END-IF
+    MOVE SPACES TO E-LINE
+    *> (a mod 2^(w-k)) * 2^k, not (a mod 2^w) * 2^k: for an i64 the
+    *> latter reaches 2^127, past TBIG's 38 digits, silently.
+    STRING "    COMPUTE TBIG = FUNCTION MOD(" DELIMITED BY SIZE
+           X1 DELIMITED BY SPACE ", (2 ** (" DELIMITED BY SIZE
+           NUM-TXT DELIMITED BY SPACE " - T64))) * (2 ** T64)" DELIMITED BY SIZE
+           INTO E-LINE
     PERFORM EMIT
     MOVE SPACES TO E-LINE
-    STRING "        MOVE " DELIMITED BY SIZE M1 DELIMITED BY SPACE
-           " TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
-           " ELSE MOVE " DELIMITED BY SIZE M2 DELIMITED BY SPACE
-           " TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
-           " END-IF." DELIMITED BY SIZE INTO E-LINE
+    STRING "        + FUNCTION INTEGER(FUNCTION MOD(" DELIMITED BY SIZE
+           X2 DELIMITED BY SPACE ", " DELIMITED BY SIZE
+           FULL-TXT DELIMITED BY SPACE ") / (2 ** (" DELIMITED BY SIZE
+           NUM-TXT DELIMITED BY SPACE " - T64)))." DELIMITED BY SIZE
+           INTO E-LINE
+    PERFORM EMIT
+    *> T64 = 0: the second term is b / 2^w = 0 (floor), as required
+    PERFORM EMIT-WRAP-TBIG.
+
+*> -> NV-WANT: an i32 fshl/fshr of two slots by a constant. NA-A, NA-B, NA-C
+*> become a, b and s for (a << s) | (b >> (32 - s)); FS-K the amount mod 32.
+FSH-PLAN.
+    MOVE "N" TO NV-WANT
+    MOVE SPLIT-TY(1) TO TY
+    PERFORM TYPE-WIDTH
+    IF TW NOT = 32 OR DX(1:2) NOT = "V("
+        EXIT PARAGRAPH
+    END-IF
+    MOVE SPLIT-VAL(1) TO OPND
+    PERFORM RESOLVE-OPERAND
+    MOVE OPX TO NA-A
+    MOVE SPLIT-VAL(2) TO OPND
+    PERFORM RESOLVE-OPERAND
+    MOVE OPX TO NA-B
+    MOVE SPLIT-VAL(3) TO OPND
+    PERFORM RESOLVE-OPERAND
+    MOVE OPX TO MS-SRC
+    PERFORM IS-LITERAL
+    IF MS-LIT = "N" OR NA-A(1:2) NOT = "V(" OR NA-B(1:2) NOT = "V("
+        EXIT PARAGRAPH
+    END-IF
+    COMPUTE FS-K = FUNCTION MOD(FUNCTION NUMVAL(OPX), 32)
+    IF CALLEE(9:1) = "l"
+        MOVE FS-K TO NA-C
+    ELSE
+        COMPUTE NA-C = 32 - FS-K
+    END-IF
+    MOVE "Y" TO NV-WANT.
+
+*> The high part b >> (32 - s) (< 2^s) into T64 through CC-ID, a << s into
+*> the slot (EMIT-NATIVE-SHL), then one into the other: the bits don't
+*> overlap, so | is +.
+EMIT-NATIVE-FSH.
+    MOVE DX TO MS-SRC
+    PERFORM MAKE-VX
+    MOVE VXS TO VXD
+    MOVE 4 TO NA-NB
+    IF FS-K = 0
+        MOVE SPACES TO E-LINE
+        IF CALLEE(9:1) = "l"
+            STRING "    MOVE " DELIMITED BY SIZE NA-A DELIMITED BY SPACE
+                   " TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
+                   "." DELIMITED BY SIZE INTO E-LINE
+        ELSE
+            STRING "    MOVE " DELIMITED BY SIZE NA-B DELIMITED BY SPACE
+                   " TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
+                   "." DELIMITED BY SIZE INTO E-LINE
+        END-IF
+        PERFORM EMIT
+        EXIT PARAGRAPH
+    END-IF
+    MOVE NA-B TO ZX-SRC
+    MOVE 4 TO ZX-NB
+    MOVE "T64X" TO ZX-DST
+    PERFORM EMIT-ZEXT-TO
+    MOVE "    MOVE LOW-VALUES TO T64B." TO E-LINE
+    PERFORM EMIT
+    COMPUTE SR-E = 32 - NA-C
+    PERFORM SR-QUOTIENT
+    MOVE SPACES TO CB-Q
+    STRING "(" DELIMITED BY SIZE SR-EXPR DELIMITED BY "  "
+           ")" DELIMITED BY SIZE INTO CB-Q
+    MOVE 4 TO CB-NB
+    MOVE "T64B" TO CB-DST
+    PERFORM EMIT-CCID-BYTES
+    PERFORM EMIT-NATIVE-SHL
+    MOVE SPACES TO E-LINE
+    STRING "    SET CC-XI TO T64. ADD CC-XI TO " DELIMITED BY SIZE
+           DX DELIMITED BY SPACE "." DELIMITED BY SIZE INTO E-LINE
     PERFORM EMIT.
 
 *> --------------------------------------------------------- terminators
@@ -3892,8 +5696,8 @@ BA-LOOKUP.
         END-IF
     END-PERFORM
     IF BA-K = 0
-        IF BA-N >= 1024
-            MOVE "more than 1024 label addresses (ROADMAP 13)" TO FATAL-MSG
+        IF BA-N >= 8192
+            MOVE "more than 8192 label addresses (ROADMAP 13)" TO FATAL-MSG
             PERFORM FATAL
         END-IF
         ADD 1 TO BA-N
@@ -3932,8 +5736,8 @@ DO-INDIRECTBR.
                 END-IF
                 ADD 1 TO BA-J
             END-PERFORM
-            IF IB-N >= 1024
-                MOVE "indirectbr with over 1024 targets (ROADMAP 13)" TO FATAL-MSG
+            IF IB-N >= 8192
+                MOVE "indirectbr with over 8192 targets (ROADMAP 13)" TO FATAL-MSG
                 PERFORM FATAL
             END-IF
             ADD 1 TO IB-N
@@ -4098,11 +5902,13 @@ DO-RET.
         IF IW = "Y"
             STRING "    MOVE " DELIMITED BY SIZE OPX DELIMITED BY SPACE
                    " TO CC-WRET." DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
         ELSE
-            STRING "    MOVE " DELIMITED BY SIZE OPX DELIMITED BY SPACE
-                   " TO CC-RET." DELIMITED BY SIZE INTO E-LINE
+            MOVE OPX TO MS-SRC
+            MOVE "CC-RET" TO MS-DST
+            MOVE "CC-RETX" TO VXD
+            PERFORM EMIT-MOVE-TO-REG
         END-IF
-        PERFORM EMIT
     END-IF
     MOVE "    MOVE FRAME-SP TO CC-SP." TO E-LINE
     PERFORM EMIT
@@ -5620,6 +7426,14 @@ ED-NUM.
     MOVE FUNCTION TRIM(NUM-ED) TO NUM-TXT.
 
 EMIT.
+    IF EMIT-TAG NOT = SPACE AND EMIT-TO = "B"
+        *> one of two variants: END-FUNCTION keeps the one that matches
+        *> the function's slots, and drops the "!" and the tag
+        MOVE E-LINE TO EM-SAVE
+        MOVE SPACES TO E-LINE
+        STRING "!" DELIMITED BY SIZE EMIT-TAG DELIMITED BY SIZE
+               EM-SAVE(1:254) DELIMITED BY SIZE INTO E-LINE
+    END-IF
     IF EMIT-TO = "I"
         IF INIT-N >= 200000
             MOVE "more than 200000 global initializer lines" TO FATAL-MSG

@@ -87,7 +87,7 @@
   <div class="tear top" aria-hidden="true"></div>
   <div class="doom-inner">
     <h2 id="doom-h" class="doom-title">It runs DOOM.</h2>
-    <p class="doom-sub">DOOM (1993, C) &rarr; clang &rarr; LLVM IR &rarr; cobolc &rarr; <b data-stat="doom.cob_lines">287,374</b> lines of COBOL &rarr; GnuCOBOL &rarr; <b data-stat="doom.c_lines">2,524,115</b> lines of C &rarr; clang &rarr; WebAssembly &rarr; this tab.</p>
+    <p class="doom-sub">DOOM (1993, C) &rarr; clang &rarr; LLVM IR &rarr; cobolc &rarr; <b data-stat="doom.cob_lines">341,775</b> lines of COBOL &rarr; GnuCOBOL &rarr; <b data-stat="doom.c_lines">1,818,287</b> lines of C &rarr; clang &rarr; WebAssembly &rarr; this tab.</p>
     <div class="crt">
       <div class="crt-glass">
         <canvas id="doom-canvas" width="320" height="200" aria-label="DOOM, running on COBOL"></canvas>
@@ -97,7 +97,7 @@
             <button class="key red" id="doom-play" type="button">Play</button>
             <button class="key" id="doom-verify" type="button">Verify against native</button>
           </div>
-          <p class="doom-size">Downloads <span data-stat="doom.wasm_gz_mb">?</span> MB of WebAssembly and <span data-stat="doom.wad_gz_mb">?</span> MB of Freedoom game data, then spends about ten seconds in COBOL before the first frame. Patience was a virtue in 1959 too.</p>
+          <p class="doom-size">Downloads <span data-stat="doom.wasm_gz_mb">?</span> MB of WebAssembly and <span data-stat="doom.wad_gz_mb">?</span> MB of Freedoom game data, then spends <span data-stat="doom.init_s">a few</span> seconds in COBOL before the first frame (on the machine that built this page). Patience was a virtue in 1959 too.</p>
         </div>
         <div class="crt-loading" id="doom-loading" hidden>
           <div class="bar"><span id="doom-bar"></span></div>
@@ -120,7 +120,7 @@
     <p class="verify-result" id="verify-result" role="status"></p>
     <div class="doom-help">
       <p><b>Keys.</b> Arrows move. Ctrl fires, Space opens doors, Shift runs, Alt strafes, Enter selects, Esc is the menu, 1&ndash;7 pick weapons.</p>
-      <p><b>About the frame rate.</b> About two frames a second on the 2.3 GHz server core this page was built on, after about ten seconds of starting up. Your computer is probably faster. Every pixel goes through COBOL arithmetic. GnuCOBOL adds two binary integers with a C <code>+</code>, but anything involving <code>FUNCTION MOD</code> takes a detour through GMP bignums. DOOM was designed for a 33&nbsp;MHz 486. It is now running on what is, in spirit, a 1959 business computer.</p>
+      <p><b>About the frame rate.</b> <span data-stat="doom.fps">About 30</span> frames a second on the machine that built this page (<span data-stat="doom.cpu">a server core</span>), after <span data-stat="doom.init_s">a few</span> seconds of starting up, measured when it was built. It used to be under one. Every pixel goes through COBOL, and GnuCOBOL does every <code>COMPUTE</code> in GMP bignums, so DOOM's arithmetic is mostly not <code>COMPUTE</code> any more: an add is <code>SET</code> on an <code>INDEX</code> item, which is secretly a C <code>int</code>, and a shift or a division is a reference modification, which GnuCOBOL works out in C, read back one byte at a time from a table of the numbers 0 to 255. DOOM was designed for a 33&nbsp;MHz 486. It is now running on what is, in spirit, a 1959 business computer.</p>
       <p><b>Verify against native.</b> Plays Freedoom's first demo with a fake clock and hashes frame 60. The hash must equal the one from DOOM compiled natively by gcc on x86-64: <code>9d926b6d9c032a99</code>. Every pixel identical, after a round trip through COBOL.</p>
     </div>
     <div class="doom-cobol">
@@ -157,7 +157,7 @@
     </div>
   </div>
   <h3>Stage 2: the compiler compiles the compiler</h3>
-  <p class="measure">The translator itself went round. Its 5,649 lines of COBOL became 22,700 lines of C (cobc), then 12 MB of COBOL (cobolc, with GnuCOBOL's runtime and GMP compiled along), then 2.2 million lines of C (cobc again), then a 35 MB executable. That executable is a C-to-COBOL compiler. It translates all 32 tests it was given into exactly the same COBOL as the original, byte for byte, about 400 times more slowly.</p>
+  <p class="measure">The translator itself went round. Its 5,649 lines of COBOL became 22,700 lines of C (cobc), then 12 MB of COBOL (cobolc, with GnuCOBOL's runtime and GMP compiled along), then 2.2 million lines of C (cobc again), then a 35 MB executable. That executable is a C-to-COBOL compiler. It translated all 32 tests it was given into exactly the same COBOL as the original, byte for byte, about 400 times more slowly.</p>
   <p class="pencil note-ouro" aria-hidden="true">GnuCOBOL's runtime,<br>compiled to COBOL,<br>running COBOL.<br>we checked. twice.</p>
 </section>
 
@@ -179,9 +179,9 @@
     <thead><tr><th>Benchmark</th><th>What it stresses</th><th>Phase 2 start</th><th>Now</th><th>Native</th><th>Times slower</th></tr></thead>
     <tbody></tbody>
   </table>
-  <p class="measure small">The biggest win came from noticing that every <code>COMPUTE</code> on a packed-decimal field converts both operands to GMP bignums and back. Storing values as native 64-bit integers made FNV hashing 150 times faster. It is still 22 times slower than native. That is the improved version.</p>
-  <p class="measure small">Then a profile of DOOM showed 70% of its time in GMP anyway: GnuCOBOL does <em>every</em> <code>COMPUTE</code> in decimal, even on binary fields, and a division trims trailing zeros one digit at a time. Every function call aligned its stack with thirteen <code>FUNCTION MOD</code>s. Now shifts by whole bytes are byte moves, unsigned compares are sign tests, and stack frames are laid out at compile time. DOOM starts 3.7 times faster and draws frames 2.3 times faster, and frame 60 still hashes the same as native.</p>
-  <p class="pencil note-speed" aria-hidden="true">0.247 s for fib(25).<br>we consider this<br>a win.</p>
+  <p class="measure small">The biggest win came from noticing that every <code>COMPUTE</code> on a packed-decimal field converts both operands to GMP bignums and back. Storing values as native 64-bit integers made FNV hashing 150 times faster. It is still about ten times slower than native. That is the improved version.</p>
+  <p class="measure small">Then a profile of DOOM showed 70% of its time in GMP anyway: GnuCOBOL does <em>every</em> <code>COMPUTE</code> in decimal, even on binary fields, and a division trims trailing zeros one digit at a time. So cobolc stopped asking it to compute. Loads and stores became byte moves. An add became <code>SET CC-XI TO b</code> then <code>ADD CC-XI TO a</code>, because an <code>INDEX</code> item is a C <code>int</code> and adding one to a field is the one sum GnuCOBOL does natively. A shift or a division became <code>MOVE CC-ID(x / 16 - x / 4096 * 256 + 1:1)</code>, because a reference modification's offset is the one place GnuCOBOL evaluates <code>/</code> in C, and <code>CC-ID</code> holds the bytes 0 to 255, so the answer comes back one byte at a time. DOOM went from 32 seconds to start and 0.8 frames a second to the numbers above, and frame 60 still hashes the same as native.</p>
+  <p class="pencil note-speed" aria-hidden="true">0.037 s for fib(25).<br>we consider this<br>a win.</p>
 </section>
 
 <!-- ================================================================ PAGE 6: incidents -->

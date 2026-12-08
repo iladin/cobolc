@@ -1,11 +1,11 @@
 {
-  "bench_source": "docs/BENCH.md, 2026-12-08: best of 3 on 2 CPUs (Intel Xeon @ 2.30GHz), cobc 3.1.2. Native is gcc -O0; native runs take about a millisecond, so ratios are rough. Lua is from the milestone 18 run.",
+  "bench_source": "docs/BENCH.md, 2026-12-08: best of 3 on 2 CPUs (Intel Xeon @ 2.30GHz), cobc 3.1.2. Native is gcc -O0; native runs take a few milliseconds, so ratios are rough. \"Now\" is the run after the native-arithmetic work (make bench-lua).",
   "bench": [
-    {"name": "fib", "what": "fib(25): calls and compares", "before": 0.676, "now": 0.124, "native": 0.002},
-    {"name": "fnv", "what": "FNV-1a over 200k ints: xor and multiply", "before": 6.621, "now": 0.046, "native": 0.002},
-    {"name": "arith", "what": "the same loop, with + instead of xor", "before": 0.480, "now": 0.050, "native": 0.002},
-    {"name": "harmonic", "what": "20k steps of s += 1.0 / i: softfloat", "before": 0.445, "now": 0.436, "native": 0.001},
-    {"name": "lua", "what": "Lua 5.4 and musl, saying hello", "before": 9.714, "now": 1.198, "native": 0.002}
+    {"name": "fib", "what": "fib(25): calls and compares", "before": 0.676, "now": 0.037, "native": 0.002},
+    {"name": "fnv", "what": "FNV-1a over 200k ints: xor and multiply", "before": 6.621, "now": 0.021, "native": 0.002},
+    {"name": "arith", "what": "the same loop, with + instead of xor", "before": 0.480, "now": 0.021, "native": 0.002},
+    {"name": "harmonic", "what": "20k steps of s += 1.0 / i: softfloat", "before": 0.445, "now": 0.431, "native": 0.002},
+    {"name": "lua", "what": "Lua 5.4 and musl, saying hello", "before": 9.714, "now": 0.154, "native": 0.003}
   ],
   "incidents": [
     {
@@ -95,6 +95,14 @@
       "cause": "Lua's interpreter loop is one C function, so it became one 30,000-line COBOL program, then one enormous C function. GnuCOBOL's default C flags inline aggressively and add debug information.",
       "fix": "<code>c2cob</code> compiles GnuCOBOL's C with <code>-O0 -pipe</code>. DOOM's 2.5 million lines of C were later split into parts for the same reason.",
       "test": "tests/wasi/04_lua.c"
+    },
+    {
+      "headline": "Rotate right was rotate left",
+      "severity": "Silent. Every rotate right by a variable amount gave the wrong bits.",
+      "symptom": "Nothing failed. A new test that compares every arithmetic path with gcc found it.",
+      "cause": "LLVM's <code>llvm.fshr</code> (funnel shift right) and <code>llvm.fshl</code> differ in one letter, the ninth. cobolc looked at the tenth, which is always a dot, so every <code>fshr</code> was computed as an <code>fshl</code>. Rotates by a constant were spared: clang writes those all as <code>fshl</code>.",
+      "fix": "The ninth letter. The test runs adds, shifts, rotates, divisions and 64-bit multiplies at every width against <code>gcc -m32</code>.",
+      "test": "tests/40_native_alu.c"
     }
   ]
 }
