@@ -58,8 +58,8 @@ both in the workflow. If GCC runs out of memory on the Lua build, that is the `C
 
 **Done when:** a green badge in the README, and a PR that breaks `08_bits` goes red.
 
-**Done** (`.github/workflows/test.yml`). One surprise: `actions/checkout` can't fetch SHA-256 repositories,
-so the workflow checks out with plain `git init --object-format=sha256` + `fetch`. A commit message containing
+**Done** (`.github/workflows/test.yml`). One surprise: `actions/checkout` before 6.0.3 can't fetch SHA-256 repositories
+(it initializes a SHA-1 repo first). The workflow uses `@v6`. A commit message containing
 `[wasi]` also runs the real-libc suite.
 
 ## 12. `make bench`

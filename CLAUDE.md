@@ -152,7 +152,8 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
   always emits `WHEN 0` (NULL) for this reason. (Every test broke the moment that went missing.)
 - **Profile with callgrind, not gprof:** the time is in libcob and GMP (shared libraries). The cost of a `COMPUTE` is
   converting `COMP-3` fields to and from GMP numbers, not the arithmetic itself.
-- **`actions/checkout` can't fetch SHA-256 repos** (this is one). CI checks out with plain git. A test in `tests/` that
+- **This repo is SHA-256:** `actions/checkout` needs `@v6` (6.0.3+) or `@v7`; older versions init a SHA-1 repo and fail
+  with "mismatched algorithms". A test in `tests/` that
   uses `--wasi` needs wasi-libc, so CI's `make test` job builds it (cached).
 - **reg2mem makes phi values memory traffic, and memory is the expensive part here.** Lua's computed-goto
   build is 20% slower than its `switch` because clang merges all dispatch sites into one block full of phis.
