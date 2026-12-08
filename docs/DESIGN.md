@@ -106,7 +106,14 @@ halves (the carry is part of the high half's expression), i64 `mul` on 16-bit li
 time, and i64 `sdiv` checks at run time that its operands are under 2^62, divides magnitudes, and jumps to the general
 `COMPUTE` otherwise. `tests/40_native_alu.c` checks all of it against `gcc -m32`.
 
-A function only learns that it is wide (an `i128` further down) after its earlier instructions are emitted, so each
+Integers of 121 to 256 bits (clang's containers for packed bitfields: a 162-bit struct is one `i168`) don't fit in
+COMP-3's 38 digits. They live in `VH(n)`, 32 bytes of two's complement, sign-extended, beside the function's other
+slots; `VHN(n, k)` is byte k as an unsigned number. Loads and stores move bytes, and/or/xor call `CBL_AND` and friends
+over 32 bytes, eq/ne compare the bytes, and a shift by a constant writes each result byte through `CC-ID` from two
+source bytes: `(VHN(s, i) * 4 - VHN(s, i) * 4 / 256 * 256) + VHN(s, i - 1) / 64` for `shl` by 2. Arithmetic on them
+is FATAL (ROADMAP 19b). Constants are turned into bytes by long division in the translator.
+
+A function only learns that it is wide (an `i96` further down) after its earlier instructions are emitted, so each
 narrow instruction is emitted twice, tagged: `!N` lines (byte views, native forms) and `!W` lines (the general form).
 `END-FUNCTION` keeps the set that matches the slots it declares.
 

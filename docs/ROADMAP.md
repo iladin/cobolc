@@ -276,6 +276,15 @@ Still open (19b): integers wider than 120 bits (`i128`, `i152` bitfield containe
 digits), IR lines of 64 KB or more (huge initializers), and seed 464 (3 ms natively, over 60 s in COBOL: a hang or a
 pathological slowdown, not yet diagnosed).
 
+19b, first part (after milestone 23): integers of 121 to 256 bits, in whole bytes, live in 32-byte slots `VH(n)`
+(DESIGN.md §3), and the instructions clang uses on bitfield containers work on them: load, store, shifts by a
+constant, and/or/xor, zext/sext/trunc, eq/ne, freeze [`41_huge_bitfields`]. Still FATAL: arithmetic, ordered
+compares and variable shifts on them (`__int128` math), and widths that aren't whole bytes.
+
+Seeds 1-1000 again, after that and the native arithmetic: **866 agree, 0 miscompile, 0 crash, 0 timeout**; 131
+skipped (native run > 1 s) and 3 loud limits, none of them integers: a literal struct type over 1 KB of text (287,
+529) and an IR line over 256 KB (318). Seed 464 runs in time now.
+
 ## 20. The Lua test suite
 
 `lua-5.4.7-tests` (the official one) exercises everything: the GC, string formatting, `goto`, coroutines,
@@ -400,7 +409,7 @@ Getting there fixed eight real bugs, most of them silent:
 ## Known paper cuts (small, good first tasks)
 
 - `alloca` inside loops leaks stack until return (clang puts static allocas in the entry block, so this is rare).
-- `i128` and odd widths (`i24`, `i48`) → FATAL. Wide bitwise ops and shifts (> 64 bits) → FATAL.
+- `__int128` arithmetic (add, mul, div, ordered compares on `i128`) → FATAL; `i128` bitfield containers work.
 - `long double` (`%Lf`): wasm32's `long double` is binary128, which softfloat doesn't do.
 - Whole-aggregate SSA values beyond `{T, i1}` (`load %struct.P`, general `insertvalue`) → FATAL.
 - `%e`/`%g` in the stand-in libc (musl has them under `--wasi`).

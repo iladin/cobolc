@@ -252,6 +252,42 @@ WORKING-STORAGE SECTION.
 01 AT-N                  BINARY-LONG.
 01 AT-CNT                BINARY-LONG.
 01 FN-NOREC              PIC X VALUE "N".
+*> integers wider than 120 bits (HUGE-*): 32-byte slots VH(n)
+01 FN-HUGE               PIC X VALUE "N".
+01 HG-DONE               PIC X.
+01 HG-TY                 PIC X(64).
+01 HG-W                  BINARY-LONG.
+01 HG-W2                 BINARY-LONG.
+01 HG-NB                 BINARY-LONG.
+01 HG-MB                 BINARY-LONG.
+01 HG-Q                  BINARY-LONG.
+01 HG-R                  BINARY-LONG.
+01 HG-I                  BINARY-LONG.
+01 HG-J                  BINARY-LONG.
+01 HG-K                  BINARY-LONG.
+01 HG-S                  PIC X(16).
+01 HG-D                  PIC X(16).
+01 HG-VS                 PIC X(24).
+01 HG-VD                 PIC X(24).
+01 HG-A                  PIC X(64).
+01 HG-B                  PIC X(64).
+01 HG-T1                 PIC X(16).
+01 HG-T2                 PIC X(16).
+01 HG-T3                 PIC X(16).
+01 HG-EXPR               PIC X(200).
+01 HL-SRC                PIC X(128).
+01 HL-HEX                PIC X(64).
+01 HL-NEG                PIC X.
+01 HL-LEN                BINARY-LONG.
+01 HL-I                  BINARY-LONG.
+01 HL-B                  BINARY-LONG.
+01 HL-REM                BINARY-LONG.
+01 HL-CUR                BINARY-LONG.
+01 HL-CARRY              BINARY-LONG.
+01 HL-DIGS.
+   05 HL-DIG             BINARY-LONG OCCURS 128.
+01 HL-BYTES.
+   05 HL-BYTE            BINARY-LONG OCCURS 32.
 01 FN-T-IDX              BINARY-LONG.
 01 FF-I                  BINARY-LONG.
 01 FN-ID-BASE            BINARY-DOUBLE SIGNED VALUE 1879048192.
@@ -1347,6 +1383,7 @@ START-FUNCTION.
     ADD 1 TO FN-COUNT
     MOVE "N" TO FN-WIDE
     MOVE "N" TO FN-NOREC
+    MOVE "N" TO FN-HUGE
     PERFORM VARYING K2 FROM 1 BY 1 UNTIL K2 > TOK-N
         IF TOK(K2)(1:1) = "#" AND TOK(K2)(2:1) IS NUMERIC
             MOVE 0 TO AT-N
@@ -1452,6 +1489,20 @@ END-FUNCTION.
         MOVE "      10 VX REDEFINES V PIC X(8)." TO E-LINE
     END-IF
     PERFORM WRITE-OUT
+    IF FN-HUGE = "Y"
+        *> integers wider than 120 bits: 32 bytes, two's complement,
+        *> little-endian, sign-extended; VHN reads one byte as a number
+        MOVE "01 LS-HUGE." TO E-LINE
+        PERFORM WRITE-OUT
+        MOVE SPACES TO E-LINE
+        STRING "   05 VH-E OCCURS " DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+               "." DELIMITED BY SIZE INTO E-LINE
+        PERFORM WRITE-OUT
+        MOVE "      10 VH PIC X(32)." TO E-LINE
+        PERFORM WRITE-OUT
+        MOVE "      10 VHN REDEFINES VH USAGE BINARY-CHAR UNSIGNED OCCURS 32." TO E-LINE
+        PERFORM WRITE-OUT
+    END-IF
     MOVE "PROCEDURE DIVISION." TO E-LINE
     PERFORM WRITE-OUT
     MOVE "BB-ENTRY." TO E-LINE
@@ -1596,6 +1647,11 @@ TRANSLATE-INSTR.
         MOVE DST TO OPND
         PERFORM RESOLVE-OPERAND
         MOVE OPX TO DX
+    END-IF
+    *> integers wider than 120 bits go to their own handlers
+    PERFORM HUGE-DISPATCH
+    IF HG-DONE = "Y"
+        EXIT PARAGRAPH
     END-IF
     EVALUATE OP
         WHEN "add" WHEN "sub" WHEN "mul" WHEN "shl"
@@ -5611,6 +5667,625 @@ EMIT-NATIVE-FSH.
            DX DELIMITED BY SPACE "." DELIMITED BY SIZE INTO E-LINE
     PERFORM EMIT.
 
+*> ----------------------------------------------------- huge integers
+*> COMP-3 stops at 38 digits, about i126. Wider integers are almost
+*> always clang's containers for packed bitfields (a 162-bit struct is
+*> one i168): loaded whole, cut up with shifts by constants and trunc,
+*> put back together with zext, and, or, and stored whole. Those live in
+*> VH(n), 32 bytes, little-endian two's complement, sign-extended to 256
+*> bits (so a byte-wise compare is equality). VHN(n, k) is byte k as a
+*> number, which a reference modification's C arithmetic can use: a
+*> shift writes each result byte through CC-ID (see EMIT-NATIVE-ARITH).
+*> Widths must be whole bytes up to 256 bits; arithmetic on them,
+*> ordered compares and shifts by a variable are FATAL (ROADMAP 19b).
+
+*> -> HG-DONE "Y" when the instruction was one with a huge operand
+HUGE-DISPATCH.
+    MOVE "N" TO HG-DONE
+    EVALUATE OP
+        WHEN "load" WHEN "store" WHEN "shl" WHEN "lshr" WHEN "ashr"
+        WHEN "and" WHEN "or" WHEN "xor" WHEN "add" WHEN "sub" WHEN "mul"
+        WHEN "sdiv" WHEN "udiv" WHEN "srem" WHEN "urem" WHEN "select"
+        WHEN "freeze"
+            MOVE A(1) TO HG-TY
+            PERFORM HUGE-OF
+            MOVE HG-W TO HG-W2
+            IF OP = "select"
+                MOVE A(3) TO HG-TY
+                PERFORM HUGE-OF
+            END-IF
+        WHEN "icmp"
+            MOVE A(2) TO HG-TY
+            PERFORM HUGE-OF
+        WHEN "zext" WHEN "sext" WHEN "trunc"
+            MOVE A(4) TO HG-TY
+            PERFORM HUGE-OF
+            MOVE HG-W TO HG-W2
+            MOVE A(1) TO HG-TY
+            PERFORM HUGE-OF
+            IF HG-W2 > 0 AND HG-W = 0
+                MOVE HG-W2 TO HG-W
+            END-IF
+        WHEN OTHER
+            EXIT PARAGRAPH
+    END-EVALUATE
+    IF HG-W = 0
+        EXIT PARAGRAPH
+    END-IF
+    MOVE "Y" TO HG-DONE
+    MOVE "Y" TO FN-HUGE
+    EVALUATE OP
+        WHEN "load"  PERFORM HUGE-LOAD
+        WHEN "store" PERFORM HUGE-STORE
+        WHEN "shl" WHEN "lshr" WHEN "ashr" PERFORM HUGE-SHIFT
+        WHEN "and" WHEN "or" WHEN "xor" PERFORM HUGE-BITOP
+        WHEN "icmp"  PERFORM HUGE-ICMP
+        WHEN "zext" WHEN "sext" WHEN "trunc" PERFORM HUGE-CAST
+        WHEN "freeze"
+            MOVE A(2) TO OPND
+            PERFORM HUGE-RESOLVE
+            MOVE OPX TO MS-SRC
+            PERFORM HUGE-OPERAND
+            PERFORM HUGE-DEST
+            MOVE SPACES TO E-LINE
+            STRING "    MOVE " DELIMITED BY SIZE HG-VS DELIMITED BY SPACE
+                   " TO " DELIMITED BY SIZE HG-VD DELIMITED BY SPACE
+                   "." DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
+        WHEN OTHER
+            MOVE SPACES TO FATAL-MSG
+            STRING OP DELIMITED BY SPACE " on an integer wider than 120 bits ("
+                   DELIMITED BY SIZE HG-TY DELIMITED BY SPACE
+                   ") is not supported (ROADMAP 19b)" DELIMITED BY SIZE
+                   INTO FATAL-MSG
+            PERFORM FATAL
+    END-EVALUATE.
+
+*> HG-TY -> HG-W: its width if it is an integer over 120 bits, else 0.
+*> (A cheap test first: i121 and up have three digits.)
+HUGE-OF.
+    MOVE 0 TO HG-W
+    IF HG-TY(1:1) NOT = "i" OR HG-TY(4:1) IS NOT NUMERIC
+        EXIT PARAGRAPH
+    END-IF
+    IF FUNCTION TEST-NUMVAL(HG-TY(2:)) NOT = 0
+        EXIT PARAGRAPH
+    END-IF
+    COMPUTE HG-W = FUNCTION NUMVAL(HG-TY(2:))
+    IF HG-W <= 120
+        MOVE 0 TO HG-W
+        EXIT PARAGRAPH
+    END-IF
+    IF HG-W > 256 OR FUNCTION MOD(HG-W, 8) NOT = 0
+        MOVE SPACES TO FATAL-MSG
+        STRING "integer type " DELIMITED BY SIZE HG-TY DELIMITED BY SPACE
+               ": past 120 bits only whole bytes up to 256 bits are supported (ROADMAP 19b)"
+               DELIMITED BY SIZE INTO FATAL-MSG
+        PERFORM FATAL
+    END-IF.
+
+*> RESOLVE-OPERAND, except that a decimal constant is taken as it is
+*> (RESOLVE-OPERAND refuses one past 64 bits)
+HUGE-RESOLVE.
+    IF (OPND(1:1) IS NUMERIC) OR (OPND(1:1) = "-" AND OPND(2:1) IS NUMERIC)
+        MOVE OPND TO OPX OPE
+    ELSE
+        PERFORM RESOLVE-OPERAND
+    END-IF.
+
+*> MS-SRC "V(12)" -> HG-VS "VH(12)" and HG-S "12"; a literal -> its 32
+*> bytes in CC-H1 (emitted), HG-VS "CC-H1", HG-S spaces
+HUGE-OPERAND.
+    MOVE SPACES TO HG-VS HG-S
+    IF MS-SRC(1:2) = "V("
+        UNSTRING MS-SRC(3:) DELIMITED BY ")" INTO HG-S
+        STRING "VH(" DELIMITED BY SIZE HG-S DELIMITED BY SPACE ")" DELIMITED BY SIZE
+               INTO HG-VS
+    ELSE
+        *> (not IS-LITERAL: TEST-NUMVAL gives up on 40-digit numbers)
+        IF (MS-SRC(1:1) IS NUMERIC) OR (MS-SRC(1:1) = "-" AND MS-SRC(2:1) IS NUMERIC)
+            MOVE "Y" TO MS-LIT
+        ELSE
+            MOVE "N" TO MS-LIT
+        END-IF
+        IF MS-LIT = "N"
+            MOVE "a huge-integer operand that is neither a value nor a constant (ROADMAP 19b)"
+                TO FATAL-MSG
+            PERFORM FATAL
+        END-IF
+        MOVE MS-SRC TO HL-SRC
+        PERFORM HUGE-LIT
+        MOVE SPACES TO E-LINE
+        STRING '    MOVE X"' DELIMITED BY SIZE HL-HEX DELIMITED BY SIZE
+               '" TO CC-H1.' DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+        MOVE "CC-H1" TO HG-VS
+    END-IF.
+
+*> DX -> HG-VD "VH(n)", HG-D "n"
+HUGE-DEST.
+    MOVE SPACES TO HG-VD HG-D
+    UNSTRING DX(3:) DELIMITED BY ")" INTO HG-D
+    STRING "VH(" DELIMITED BY SIZE HG-D DELIMITED BY SPACE ")" DELIMITED BY SIZE
+           INTO HG-VD.
+
+*> HL-SRC (a decimal integer of any length) -> HL-HEX, 32 bytes of two's
+*> complement, little-endian, in hex: long division by 256, digit by digit
+HUGE-LIT.
+    MOVE "N" TO HL-NEG
+    MOVE 0 TO HL-LEN
+    PERFORM VARYING HL-I FROM 1 BY 1 UNTIL HL-I > 128
+        EVALUATE TRUE
+            WHEN HL-SRC(HL-I:1) = "-"
+                MOVE "Y" TO HL-NEG
+            WHEN HL-SRC(HL-I:1) IS NUMERIC
+                ADD 1 TO HL-LEN
+                COMPUTE HL-DIG(HL-LEN) = FUNCTION NUMVAL(HL-SRC(HL-I:1))
+            WHEN HL-SRC(HL-I:1) = SPACE
+                EXIT PERFORM
+        END-EVALUATE
+    END-PERFORM
+    PERFORM VARYING HL-B FROM 1 BY 1 UNTIL HL-B > 32
+        MOVE 0 TO HL-REM
+        PERFORM VARYING HL-I FROM 1 BY 1 UNTIL HL-I > HL-LEN
+            COMPUTE HL-CUR = HL-REM * 10 + HL-DIG(HL-I)
+            DIVIDE HL-CUR BY 256 GIVING HL-DIG(HL-I) REMAINDER HL-REM
+        END-PERFORM
+        MOVE HL-REM TO HL-BYTE(HL-B)
+    END-PERFORM
+    IF HL-NEG = "Y"
+        MOVE 1 TO HL-CARRY
+        PERFORM VARYING HL-B FROM 1 BY 1 UNTIL HL-B > 32
+            COMPUTE HL-CUR = 255 - HL-BYTE(HL-B) + HL-CARRY
+            IF HL-CUR = 256
+                MOVE 0 TO HL-BYTE(HL-B)
+            ELSE
+                MOVE HL-CUR TO HL-BYTE(HL-B)
+                MOVE 0 TO HL-CARRY
+            END-IF
+        END-PERFORM
+    END-IF
+    PERFORM VARYING HL-B FROM 1 BY 1 UNTIL HL-B > 32
+        DIVIDE HL-BYTE(HL-B) BY 16 GIVING LH-H REMAINDER LH-L
+        MOVE HEXD(LH-H + 1:1) TO HL-HEX(2 * HL-B - 1:1)
+        MOVE HEXD(LH-L + 1:1) TO HL-HEX(2 * HL-B:1)
+    END-PERFORM.
+
+*> HG-VD's bytes past HG-MB := copies of bit 8*HG-MB - 1
+EMIT-HUGE-FILL.
+    IF HG-MB >= 32
+        EXIT PARAGRAPH
+    END-IF
+    MOVE HG-MB TO NUM-VAL
+    PERFORM ED-NUM
+    MOVE NUM-TXT TO HG-T1
+    COMPUTE NUM-VAL = HG-MB + 1
+    PERFORM ED-NUM
+    MOVE NUM-TXT TO HG-T2
+    COMPUTE NUM-VAL = 32 - HG-MB
+    PERFORM ED-NUM
+    MOVE SPACES TO E-LINE
+    STRING "    IF " DELIMITED BY SIZE HG-VD DELIMITED BY SPACE
+           "(" DELIMITED BY SIZE HG-T1 DELIMITED BY SPACE
+           ':1) >= X"80" MOVE ALL X"FF" TO ' DELIMITED BY SIZE
+           HG-VD DELIMITED BY SPACE "(" DELIMITED BY SIZE
+           HG-T2 DELIMITED BY SPACE ":" DELIMITED BY SIZE
+           NUM-TXT DELIMITED BY SPACE ")" DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    MOVE SPACES TO E-LINE
+    STRING "        ELSE MOVE LOW-VALUES TO " DELIMITED BY SIZE
+           HG-VD DELIMITED BY SPACE "(" DELIMITED BY SIZE
+           HG-T2 DELIMITED BY SPACE ":" DELIMITED BY SIZE
+           NUM-TXT DELIMITED BY SPACE ") END-IF." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT.
+
+*> load iN: its N/8 bytes, sign-extended
+HUGE-LOAD.
+    MOVE A(3) TO OPND
+    PERFORM HUGE-RESOLVE
+    MOVE OPE TO X1
+    PERFORM HUGE-DEST
+    COMPUTE HG-MB = HG-W / 8
+    MOVE HG-MB TO NUM-VAL
+    PERFORM ED-NUM
+    MOVE SPACES TO E-LINE
+    STRING "    MOVE CC-MEM(" DELIMITED BY SIZE X1 DELIMITED BY SPACE
+           " + 1:" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+           ") TO " DELIMITED BY SIZE HG-VD DELIMITED BY SPACE
+           "(1:" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+           ")." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    PERFORM EMIT-HUGE-FILL.
+
+*> store iN: N/8 bytes
+HUGE-STORE.
+    MOVE A(2) TO OPND
+    PERFORM HUGE-RESOLVE
+    MOVE OPX TO MS-SRC
+    PERFORM HUGE-OPERAND
+    MOVE A(4) TO OPND
+    PERFORM HUGE-RESOLVE
+    MOVE OPE TO X1
+    COMPUTE NUM-VAL = HG-W / 8
+    PERFORM ED-NUM
+    MOVE SPACES TO E-LINE
+    STRING "    MOVE " DELIMITED BY SIZE HG-VS DELIMITED BY SPACE
+           "(1:" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+           ") TO CC-MEM(" DELIMITED BY SIZE X1 DELIMITED BY SPACE
+           " + 1:" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+           ")." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT.
+
+*> and/or/xor: CBL_AND & co. over the 32 bytes. Sign-extended in, sign-
+*> extended out.
+HUGE-BITOP.
+    MOVE A(2) TO OPND
+    PERFORM HUGE-RESOLVE
+    MOVE OPX TO HG-A
+    MOVE A(3) TO OPND
+    PERFORM HUGE-RESOLVE
+    MOVE OPX TO HG-B
+    IF HG-A(1:2) NOT = "V("
+        *> commutative: the slot first
+        MOVE HG-A TO HG-EXPR
+        MOVE HG-B TO HG-A
+        MOVE HG-EXPR TO HG-B
+    END-IF
+    IF HG-A(1:2) NOT = "V("
+        MOVE "a huge-integer bitwise op of two constants (ROADMAP 19b)" TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    PERFORM HUGE-DEST
+    MOVE HG-B TO MS-SRC
+    PERFORM HUGE-OPERAND
+    MOVE HG-VS TO HG-T3
+    MOVE HG-A TO MS-SRC
+    PERFORM HUGE-OPERAND
+    MOVE SPACES TO E-LINE
+    STRING "    MOVE " DELIMITED BY SIZE HG-VS DELIMITED BY SPACE
+           " TO " DELIMITED BY SIZE HG-VD DELIMITED BY SPACE
+           "." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    MOVE SPACES TO E-LINE
+    EVALUATE OP
+        WHEN "and" MOVE "CBL_AND" TO HG-T1
+        WHEN "or"  MOVE "CBL_OR" TO HG-T1
+        WHEN OTHER MOVE "CBL_XOR" TO HG-T1
+    END-EVALUATE
+    STRING '    CALL "' DELIMITED BY SIZE HG-T1 DELIMITED BY SPACE
+           '" USING ' DELIMITED BY SIZE HG-T3 DELIMITED BY SPACE
+           " " DELIMITED BY SIZE HG-VD DELIMITED BY SPACE
+           " BY VALUE 32 END-CALL." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT.
+
+*> eq/ne: the 32 bytes compared (canonical, so equal bytes = equal values)
+HUGE-ICMP.
+    IF A(1) NOT = "eq" AND A(1) NOT = "ne"
+        MOVE SPACES TO FATAL-MSG
+        STRING "icmp " DELIMITED BY SIZE A(1) DELIMITED BY SPACE
+               " on an integer wider than 120 bits (ROADMAP 19b)" DELIMITED BY SIZE
+               INTO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    MOVE A(3) TO OPND
+    PERFORM HUGE-RESOLVE
+    MOVE OPX TO HG-A
+    MOVE A(4) TO OPND
+    PERFORM HUGE-RESOLVE
+    MOVE OPX TO MS-SRC
+    PERFORM HUGE-OPERAND
+    MOVE HG-VS TO HG-T3
+    MOVE HG-A TO MS-SRC
+    IF HG-A(1:2) NOT = "V(" AND HG-T3 = "CC-H1"
+        MOVE "a huge-integer compare of two constants (ROADMAP 19b)" TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    PERFORM HUGE-OPERAND
+    MOVE SPACES TO E-LINE
+    IF A(1) = "eq"
+        MOVE "=" TO HG-T1
+    ELSE
+        MOVE "NOT =" TO HG-T1
+    END-IF
+    STRING "    IF " DELIMITED BY SIZE HG-VS DELIMITED BY SPACE
+           " " DELIMITED BY SIZE HG-T1 DELIMITED BY "  "
+           " " DELIMITED BY SIZE HG-T3 DELIMITED BY SPACE
+           " MOVE CC-ONE TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
+           " ELSE MOVE ZERO TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
+           " END-IF." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT.
+
+*> shl/lshr/ashr by a constant k = 8q + r. r = 0 is byte moves; otherwise
+*> result byte j is (src byte i * 2^r) mod 256 + src byte i-1 / 2^(8-r)
+*> for shl (i = j - q), and src byte i / 2^r + (src byte i+1 * 2^(8-r)) mod
+*> 256 for the right shifts (i = j + q), where lshr reads zeros past the
+*> type's N bits and ashr the sign byte. Then sign-extended from bit N-1.
+HUGE-SHIFT.
+    MOVE A(2) TO OPND
+    PERFORM HUGE-RESOLVE
+    MOVE OPX TO MS-SRC
+    IF OPX(1:2) NOT = "V("
+        MOVE "a shift of a constant wider than 120 bits (ROADMAP 19b)" TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    PERFORM HUGE-OPERAND
+    MOVE A(3) TO OPND
+    PERFORM HUGE-RESOLVE
+    MOVE OPX TO MS-SRC
+    PERFORM IS-LITERAL
+    IF MS-LIT = "N"
+        MOVE "a shift by a variable amount of an integer wider than 120 bits (ROADMAP 19b)"
+            TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    COMPUTE HG-K = FUNCTION NUMVAL(OPX)
+    PERFORM HUGE-DEST
+    COMPUTE HG-NB = HG-W / 8
+    MOVE HG-NB TO HG-MB
+    IF HG-K < 0 OR HG-K >= HG-W
+        *> poison: anything will do
+        MOVE SPACES TO E-LINE
+        STRING "    MOVE LOW-VALUES TO " DELIMITED BY SIZE HG-VD DELIMITED BY SPACE
+               "." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+        EXIT PARAGRAPH
+    END-IF
+    DIVIDE HG-K BY 8 GIVING HG-Q REMAINDER HG-R
+    IF OP = "shl" AND HG-Q > 0
+        MOVE HG-Q TO NUM-VAL
+        PERFORM ED-NUM
+        MOVE SPACES TO E-LINE
+        STRING "    MOVE LOW-VALUES TO " DELIMITED BY SIZE HG-VD DELIMITED BY SPACE
+               "(1:" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+               ")." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+    END-IF
+    IF OP = "lshr"
+        *> bytes the source can't reach are zero
+        COMPUTE NUM-VAL = HG-NB - HG-Q + 1
+        PERFORM ED-NUM
+        MOVE NUM-TXT TO HG-T2
+        COMPUTE NUM-VAL = 32 - HG-NB + HG-Q
+        PERFORM ED-NUM
+        MOVE SPACES TO E-LINE
+        STRING "    MOVE LOW-VALUES TO " DELIMITED BY SIZE HG-VD DELIMITED BY SPACE
+               "(" DELIMITED BY SIZE HG-T2 DELIMITED BY SPACE
+               ":" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+               ")." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+    END-IF
+    PERFORM VARYING HG-J FROM 0 BY 1 UNTIL HG-J >= HG-NB
+        IF OP = "shl"
+            COMPUTE HG-I = HG-J - HG-Q
+        ELSE
+            COMPUTE HG-I = HG-J + HG-Q
+        END-IF
+        EVALUATE TRUE
+            WHEN OP = "shl" AND HG-I < 0
+                CONTINUE
+            WHEN OP = "lshr" AND HG-I >= HG-NB
+                CONTINUE
+            WHEN HG-R = 0
+                *> a byte move (ashr past byte 32: the sign byte)
+                MOVE HG-I TO NUM-VAL
+                IF NUM-VAL > 31
+                    MOVE 31 TO NUM-VAL
+                END-IF
+                ADD 1 TO NUM-VAL
+                PERFORM ED-NUM
+                MOVE NUM-TXT TO HG-T1
+                COMPUTE NUM-VAL = HG-J + 1
+                PERFORM ED-NUM
+                MOVE SPACES TO E-LINE
+                STRING "    MOVE " DELIMITED BY SIZE HG-VS DELIMITED BY SPACE
+                       "(" DELIMITED BY SIZE HG-T1 DELIMITED BY SPACE
+                       ":1) TO " DELIMITED BY SIZE HG-VD DELIMITED BY SPACE
+                       "(" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                       ":1)." DELIMITED BY SIZE INTO E-LINE
+                PERFORM EMIT
+            WHEN OTHER
+                PERFORM HUGE-SHIFT-BYTE
+        END-EVALUATE
+    END-PERFORM
+    PERFORM EMIT-HUGE-FILL.
+
+*> one result byte HG-J (0-based) of a shift by 8 * HG-Q + HG-R, HG-R > 0
+HUGE-SHIFT-BYTE.
+    MOVE SPACES TO HG-EXPR
+    MOVE 1 TO EXPR-PTR
+    IF OP = "shl"
+        *> (src(i) * 2^r) mod 256
+        MOVE HG-I TO HG-K
+        COMPUTE NUM-VAL = TP2(HG-R + 1)
+        PERFORM HUGE-MOD-TERM
+        IF HG-I > 0
+            *> + src(i-1) / 2^(8-r)
+            COMPUTE HG-K = HG-I - 1
+            COMPUTE NUM-VAL = TP2(9 - HG-R)
+            PERFORM HUGE-DIV-TERM
+        END-IF
+    ELSE
+        *> src(i) / 2^r
+        MOVE HG-I TO HG-K
+        COMPUTE NUM-VAL = TP2(HG-R + 1)
+        PERFORM HUGE-DIV-TERM
+        *> + (src(i+1) * 2^(8-r)) mod 256, unless lshr runs out of bytes
+        IF NOT (OP = "lshr" AND HG-I + 1 >= HG-NB)
+            COMPUTE HG-K = HG-I + 1
+            COMPUTE NUM-VAL = TP2(9 - HG-R)
+            PERFORM HUGE-MOD-TERM
+        END-IF
+    END-IF
+    COMPUTE NUM-VAL = HG-J + 1
+    PERFORM ED-NUM
+    MOVE SPACES TO E-LINE
+    STRING "    MOVE CC-ID(" DELIMITED BY SIZE HG-EXPR(1:EXPR-PTR - 1) DELIMITED BY SIZE
+           " + 1:1)" DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    MOVE SPACES TO E-LINE
+    STRING "        TO " DELIMITED BY SIZE HG-VD DELIMITED BY SPACE
+           "(" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+           ":1)." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT.
+
+*> HG-K (0-based source byte, clamped to the sign byte) -> HG-T1 "VHN(s, k)"
+HUGE-BYTE-REF.
+    IF HG-K > 31
+        MOVE 31 TO HG-K
+    END-IF
+    MOVE NUM-VAL TO HL-CUR
+    COMPUTE NUM-VAL = HG-K + 1
+    PERFORM ED-NUM
+    MOVE SPACES TO HG-T1
+    STRING "VHN(" DELIMITED BY SIZE HG-S DELIMITED BY SPACE
+           ", " DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+           ")" DELIMITED BY SIZE INTO HG-T1
+    MOVE HL-CUR TO NUM-VAL
+    PERFORM ED-NUM.
+
+*> HG-EXPR += [" + "] "(b * m - b * m / 256 * 256)", b = byte HG-K, m = NUM-VAL
+HUGE-MOD-TERM.
+    PERFORM HUGE-BYTE-REF
+    IF EXPR-PTR > 1
+        STRING " + " DELIMITED BY SIZE INTO HG-EXPR WITH POINTER EXPR-PTR
+    END-IF
+    STRING "(" DELIMITED BY SIZE HG-T1 DELIMITED BY "  "
+           " * " DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+           " - " DELIMITED BY SIZE HG-T1 DELIMITED BY "  "
+           " * " DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+           " / 256 * 256)" DELIMITED BY SIZE INTO HG-EXPR WITH POINTER EXPR-PTR.
+
+*> HG-EXPR += [" + "] "b / d", b = byte HG-K, d = NUM-VAL
+HUGE-DIV-TERM.
+    PERFORM HUGE-BYTE-REF
+    IF EXPR-PTR > 1
+        STRING " + " DELIMITED BY SIZE INTO HG-EXPR WITH POINTER EXPR-PTR
+    END-IF
+    STRING HG-T1 DELIMITED BY "  " " / " DELIMITED BY SIZE
+           NUM-TXT DELIMITED BY SPACE INTO HG-EXPR WITH POINTER EXPR-PTR.
+
+*> zext/sext into a huge type, trunc out of one (or huge to huge)
+HUGE-CAST.
+    MOVE A(2) TO OPND
+    PERFORM HUGE-RESOLVE
+    MOVE OPX TO M1
+    MOVE A(1) TO HG-TY
+    PERFORM HUGE-OF
+    MOVE HG-W TO HG-W2
+    MOVE A(4) TO HG-TY
+    PERFORM HUGE-OF
+    *> HG-W2: source width if huge, HG-W: destination width if huge
+    EVALUATE TRUE
+        WHEN HG-W2 > 0 AND HG-W > 0
+            MOVE M1 TO MS-SRC
+            PERFORM HUGE-OPERAND
+            PERFORM HUGE-DEST
+            MOVE SPACES TO E-LINE
+            STRING "    MOVE " DELIMITED BY SIZE HG-VS DELIMITED BY SPACE
+                   " TO " DELIMITED BY SIZE HG-VD DELIMITED BY SPACE
+                   "." DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
+            IF OP = "zext"
+                *> zero past the source's bytes
+                COMPUTE HG-MB = HG-W2 / 8
+                COMPUTE NUM-VAL = HG-MB + 1
+                PERFORM ED-NUM
+                MOVE NUM-TXT TO HG-T2
+                COMPUTE NUM-VAL = 32 - HG-MB
+                IF NUM-VAL > 0
+                    PERFORM ED-NUM
+                    MOVE SPACES TO E-LINE
+                    STRING "    MOVE LOW-VALUES TO " DELIMITED BY SIZE
+                           HG-VD DELIMITED BY SPACE "(" DELIMITED BY SIZE
+                           HG-T2 DELIMITED BY SPACE ":" DELIMITED BY SIZE
+                           NUM-TXT DELIMITED BY SPACE ")." DELIMITED BY SIZE
+                           INTO E-LINE
+                    PERFORM EMIT
+                END-IF
+            END-IF
+            IF OP = "trunc"
+                COMPUTE HG-MB = HG-W / 8
+                PERFORM EMIT-HUGE-FILL
+            END-IF
+        WHEN HG-W > 0
+            *> zext/sext of a value of at most 64 bits: through T64
+            MOVE A(1) TO TY
+            PERFORM TYPE-WIDTH
+            IF TW > 64
+                MOVE "an extension from an integer of 65 to 120 bits to one wider (ROADMAP 19b)"
+                    TO FATAL-MSG
+                PERFORM FATAL
+            END-IF
+            IF OP = "zext" AND TW NOT = 1 AND FUNCTION MOD(TW, 8) NOT = 0
+                MOVE "a zext from an odd width to one wider than 120 bits (ROADMAP 19b)"
+                    TO FATAL-MSG
+                PERFORM FATAL
+            END-IF
+            PERFORM HUGE-DEST
+            MOVE SPACES TO E-LINE
+            STRING "    MOVE " DELIMITED BY SIZE M1 DELIMITED BY SPACE
+                   " TO T64." DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
+            MOVE SPACES TO E-LINE
+            STRING "    MOVE T64B TO " DELIMITED BY SIZE HG-VD DELIMITED BY SPACE
+                   "(1:8)." DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
+            IF OP = "sext"
+                MOVE SPACES TO E-LINE
+                STRING '    IF T64 < 0 MOVE ALL X"FF" TO ' DELIMITED BY SIZE
+                       HG-VD DELIMITED BY SPACE
+                       "(9:24) ELSE MOVE LOW-VALUES TO " DELIMITED BY SIZE
+                       HG-VD DELIMITED BY SPACE "(9:24) END-IF." DELIMITED BY SIZE
+                       INTO E-LINE
+                PERFORM EMIT
+            ELSE
+                *> the source's own bytes, zeros above
+                COMPUTE HG-MB = (TW + 7) / 8
+                COMPUTE NUM-VAL = HG-MB + 1
+                PERFORM ED-NUM
+                MOVE NUM-TXT TO HG-T2
+                COMPUTE NUM-VAL = 32 - HG-MB
+                PERFORM ED-NUM
+                MOVE SPACES TO E-LINE
+                STRING "    MOVE LOW-VALUES TO " DELIMITED BY SIZE
+                       HG-VD DELIMITED BY SPACE "(" DELIMITED BY SIZE
+                       HG-T2 DELIMITED BY SPACE ":" DELIMITED BY SIZE
+                       NUM-TXT DELIMITED BY SPACE ")." DELIMITED BY SIZE
+                       INTO E-LINE
+                PERFORM EMIT
+            END-IF
+        WHEN OTHER
+            *> trunc to at most 64 bits: the low 8 bytes into T64, then as
+            *> any other trunc of T64
+            MOVE A(4) TO TY
+            PERFORM TYPE-WIDTH
+            IF TW > 64
+                MOVE "a trunc from an integer wider than 120 bits to one of 65 to 120 (ROADMAP 19b)"
+                    TO FATAL-MSG
+                PERFORM FATAL
+            END-IF
+            MOVE M1 TO MS-SRC
+            PERFORM HUGE-OPERAND
+            MOVE SPACES TO E-LINE
+            STRING "    MOVE " DELIMITED BY SIZE HG-VS DELIMITED BY SPACE
+                   "(1:8) TO T64B." DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
+            EVALUATE TW
+                WHEN 64
+                    MOVE SPACES TO E-LINE
+                    STRING "    MOVE T64 TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
+                           "." DELIMITED BY SIZE INTO E-LINE
+                    PERFORM EMIT
+                WHEN 8 WHEN 16 WHEN 32
+                    MOVE TW TO LOWB-W
+                    PERFORM EMIT-LOW-BYTES-T64
+                WHEN OTHER
+                    MOVE "    MOVE T64 TO TBIG." TO E-LINE
+                    PERFORM EMIT
+                    PERFORM EMIT-WRAP-TBIG
+            END-EVALUATE
+    END-EVALUATE.
+
 *> --------------------------------------------------------- terminators
 DO-BR.
     IF A(1) = "label"
@@ -7061,13 +7736,16 @@ TYPE-WIDTH.
                 PERFORM FATAL
             END-IF
             MOVE FUNCTION NUMVAL(TY(2:)) TO TW
-            IF TW > 64 AND IN-FUNC = "Y"
+            IF TW > 64 AND TW <= 120 AND IN-FUNC = "Y"
                 MOVE "Y" TO FN-WIDE
             END-IF
             IF TW < 1 OR TW > 120
+                *> past 38 decimal digits: only the HUGE-* handlers (loads,
+                *> stores, shifts by constants, and/or/xor, casts, eq/ne)
                 MOVE SPACES TO FATAL-MSG
-                STRING "integer type too wide for 38 COBOL digits: "
-                       DELIMITED BY SIZE TY DELIMITED BY SPACE INTO FATAL-MSG
+                STRING "this use of a " DELIMITED BY SIZE TY DELIMITED BY SPACE
+                       " (wider than COMP-3's 38 digits) is not supported (ROADMAP 19b)"
+                       DELIMITED BY SIZE INTO FATAL-MSG
                 PERFORM FATAL
             END-IF
             MOVE 1 TO TW-BIG
@@ -7129,18 +7807,24 @@ SIZE-ALIGN.
                 WHEN TW-N <= 4  MOVE 4  TO SA-SIZE
                 WHEN TW-N <= 8  MOVE 8  TO SA-SIZE
                 WHEN TW-N <= 16 MOVE 16 TO SA-SIZE
+                WHEN TW-N <= 32
+                    *> huge (HUGE-*): wasm32's data layout aligns anything
+                    *> past i64 to 8
+                    COMPUTE SA-SIZE = (TW-N + 7) / 8 * 8
                 WHEN OTHER
-                    MOVE "integer type wider than 128 bits" TO FATAL-MSG
+                    MOVE "integer type wider than 256 bits (ROADMAP 19b)" TO FATAL-MSG
                     PERFORM FATAL
             END-EVALUATE
-            IF SA-SIZE > 8
+            IF SA-SIZE > 16
+                MOVE 8 TO SA-ALIGN
+            ELSE IF SA-SIZE > 8
                 IF IN-FUNC = "Y"
                     MOVE "Y" TO FN-WIDE
                 END-IF
                 MOVE 8 TO SA-ALIGN
             ELSE
                 MOVE SA-SIZE TO SA-ALIGN
-            END-IF
+            END-IF END-IF
         WHEN SA-TY(1:1) = "%" OR SA-TY(1:1) = "{" OR SA-TY(1:2) = "<{"
             MOVE SA-TY TO FS-NAME
             PERFORM FIND-STRUCT

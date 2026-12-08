@@ -85,6 +85,8 @@
  01 CC-XI                    USAGE INDEX.
  01 CC-XJ                    USAGE INDEX.
 *> 16-bit limbs and carries for i64 multiplication (EMIT-NATIVE-MUL64)
+*> a constant wider than 120 bits, as 32 bytes (cobolc.cob, huge integers)
+ 01 CC-H1                    PIC X(32).
  01 CC-LIMBS.
     05 CC-L                  USAGE BINARY-DOUBLE SIGNED OCCURS 10.
  01 CC-LIMBS-X REDEFINES CC-LIMBS.
