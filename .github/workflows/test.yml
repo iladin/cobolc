@@ -23,13 +23,20 @@ jobs:
           auth="$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
           git -c http.extraHeader="Authorization: basic $auth" fetch -q --depth 1 origin "${{ github.sha }}"
           git checkout -q FETCH_HEAD
-      - name: Toolchain (GnuCOBOL 3, LLVM 18)
+      - name: Toolchain (GnuCOBOL 3, LLVM 18, cmake)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq gnucobol3 clang-18 llvm-18 > /dev/null
+          sudo apt-get install -y -qq gnucobol3 clang-18 llvm-18 lld-18 cmake > /dev/null
           sudo ln -sf /usr/bin/clang-18 /usr/local/bin/clang
           for t in opt llvm-link llvm-ar llvm-nm llvm-ranlib; do sudo ln -sf /usr/bin/$t-18 /usr/local/bin/$t; done
           cobc --version | head -1; clang --version | head -1
+      # some tests in tests/ opt into the real libc (// c2cob: --wasi)
+      - name: Cache wasi-libc bitcode
+        uses: actions/cache@v4
+        with:
+          path: build/wasi
+          key: wasi-libc-${{ runner.os }}-llvm18-${{ hashFiles('tools/build-wasi-libc.sh') }}
+      - run: make wasi-libc
       - run: make test
       - name: make pending (milestones not built yet; informational)
         run: make pending || true

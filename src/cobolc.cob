@@ -501,6 +501,9 @@ WORKING-STORAGE SECTION.
 01 OPE                   PIC X(64).
 01 X1                    PIC X(64).
 01 X2                    PIC X(64).
+01 P2-TXT                PIC X(80).
+01 P2-ED                 PIC -(39)9.
+01 P2-K                  BINARY-LONG SIGNED.
 01 X3                    PIC X(64).
 01 M1                    PIC X(64).
 01 M2                    PIC X(64).
@@ -1372,6 +1375,25 @@ TRANSLATE-INSTR.
             PERFORM FATAL
     END-EVALUATE.
 
+*> X2 (a shift amount) -> P2-TXT, the COBOL for 2^X2. cobc constant-folds
+*> `2 ** <literal>` in a signed 64-bit integer: 2 ** 63 is -2^63 and
+*> 2 ** 64 is 0 (measured), so `x >> 63` was wrong. A literal amount
+*> becomes the exact number from the doubling table; a variable one stays
+*> `(2 ** v)`, which cobc evaluates exactly.
+SHIFT-POWER.
+    MOVE SPACES TO P2-TXT
+    IF X2(1:1) IS NUMERIC AND FUNCTION TEST-NUMVAL(X2) = 0
+        COMPUTE P2-K = FUNCTION NUMVAL(X2)
+        IF P2-K >= 0 AND P2-K <= 126
+            MOVE TP2(P2-K + 1) TO P2-ED
+            STRING "(" DELIMITED BY SIZE FUNCTION TRIM(P2-ED) DELIMITED BY SIZE
+                   ")" DELIMITED BY SIZE INTO P2-TXT
+            EXIT PARAGRAPH
+        END-IF
+    END-IF
+    STRING "(2 ** " DELIMITED BY SIZE X2 DELIMITED BY SPACE ")" DELIMITED BY SIZE
+           INTO P2-TXT.
+
 *> --------------------------------------------------- integer binops
 *> A(1)=type A(2)=lhs A(3)=rhs.  Result -> TBIG -> wrapped into DX.
 DO-BINOP.
@@ -1387,6 +1409,7 @@ DO-BINOP.
     MOVE A(3) TO OPND
     PERFORM RESOLVE-OPERAND
     MOVE OPE TO X2
+    PERFORM SHIFT-POWER
     MOVE SPACES TO EXPR
     MOVE 1 TO EXPR-PTR
     EVALUATE OP
@@ -1400,8 +1423,8 @@ DO-BINOP.
             STRING X1 DELIMITED BY SPACE " * " DELIMITED BY SIZE
                    X2 DELIMITED BY SPACE INTO EXPR WITH POINTER EXPR-PTR
         WHEN "shl"
-            STRING X1 DELIMITED BY SPACE " * (2 ** " DELIMITED BY SIZE
-                   X2 DELIMITED BY SPACE ")" DELIMITED BY SIZE
+            STRING X1 DELIMITED BY SPACE " * " DELIMITED BY SIZE
+                   P2-TXT DELIMITED BY "  "
                    INTO EXPR WITH POINTER EXPR-PTR
         WHEN "sdiv"
             STRING "FUNCTION INTEGER-PART(" DELIMITED BY SIZE
@@ -1433,15 +1456,15 @@ DO-BINOP.
             *> FUNCTION INTEGER is floor(), which is exactly what an
             *> arithmetic right shift of a negative number does.
             STRING "FUNCTION INTEGER(" DELIMITED BY SIZE
-                   X1 DELIMITED BY SPACE " / (2 ** " DELIMITED BY SIZE
-                   X2 DELIMITED BY SPACE "))" DELIMITED BY SIZE
+                   X1 DELIMITED BY SPACE " / " DELIMITED BY SIZE
+                   P2-TXT DELIMITED BY "  " ")" DELIMITED BY SIZE
                    INTO EXPR WITH POINTER EXPR-PTR
         WHEN "lshr"
             STRING "FUNCTION INTEGER(FUNCTION MOD(" DELIMITED BY SIZE
                    X1 DELIMITED BY SPACE ", " DELIMITED BY SIZE
                    FULL-TXT DELIMITED BY SPACE
-                   ") / (2 ** " DELIMITED BY SIZE
-                   X2 DELIMITED BY SPACE "))" DELIMITED BY SIZE
+                   ") / " DELIMITED BY SIZE
+                   P2-TXT DELIMITED BY "  " ")" DELIMITED BY SIZE
                    INTO EXPR WITH POINTER EXPR-PTR
     END-EVALUATE
     MOVE SPACES TO E-LINE

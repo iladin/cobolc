@@ -121,8 +121,9 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
   run mid-iteration use `SPLIT2`, never `SPLIT-ARGS`.
 - LLVM defines struct types in *use* order, not dependency order (`%struct.rect` before `%struct.point`).
   Struct layout is therefore lazy, with a fixpoint over the table.
-- **Never trust GnuCOBOL with big powers or floats.** `2 ** 125` evaluates to 0 (exact only up to about 2^70),
-  so use the `POW2` doubling table. `FLOAT-LONG` arithmetic is decimal-backed and not IEEE: 0.1+0.2 is off
+- **Never trust GnuCOBOL with big powers or floats.** cobc constant-folds `2 ** <literal>` in a signed 64-bit
+  integer: `2 ** 63` is -2^63, `2 ** 64` is 0 (with a *variable* exponent it's exact). That made every `x >> 63`
+  wrong until `27_bits_exact` caught it. Shift lowering emits exact literals (`SHIFT-POWER`); elsewhere use the `POW2`/`TP2` doubling tables. `FLOAT-LONG` arithmetic is decimal-backed and not IEEE: 0.1+0.2 is off
   by 2 ULP. That's why softfloat exists. Exact integer `COMP-3` (38 digits) with DIVIDE…REMAINDER is solid.
 - LLVM prints `float` constants as **double** hex bits (`0x4049800000000000` is 59.0f). Convert them exactly.
 - Differential testing beats reasoning: `18_float_exact`'s expected output comes from compiling the same C
@@ -150,7 +151,8 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
   always emits `WHEN 0` (NULL) for this reason. (Every test broke the moment that went missing.)
 - **Profile with callgrind, not gprof:** the time is in libcob and GMP (shared libraries). The cost of a `COMPUTE` is
   converting `COMP-3` fields to and from GMP numbers, not the arithmetic itself.
-- **`actions/checkout` can't fetch SHA-256 repos** (this is one). CI checks out with plain git.
+- **`actions/checkout` can't fetch SHA-256 repos** (this is one). CI checks out with plain git. A test in `tests/` that
+  uses `--wasi` needs wasi-libc, so CI's `make test` job builds it (cached).
 - **reg2mem makes phi values memory traffic, and memory is the expensive part here.** Lua's computed-goto
   build is 20% slower than its `switch` because clang merges all dispatch sites into one block full of phis.
 - **The memory size is in the ABI copybook.** `runtime/cobolc-abi.cpy` says `PIC X(4194304)`; the Makefile seds it into
