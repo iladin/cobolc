@@ -39,7 +39,8 @@ bin/c2cob --wasi hello.c -o hello   # #include <stdio.h> and all
 ```
 
 `printf`, `malloc`, `qsort`, `strtod` and the rest are musl's own C code, compiled to COBOL along with
-your program. The bottom of the stack is `runtime/wasi.cob`, the "operating system", where `fd_write`
+your program. stdin works (byte-exact), and so do files in the current directory: `fopen`, `fseek`, `rename`,
+`remove`, `mkdir`, through GnuCOBOL's byte-stream file routines. The bottom of the stack is `runtime/wasi.cob`, the "operating system", where `fd_write`
 `DISPLAY`s the bytes. Hello world is 31,436 lines of COBOL. Its output is byte-identical to glibc.
 
 ## What works
@@ -73,7 +74,7 @@ is computed in Forth.
 
 ## What doesn't (yet): see [docs/ROADMAP.md](docs/ROADMAP.md)
 
-files, `long double`, and speed (one `xor` is 32 divisions).
+`long double`, directories as fds, and speed (one `xor` is 32 divisions).
 Phase 2 fixes those, then fuzzes the compiler against native, then aims at DOOM, then at compiling itself.
 
 ## Quick start

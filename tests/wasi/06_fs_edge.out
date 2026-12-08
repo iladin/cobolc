@@ -1,0 +1,21 @@
+fd >= 0                                      ok
+write(fd, "hello world", 11) == 11           ok
+open("x.dat", O_WRONLY | O_CREAT | O_EXCL, 0644) < 0 && errno == EEXIST ok
+n == 11 && strcmp(buf, "hello COBOL") == 0   ok
+stat("x.dat", &st) == 0 && st.st_size == 11 && S_ISREG(st.st_mode) ok
+stat("nope", &st) < 0 && errno == ENOENT     ok
+mkdir("d", 0755) == 0                        ok
+stat("d", &st) == 0 && S_ISDIR(st.st_mode)   ok
+mkdir("d", 0755) < 0 && errno == EEXIST      ok
+fopen("d", "w") == NULL                      ok
+rmdir("d") == 0 && stat("d", &st) < 0        ok
+write(fd, "!", 1) == 1                       ok
+lseek(fd, 0, SEEK_END) == 12                 ok
+lseek(fd, 100, SEEK_SET) == 100 && read(fd, buf, 10) == 0 ok
+lseek(fd, -3, SEEK_END) == 9 && read(fd, buf, 10) == 3 && memcmp(buf, "OL!", 3) == 0 ok
+write(fd, "x", 1) < 0 && errno == EBADF      ok
+fwrite(big, 1, sizeof big, f) == sizeof big  ok
+fread(back, 1, sizeof back, f) == sizeof back && fgetc(f) == EOF ok
+memcmp(big, back, sizeof big) == 0           ok
+remove("x.dat") == 0 && remove("big.bin") == 0 ok
+0 failed

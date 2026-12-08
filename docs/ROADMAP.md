@@ -35,7 +35,7 @@ benchmarks are only comparable on one machine, which is why milestone 12 records
 | 13 | Computed goto (`indirectbr`, `blockaddress`) ✅ | — | `23_computed_goto` passes; Lua builds with `LUA_USE_JUMPTABLE 1` | `23_computed_goto` |
 | 14 | Memory beyond 4 MB ✅ | — | `24_bigmem` passes; `c2cob --mem=N` | `24_bigmem` |
 | 15 | stdin, byte-exact ✅ | — | `25_stdin` passes | `25_stdin` (+ `.in`) |
-| 16 | Files | 15 | `26_files` passes | `26_files` |
+| 16 | Files ✅ | 15 | `26_files` passes | `26_files` |
 | 17 | Speed I: bitwise ops without `MOD 2` | 12 | `fnv` ≤ 1.0 s (from 6.6), `08_bits` still exact | bench |
 | 18 | Speed II: arithmetic and calls | 12, 17 | `fib` ≤ 0.25 s (from 0.68), Lua ≤ 4 s (from 9.7) | bench |
 | 19 | Csmith differential fuzzing | 11 | 1,000 consecutive seeds agree with native | regression tests per bug |
@@ -44,7 +44,7 @@ benchmarks are only comparable on one machine, which is why milestone 12 records
 | 22 | Capstone: DOOM | 14, 16, 18 | a Freedoom demo plays to the end in ASCII; exit 42 | `wasi/06_doom` |
 | 23 | Ouroboros²: cobolc compiles cobolc | 14, 18, 19 | the translator, via cobc's C, via cobolc, translates `03_fib` identically | `selfhost/` |
 
-Milestones 11–15 are done. Milestone 16 has its pending test already. The rest add theirs when they start (CLAUDE.md, rule 4).
+Milestones 11–16 are done. The rest add their pending tests when they start (CLAUDE.md, rule 4).
 
 ---
 
@@ -168,6 +168,22 @@ imports should be stubs returning `ENOSYS` with a message, never a link error. P
 - Errors map to WASI errno values (`ENOENT` is checked by the test).
 - `fd_readdir` can wait for the Lua suite or DOOM to need it.
 
+**Done** (`26_files`, and `wasi/06_fs_edge`, which is differential against native: `O_EXCL`, `r+` in place,
+`stat`, `mkdir`/`rmdir`, `O_APPEND` vs seeks, reads past the end, a 100 KB round trip). As built:
+- One COBOL program, `W-FS`, owns the fd table and stdin. Every file WASI call is an `ENTRY` into it, so they
+  share its working storage with no new EXTERNAL ABI.
+- `CBL_OPEN_FILE` access 2 creates *and truncates*, so writable opens use access 3 (read/write, neither). `O_CREAT`
+  of a new file and `O_TRUNC` go through `CBL_CREATE_FILE`.
+- Reads are clamped to the file size (`CBL_READ_FILE` flag 128): a read crossing the end returns the partial
+  bytes with no count.
+- `stat` tells a directory from a file by asking whether `path/.` exists.
+- **libcob's `CBL_` file routines fail on one-character names.** `CBL_CHECK_FILE_EXIST` says "not found" for an
+  existing file `a` and finds `./a`. It surfaced as `mkdir("d")` failing. Every path gets a `./` prefix now.
+- All the other WASI preview1 imports exist as `ENOSYS` stubs (`W-ENOSYS`), so a libc feature we don't support
+  is an error code at run time, not a link failure.
+- Not done: directories as fds (`opendir` fails cleanly with `ENOTSUP`), `fd_readdir`, absolute paths
+  (only `.` is preopened, as WASI intends), timestamps in `stat`.
+
 ## 17. Speed I: bitwise ops without `MOD 2`
 
 `and`/`or`/`xor` are 32 iterations of division each. Two candidates, to be benchmarked against each other:
@@ -268,7 +284,6 @@ milestone for a reason. It could get its own phase.
 - Whole-aggregate SSA values beyond `{T, i1}` (`load %struct.P`, general `insertvalue`) → FATAL.
 - `%e`/`%g` in the stand-in libc (musl has them under `--wasi`).
 - `getchar`/stdin in the stand-in libc (`--wasi` has it).
-- Missing WASI imports are link errors. They should be `ENOSYS` stubs with a message (see 16).
 
 ## Out of scope, forever (probably)
 

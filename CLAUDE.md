@@ -52,7 +52,7 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
 | `runtime/cobolc-abi.cpy` | **The ABI.** EXTERNAL memory and "registers" shared by every program. Change it and rebuild everything. |
 | `runtime/softfloat.cob` | IEEE 754 binary32/64 in COBOL integers (`cobolc_fop`), plus exact `%f`. |
 | `runtime/core.cob` | Always linked: `cobolc_bitop`, `cobolc_bitcount`, `cobolc_memmove/memset`. |
-| `runtime/wasi.cob` | WASI preview1 syscalls in COBOL, under the real libc (`--wasi`). |
+| `runtime/wasi.cob` | WASI preview1 syscalls in COBOL, under the real libc (`--wasi`). Files and stdio are `W-FS` (one program, an `ENTRY` per call, the fd table in its working storage). |
 | `tools/build-wasi-libc.sh` | Builds wasi-libc (pinned) as LLVM bitcode → `build/wasi/`. |
 | `runtime/libcobolc.cob` | Stand-in libc in COBOL (non-`--wasi` builds): `printf`, `puts`, `putchar`, `malloc`, `mem*`, `str*`, `exit`, plus `cobolc_bitop`. |
 | `bin/c2cob` | Driver script for the whole pipeline. |
@@ -159,6 +159,8 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
 - **A CALL overwrites RETURN-CODE** with the callee's return code. Set RETURN-CODE after your last CALL.
 - **Byte-exact input:** `ACCEPT` and `ASSIGN TO KEYBOARD` are line-oriented. Use a record-sequential file of
   1-byte records on `/dev/stdin`. `CBL_READ_FILE` seeks first, so it fails on pipes. `OFF` is reserved, too.
+- **libcob's `CBL_` file routines fail on one-character names** (`a`, `d`); `./a` works. `W-FS` prefixes every path
+  with `./`. Also: `CBL_OPEN_FILE` access 2 truncates; a read that crosses EOF gives no count (clamp to the size).
 - `byval` means the callee owns a copy. Pass the original pointer and a callee that writes to its param
   corrupts the caller. (`14_structs_edge` checks this.)
 
