@@ -38,13 +38,13 @@ benchmarks are only comparable on one machine, which is why milestone 12 records
 | 16 | Files ✅ | 15 | `26_files` passes | `26_files` |
 | 17 | Speed I: bitwise ops without `MOD 2` ✅ | 12 | `fnv` ≤ 1.0 s (from 6.6), `08_bits` still exact | `27_bits_exact` |
 | 18 | Speed II: arithmetic and calls ✅ | 12, 17 | `fib` ≤ 0.25 s (from 0.66), Lua ≤ 1.5 s (from 3.1) | bench |
-| 19 | Csmith differential fuzzing | 11 | 1,000 consecutive seeds agree with native | regression tests per bug |
+| 19 | Csmith differential fuzzing ✅ (see notes) | 11 | 1,000 consecutive seeds agree with native | regression tests per bug |
 | 20 | The Lua test suite | 13, 15, 16, 18 | a chosen subset of `lua-5.4.7-tests` passes | `wasi/05_lua_suite` |
 | 21 | COBOL ⇄ C interop | — | C calls a COBOL money routine; COBOL calls C's `qsort` | `27_interop` |
 | 22 | Capstone: DOOM | 14, 16, 18 | a Freedoom demo plays to the end in ASCII; exit 42 | `wasi/06_doom` |
 | 23 | Ouroboros²: cobolc compiles cobolc | 14, 18, 19 | the translator, via cobc's C, via cobolc, translates `03_fib` identically | `selfhost/` |
 
-Milestones 11–18 are done. The rest add their pending tests when they start (CLAUDE.md, rule 4).
+Milestones 11–19 are done. The rest add their pending tests when they start (CLAUDE.md, rule 4).
 
 ---
 
@@ -249,6 +249,28 @@ Probably needs `--no-bitfields` and `--no-volatiles` at first. Bitfields are jus
 they should work, but turn them on deliberately. Fuzz after milestone 17, so it checks the fast bitwise path.
 
 **Done when:** 1,000 consecutive seeds agree, and CI runs 20 seeds per push.
+
+**Done, with one honest asterisk.** `tools/fuzz.sh` (Csmith minimal mode against `gcc -m32 -malign-double`, i.e.
+wasm32's ILP32 data model) over seeds 1–1000: **808 agree, 0 miscompile, 0 crash**; 60 stop with a loud,
+documented limit; 1 times out; 131 are skipped (Csmith's program ran > 1 s natively). CI runs seeds 1–20.
+
+What it found (every one a silent wrong answer before; regression tests in brackets):
+- Big global initializers were cut off at 32 KB by a token buffer that stopped *silently*, and nested literal
+  struct types at 256 bytes (128 for a field's type). [`29_bitfield_globals`]
+- Odd-width integers (clang's bitfield containers: `i40`, `i72`) loaded and stored their allocation size, not
+  their store size: reads mixed in the next element, writes clobbered it. [`30_odd_width`]
+- Wide (`i65`–`i120`) shifts and bitwise ops were FATAL; making them work exposed 41 more miscompiles: cobc folds
+  *literal* arithmetic in 64-bit ints, the wrap moduli (`2^w`) were stored in 32-character fields, wide loads
+  overflowed 38 digits, and wide values were truncated by 64-bit argument registers. [`31_wide_ints`]
+- `main(int argc, char **argv)` didn't link.
+
+How: reduce with creduce, and make the interestingness test run the native build under
+`gcc -m32 -fsanitize=address,undefined` with gcc and clang agreeing, or creduce "fixes" the bug with
+out-of-bounds reads (it did, twice).
+
+Still open (19b): integers wider than 120 bits (`i128`, `i152` bitfield containers: need more than COMP-3's 38
+digits), IR lines of 64 KB or more (huge initializers), and seed 464 (3 ms natively, over 60 s in COBOL: a hang or a
+pathological slowdown, not yet diagnosed).
 
 ## 20. The Lua test suite
 

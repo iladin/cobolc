@@ -30,6 +30,11 @@ jobs:
           key: wasi-libc-${{ runner.os }}-llvm18-${{ hashFiles('tools/build-wasi-libc.sh') }}
       - run: make wasi-libc
       - run: make test
+      - name: Csmith differential fuzzing (20 fixed seeds)
+        run: |
+          sudo apt-get install -y -qq csmith libcsmith-dev gcc-multilib > /dev/null
+          JOBS=2 tools/fuzz.sh 20 1 | tee fuzz.log
+          ! grep -E "^(MISMATCH|CRASH)" fuzz.log
       - name: make pending (milestones not built yet; informational)
         run: make pending || true
 
