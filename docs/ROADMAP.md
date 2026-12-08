@@ -34,7 +34,7 @@ benchmarks are only comparable on one machine, which is why milestone 12 records
 | 12 | `make bench` ✅ | — | the table above is one command, recorded in `docs/BENCH.md` | — |
 | 13 | Computed goto (`indirectbr`, `blockaddress`) ✅ | — | `23_computed_goto` passes; Lua builds with `LUA_USE_JUMPTABLE 1` | `23_computed_goto` |
 | 14 | Memory beyond 4 MB ✅ | — | `24_bigmem` passes; `c2cob --mem=N` | `24_bigmem` |
-| 15 | stdin, byte-exact | — | `25_stdin` passes | `25_stdin` (+ `.in`) |
+| 15 | stdin, byte-exact ✅ | — | `25_stdin` passes | `25_stdin` (+ `.in`) |
 | 16 | Files | 15 | `26_files` passes | `26_files` |
 | 17 | Speed I: bitwise ops without `MOD 2` | 12 | `fnv` ≤ 1.0 s (from 6.6), `08_bits` still exact | bench |
 | 18 | Speed II: arithmetic and calls | 12, 17 | `fib` ≤ 0.25 s (from 0.68), Lua ≤ 4 s (from 9.7) | bench |
@@ -44,7 +44,7 @@ benchmarks are only comparable on one machine, which is why milestone 12 records
 | 22 | Capstone: DOOM | 14, 16, 18 | a Freedoom demo plays to the end in ASCII; exit 42 | `wasi/06_doom` |
 | 23 | Ouroboros²: cobolc compiles cobolc | 14, 18, 19 | the translator, via cobc's C, via cobolc, translates `03_fib` identically | `selfhost/` |
 
-Milestones 11–14 are done. Milestones 15 and 16 have pending tests already. The rest add theirs when they start (CLAUDE.md, rule 4).
+Milestones 11–15 are done. Milestone 16 has its pending test already. The rest add theirs when they start (CLAUDE.md, rule 4).
 
 ---
 
@@ -141,6 +141,16 @@ which hand back raw bytes. A short read at EOF returns the bytes it got, and the
 buffers correctly. In the stand-in libc, add `getchar` on the same plumbing.
 
 The test runner already feeds `tests/NAME.in` to stdin and runs each test in its own scratch directory.
+
+**Done** (`25_stdin`). As built, the plan changed twice on measurement:
+- `CBL_READ_FILE` seeks before every read, which fails on a pipe. And `ASSIGN TO KEYBOARD` is
+  line-sequential even with `ORGANIZATION SEQUENTIAL` (it read 4 "records" out of 14 bytes).
+- What works: a record-sequential file of **one-byte records** on `ASSIGN TO DYNAMIC "/dev/stdin"`. Every byte
+  is a whole record, nothing is translated, and sequential reads never seek. Redirects, pipes and empty input all work.
+- A read returns after a newline (a legal short read), so interactive programs don't wait for 1024 bytes.
+- `proc_exit` closes stdin first (`ENTRY "cobolc_stdin_close"`), or libcob warns about an "implicit CLOSE".
+  That CALL has to come *before* `MOVE ... TO RETURN-CODE`: a CALL overwrites RETURN-CODE.
+- Not done: `getchar` in the stand-in libc (non-`--wasi`). It's a paper cut now.
 
 ## 16. Files
 
@@ -257,6 +267,7 @@ milestone for a reason. It could get its own phase.
 - `long double` (`%Lf`): wasm32's `long double` is binary128, which softfloat doesn't do.
 - Whole-aggregate SSA values beyond `{T, i1}` (`load %struct.P`, general `insertvalue`) → FATAL.
 - `%e`/`%g` in the stand-in libc (musl has them under `--wasi`).
+- `getchar`/stdin in the stand-in libc (`--wasi` has it).
 - Missing WASI imports are link errors. They should be `ENOSYS` stubs with a message (see 16).
 
 ## Out of scope, forever (probably)

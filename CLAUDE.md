@@ -156,6 +156,9 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
 - **The memory size is in the ABI copybook.** `runtime/cobolc-abi.cpy` says `PIC X(4194304)`; the Makefile seds it into
   `build/rt-<bytes>/` and builds the runtime there, per size. The translator reads the size from `$COBOLC_MEM`.
   GnuCOBOL's largest data item is 256 MB, and it `calloc`s EXTERNAL storage, so never zero `CC-MEM` by hand.
+- **A CALL overwrites RETURN-CODE** with the callee's return code. Set RETURN-CODE after your last CALL.
+- **Byte-exact input:** `ACCEPT` and `ASSIGN TO KEYBOARD` are line-oriented. Use a record-sequential file of
+  1-byte records on `/dev/stdin`. `CBL_READ_FILE` seeks first, so it fails on pipes. `OFF` is reserved, too.
 - `byval` means the callee owns a copy. Pass the original pointer and a callee that writes to its param
   corrupts the caller. (`14_structs_edge` checks this.)
 
