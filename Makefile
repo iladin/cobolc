@@ -74,3 +74,13 @@ build/freedoom/freedoom1.wad:
 test-doom: all build/wasi/libc.bc build/freedoom/freedoom1.wad
 	@tests/run.sh tests/doom
 
+
+# ROADMAP 23, the ouroboros: libcob and GMP as wasm32 bitcode (from Ubuntu's
+# source packages), then COBOL programs run on a libcob compiled to COBOL.
+libcob-bc: build/ouro/libcob/common.bc
+
+build/ouro/libcob/common.bc: build/wasi/libc.bc tools/build-libcob-bc.sh tools/ouroboros/shim.c
+	tools/build-libcob-bc.sh
+
+test-ouroboros: all build/wasi/libc.bc build/ouro/libcob/common.bc
+	@tests/ouroboros/run.sh

@@ -42,7 +42,7 @@ benchmarks are only comparable on one machine, which is why milestone 12 records
 | 20 | The Lua test suite ✅ | 13, 15, 16, 18 | a chosen subset of `lua-5.4.7-tests` passes | `wasi/05_lua_suite` |
 | 21 | COBOL ⇄ C interop ✅ | — | C calls a COBOL money routine; COBOL calls C's `qsort` | `27_interop` |
 | 22 | Capstone: DOOM ✅ | 14, 16, 18 | a Freedoom demo plays to the end in ASCII; exit 42 | `wasi/06_doom` |
-| 23 | Ouroboros²: cobolc compiles cobolc | 14, 18, 19 | the translator, via cobc's C, via cobolc, translates `03_fib` identically | `selfhost/` |
+| 23 | Ouroboros²: cobolc compiles cobolc (stage A ✅) | 14, 18, 19 | the translator, via cobc's C, via cobolc, translates `03_fib` identically | `selfhost/` |
 
 Milestones 11–22 are done. The rest add their pending tests when they start (CLAUDE.md, rule 4).
 
@@ -362,6 +362,19 @@ generated from COBOL, must translate `03_fib.ll` into byte-identical output to s
 Hard parts we know about: libcob's own use of `setjmp`, `stdio`, `time`, `locale`; GMP's size; files (cobolc
 reads `.ll` and writes `.cob`); and memory (the translator's tables are tens of MB). This is the last
 milestone for a reason. It could get its own phase.
+
+**Stage A, done:** COBOL programs run through the ouroboros. `tools/build-libcob-bc.sh` (`make libcob-bc`, ~2 min)
+builds GMP 6.3.0 and libcob 3.1.2 from Ubuntu's source packages with `tools/ouroboros/wcc`, a compiler wrapper that
+emits bitcode and does an honest link check against musl, so `configure` detects what really exists.
+`tools/ouroboros/shim.c` stubs what WASI lacks (signals, `dlopen`, `getpid`). `make test-ouroboros` runs
+`tests/ouroboros/*.cob` (`cobc -C`, then `c2cob --wasi` on the C plus libcob and GMP). Expected output comes from native
+GnuCOBOL. This required dynamic `alloca` (VLAs, `36_vla`) and a `MANGLE` rule: C names ending in `_` or `_module_init`
+get an `_x` suffix, because cobc defines those names itself for every program.
+
+**Stage 2, open:** cobc's C for `src/cobolc.cob` is 22k lines and calls 96 libcob functions, all present. The blocker is
+memory: the translator's static tables are about 214 MB, and `CC-MEM` tops out at 256 MB, which also has to hold libcob,
+GMP's heap and the stack. Next step: a build of the translator with smaller tables (a `copy replacing` size
+knob), enough for `03_fib`.
 
 ---
 

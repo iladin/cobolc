@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# clang for wasm32-wasip1 bitcode. Compiles for real. A final link (no -c,
+# -E, -S or -M) is checked honestly: the bitcode is llvm-linked with
+# wasi-libc's libc.bc (plus any .a/.o given), and fails on any undefined
+# symbol except WASI imports (the COBOL runtime provides those). The
+# "executable" written is that linked module; nothing here is ever run.
+WD="${WASI_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/build/wasi}"
+FLAGS=(--target=wasm32-wasip1 -isystem "$WD/include" -flto -O1 -fno-vectorize -fno-slp-vectorize -fno-unroll-loops -D__wasm_exception_handling__ -D_WASI_EMULATED_SIGNAL)
+for a in "$@"; do case "$a" in -c|-E|-S|-M|-MM) exec clang "${FLAGS[@]}" "$@";; esac; done
+out=a.out; srcs=(); objs=(); args=(); libs=(); dirs=(); prev=
+for a in "$@"; do
+  if [[ $prev == -o ]]; then out=$a; prev=; continue; fi
+  if [[ $prev == -L ]]; then dirs+=("$a"); prev=; continue; fi
+  case "$a" in -o) prev=-o;; -L) prev=-L;; *.c) srcs+=("$a");; *.o|*.a|*.lo|*.la) objs+=("$a");; -l*) libs+=("${a#-l}");; -L?*) dirs+=("${a#-L}");; -Wl,*) ;; *) args+=("$a");; esac
+done
+# -lNAME: a libNAME.a in a -L directory (libc's own -lm, -lc etc. are in libc.bc)
+for l in "${libs[@]}"; do
+  for d in "${dirs[@]}"; do [[ -f "$d/lib$l.a" ]] && { objs+=("$(realpath "$d/lib$l.a")"); break; }; done
+done
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+bcs=()
+for s in "${srcs[@]}"; do clang "${FLAGS[@]}" "${args[@]}" -c "$s" -o "$t/$(basename "$s").bc" || exit 1; bcs+=("$t/$(basename "$s").bc"); done
+for o in "${objs[@]}"; do
+  case "$o" in *.la) o="$(dirname "$o")/.libs/$(basename "${o%.la}").a" ;; *.lo) o="$(dirname "$o")/.libs/$(basename "${o%.lo}").o"; [[ -f $o ]] || o="${o%.o}.o" ;; esac
+  case "$o" in *.a) a2="$t/ar$RANDOM"; mkdir -p "$a2"; (cd "$a2" && llvm-ar x "$(realpath "$o")" 2>/dev/null); for m in "$a2"/*; do [[ "$(head -c2 "$m")" == BC ]] && bcs+=("$m"); done ;;
+               *) bcs+=("$o") ;; esac
+done
+llvm-link "${bcs[@]}" "$WD/libc.bc" -o "$t/linked.bc" 2>/dev/null || exit 1
+opt -passes='internalize,globaldce' -internalize-public-api-list=main,__main_argc_argv "$t/linked.bc" -o "$t/kept.bc" 2>/dev/null || exit 1
+# undefined *functions* (data like errno is fine: cobolc allocates it)
+undef=$(llvm-dis "$t/kept.bc" -o - | grep '^declare' | grep -o '@[A-Za-z_][A-Za-z0-9_.]*' | sed 's/^@//' | grep -v '^llvm\.\|^__imported_wasi_snapshot_preview1_\|^setjmp$\|^longjmp$\|^_setjmp$\|^_longjmp$\|^sigsetjmp$\|^siglongjmp$')
+if [[ -n "$undef" ]]; then echo "wcc: undefined: $(echo $undef | head -c 300)" >&2; exit 1; fi
+cp "$t/kept.bc" "$out"

@@ -46,14 +46,14 @@ jobs:
       github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
       contains(github.event.head_commit.message, '[wasi]')
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       # this repo is SHA-256: checkout needs v6.0.3+ (older versions init a SHA-1 repo first)
       - uses: actions/checkout@v6
       - name: Toolchain (GnuCOBOL 3, LLVM 18, cmake)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq gnucobol3 clang-18 llvm-18 lld-18 cmake > /dev/null
+          sudo apt-get install -y -qq gnucobol3 clang-18 llvm-18 lld-18 cmake dpkg-dev > /dev/null
           sudo ln -sf /usr/bin/clang-18 /usr/local/bin/clang
           for t in opt llvm-link llvm-ar llvm-nm llvm-ranlib; do sudo ln -sf /usr/bin/$t-18 /usr/local/bin/$t; done
       - name: Cache wasi-libc bitcode
@@ -65,3 +65,5 @@ jobs:
       - run: make test-wasi
       - name: DOOM on COBOL (60 frames of Freedoom's demo, framebuffer identical to native)
         run: make test-doom
+      - name: Ouroboros (COBOL -> cobc's C -> cobolc, with libcob and GMP compiled to COBOL)
+        run: make libcob-bc test-ouroboros

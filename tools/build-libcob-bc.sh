@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# ROADMAP 23 (Ouroboros): GnuCOBOL's runtime, libcob, and the GMP it needs,
+# built as wasm32 LLVM bitcode, so C that cobc generated can be compiled
+# back to COBOL by cobolc together with the library it calls.
+#
+#   tools/build-libcob-bc.sh   -> build/ouro/{libcob/*.bc, lib/libgmp.a, lib/libshim.a, include/}
+#
+# Sources: Ubuntu's source packages for the installed gnucobol3 (3.1.2) and
+# GMP (6.3.0), so libcob matches the cobc that generated the C. Needs
+# deb-src enabled (the script does it with sudo) and wasi-libc (make wasi-libc).
+#
+# The cross build: tools/ouroboros/wcc is the "compiler". It compiles to
+# wasm32 bitcode for real and checks a link honestly (llvm-link with
+# libc.bc, fail on undefined functions), so configure's feature tests come
+# out right without a wasm linker. tools/ouroboros/shim.c supplies the
+# POSIX pieces WASI lacks (raise, signal, dlopen, getpid, getlogin).
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+OUT="$ROOT/build/ouro"
+SRC="$OUT/src"
+WCC="$ROOT/tools/ouroboros/wcc"
+[[ -f "$OUT/libcob/common.bc" ]] && exit 0
+[[ -f "$ROOT/build/wasi/libc.bc" ]] || { echo "build-libcob-bc: run make wasi-libc first" >&2; exit 1; }
+mkdir -p "$SRC" "$OUT/lib" "$OUT/include" "$OUT/libcob"
+
+# 1. sources
+if [[ ! -d "$SRC/gnucobol3-3.1.2" ]] || ! ls -d "$SRC"/gmp-6.3.0* >/dev/null 2>&1; then
+    if ! grep -qs "deb-src" /etc/apt/sources.list.d/ubuntu.sources; then
+        sudo sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources
+        sudo apt-get update -qq
+    fi
+    (cd "$SRC" && apt-get source -qq gnucobol3 gmp > /dev/null 2>&1)
+fi
+GMPSRC="$(ls -d "$SRC"/gmp-6.3.0*/ | head -1)"
+COBSRC="$SRC/gnucobol3-3.1.2"
+
+# 2. the shim
+"$WCC" -c "$ROOT/tools/ouroboros/shim.c" -o "$OUT/shim.o"
+llvm-ar rcs "$OUT/lib/libshim.a" "$OUT/shim.o"
+
+# 3. GMP, portable C (no assembly). The dfsg tarball has no doc/.
+mkdir -p "$GMPSRC/doc"
+[[ -f "$GMPSRC/doc/Makefile.in" ]] || printf 'all:\ninstall:\nclean:\ncheck:\ndistclean:\n' > "$GMPSRC/doc/Makefile.in"
+rm -rf "$OUT/gmp-build" && mkdir -p "$OUT/gmp-build"
+(cd "$OUT/gmp-build" && "$GMPSRC/configure" --host=none-unknown-linux --build=x86_64-pc-linux-gnu \
+    --disable-assembly --disable-shared --enable-static CC="$WCC" CC_FOR_BUILD=gcc \
+    AR=llvm-ar NM=llvm-nm RANLIB=llvm-ranlib ac_cv_func_raise=yes LIBS="-L$OUT/lib -lshim" > cfg.log 2>&1 &&
+    make -j"$(nproc)" -s > make.log 2>&1)
+cp "$OUT/gmp-build/gmp.h" "$OUT/include/"
+cp "$OUT/gmp-build/.libs/libgmp.a" "$OUT/lib/"
+
+# 4. libcob: configure (for config.h), then compile its sources directly
+#    (Debian's patches make the autotools want to regenerate; skip them)
+rm -rf "$OUT/cob-build" && mkdir -p "$OUT/cob-build"
+(cd "$OUT/cob-build" && "$COBSRC/configure" --host=wasm32-unknown-none --build=x86_64-pc-linux-gnu \
+    --disable-shared --enable-static --disable-nls --without-db --without-curses --without-xml2 \
+    --without-json --with-dl --with-math=gmp CC="$WCC" CPPFLAGS="-I$OUT/include" \
+    LDFLAGS="-L$OUT/lib" LIBS="-lshim" AR=llvm-ar NM=llvm-nm RANLIB=llvm-ranlib > cfg.log 2>&1)
+for f in call cobgetopt common fileio intrinsic mlio move numeric reportio screenio strings termio; do
+    "$WCC" -c -DHAVE_CONFIG_H -I"$OUT/cob-build" -I"$COBSRC" -I"$COBSRC/lib" -I"$OUT/cob-build/lib" \
+        -I"$OUT/include" -DLOCALEDIR=\"/usr/share/locale\" -Wno-error=implicit-function-declaration \
+        "$COBSRC/libcob/$f.c" -o "$OUT/libcob/$f.bc"
+done
+echo "libcob bitcode: $OUT/libcob ($(ls "$OUT"/libcob/*.bc | wc -l) files), GMP: $OUT/lib/libgmp.a"

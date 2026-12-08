@@ -70,6 +70,22 @@ The hash covers all 64,000 pixels, and it matches a native build of the same C b
 about 2.5 frames per second, which is the right speed for a fixed-point renderer running on packed decimal.
 `make freedoom test-doom` to see it for yourself.
 
+## It runs COBOL, too (the ouroboros)
+
+cobc turns COBOL into C, and cobolc turns C into COBOL, so the loop closes. `make libcob-bc` builds GnuCOBOL's
+own runtime (**libcob**) and its bignum library (**GMP**) from Ubuntu's source packages into LLVM bitcode. Then
+`make test-ouroboros` takes a COBOL program, has `cobc -C` emit its C, and compiles that C, plus libcob, GMP and musl,
+back into COBOL:
+
+```
+hello.cob ──cobc -C──▶ hello.c ──cobolc (+ libcob, GMP, musl)──▶ 274,347 lines of COBOL ──cobc──▶ a.out
+```
+
+A 16-line COBOL hello world comes out as COBOL again, about 17,000 times longer, and it still prints
+`6 * 7 = 000042`. `tests/ouroboros/02_ledger.cob` does packed-decimal compound interest with `ROUNDED MODE NEAREST-EVEN`,
+`UNSTRING`, `INSPECT`, `SEARCH` and edited pictures. All of that decimal arithmetic is GMP's C, running as COBOL,
+and the output matches native GnuCOBOL byte for byte.
+
 ## It runs real libc
 
 ```sh

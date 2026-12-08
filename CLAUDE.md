@@ -39,6 +39,7 @@ bin/c2cob -k foo.c -o foo    # compile one file, keep foo.ll + foo.cob for inspe
 bin/c2cob foo.c bar.cob -o foo   # link hand-written COBOL in (C <-> COBOL interop, DESIGN.md §10)
 make ouroboros T=tests/03_fib.c   # show the C that cobc generates from our COBOL
 make bench      # timings vs native (bench/*.c); make bench-lua adds Lua. History: docs/BENCH.md
+make libcob-bc test-ouroboros   # libcob+GMP as bitcode; COBOL -> cobc C -> cobolc -> COBOL (tests/ouroboros)
 make freedoom test-doom   # DOOM on COBOL: 60 frames of Freedoom's demo, framebuffer hash vs native
 ```
 
@@ -184,6 +185,11 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
 - **Deep C recursion needs more than 8 MB** here (cobc's frames are big). `cobolc-main.cob` raises the stack limit.
 - **Tests with data files:** `tests/NAME.files/` is copied into the scratch dir (`wasi/07_lua_suite`), and
   `tests/NAME.cob` is linked in as hand-written COBOL (`35_interop`).
+- **cobc owns some C names:** every program defines `X_` and `X_module_init`. `MANGLE` appends `_x` to C names
+  ending in `_` or `_module_init`, so libcob's `cob_init_` and friends can't collide with them.
+- `bin/c2cob -k foo.c` writes `foo.cob` next to it, which **overwrites a hand-written `foo.cob`**. Compile COBOL sources'
+  C from a scratch directory (`tests/ouroboros/run.sh` does).
+- `bin/c2cob` also takes `.bc` and `.a` (bitcode archives) inputs; they are llvm-linked in on the `--wasi` path.
 - `byval` means the callee owns a copy. Pass the original pointer and a callee that writes to its param
   corrupts the caller. (`14_structs_edge` checks this.)
 

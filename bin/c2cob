@@ -3,7 +3,7 @@
 #
 #   C --clang--> LLVM IR --opt--> LLVM IR --cobolc--> COBOL --cobc--> C --cc--> a.out
 #
-# usage: c2cob [-k] [--wasi] [--mem=SIZE] file.c [more.c ...] [extra.cob ...] [-o output]
+# usage: c2cob [-k] [--wasi] [--mem=SIZE] file.c [more.c ...] [x.bc | x.a ...] [extra.cob ...] [-o output]
 #   extra.cob   hand-written COBOL to link in (C <-> COBOL interop)
 #   -k       keep intermediates (file.ll, file.cob) next to the output
 #   --mem=SIZE  size of C's memory (CC-MEM): bytes, or with K/M suffix.
@@ -47,11 +47,13 @@ OUT="${SRC%.c}"
 # runtime/cobolc-abi.cpy (COPY "cobolc-abi.cpy"). See docs/DESIGN.md §10.
 EXTRA_COB=()
 EXTRA_C=()
+EXTRA_BC=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
         -o) OUT="$2"; shift 2 ;;
         *.cob|*.cbl) EXTRA_COB+=("$(realpath "$1")"); shift ;;
         *.c) EXTRA_C+=("$(realpath "$1")"); shift ;;   # more C: compiled and linked as one program
+        *.bc|*.a) EXTRA_BC+=("$(realpath "$1")"); shift ;;   # prebuilt wasm32 bitcode, or an archive of it
         *) echo "c2cob: unexpected argument $1" >&2; exit 2 ;;
     esac
 done
@@ -101,6 +103,14 @@ if [[ $WASI == 1 ]]; then
             -D__wasm_exception_handling__ -fmath-errno \
             -c -emit-llvm "$c" -o "$WORK/c$n.bc"
         BCS+=("$WORK/c$n.bc")
+    done
+    # prebuilt bitcode, and the bitcode members of archives
+    for b in "${EXTRA_BC[@]}"; do
+        case "$b" in
+            *.a) d="$WORK/ar$n"; n=$((n + 1)); mkdir -p "$d"; (cd "$d" && llvm-ar x "$b")
+                 for m in "$d"/*; do [[ "$(head -c 2 "$m")" == BC ]] && BCS+=("$m"); done ;;
+            *) BCS+=("$b") ;;
+        esac
     done
     # 2. link the whole libc, then keep only what main() can reach
     "$LLVM_LINK" "${BCS[@]}" "$WASI_DIR/libc.bc" -o "$WORK/$base.linked.bc"

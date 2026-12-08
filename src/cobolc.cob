@@ -528,6 +528,8 @@ WORKING-STORAGE SECTION.
 01 X1                    PIC X(64).
 01 X2                    PIC X(64).
 01 OW-SB                 BINARY-LONG.
+01 AC-ESIZE              BINARY-DOUBLE SIGNED.
+01 AC-COUNT              PIC X(64).
 01 WB-RTN                PIC X(8).
 01 WB-X                  PIC X(64).
 01 WB-LO                 PIC X(8).
@@ -2303,13 +2305,20 @@ EMIT-MOVE-M1-DX.
 
 *> -------------------------------------------------------------- memory
 *> alloca T [, align N]  -> carve TS-SIZE bytes off the emulated stack
+*> alloca T [, iN count] [, align A]. A count (a VLA, or alloca(n) in C)
+*> multiplies the size; the frame restores CC-SP on return, and clang
+*> brackets loop-scoped VLAs with llvm.stacksave/stackrestore.
 DO-ALLOCA.
-    IF AN >= 2 AND A(2) NOT = "align"
-        MOVE "dynamic alloca / VLA is not supported (ROADMAP)" TO FATAL-MSG
-        PERFORM FATAL
-    END-IF
     MOVE A(1) TO TS-TY
     PERFORM TYPE-SIZE
+    MOVE TS-SIZE TO AC-ESIZE
+    MOVE SPACES TO AC-COUNT
+    IF AN >= 3 AND A(2) NOT = "align"
+        MOVE A(3) TO OPND
+        PERFORM RESOLVE-OPERAND
+        MOVE OPE TO AC-COUNT
+        MOVE AC-ESIZE TO TS-SIZE
+    END-IF
     MOVE 8 TO ALIGN-N
     PERFORM VARYING K FROM 1 BY 1 UNTIL K >= AN
         IF A(K) = "align"
@@ -2323,8 +2332,14 @@ DO-ALLOCA.
     PERFORM ED-NUM
     MOVE NUM-TXT TO AL-TXT
     MOVE SPACES TO E-LINE
-    STRING "    SUBTRACT " DELIMITED BY SIZE SZ-TXT DELIMITED BY SPACE
-           " FROM CC-SP." DELIMITED BY SIZE INTO E-LINE
+    IF AC-COUNT = SPACES
+        STRING "    SUBTRACT " DELIMITED BY SIZE SZ-TXT DELIMITED BY SPACE
+               " FROM CC-SP." DELIMITED BY SIZE INTO E-LINE
+    ELSE
+        STRING "    COMPUTE CC-SP = CC-SP - " DELIMITED BY SIZE SZ-TXT DELIMITED BY SPACE
+               " * " DELIMITED BY SIZE AC-COUNT DELIMITED BY SPACE
+               "." DELIMITED BY SIZE INTO E-LINE
+    END-IF
     PERFORM EMIT
     MOVE SPACES TO E-LINE
     STRING "    COMPUTE CC-SP = CC-SP - FUNCTION MOD(CC-SP, " DELIMITED BY SIZE
@@ -4807,6 +4822,20 @@ MANGLE.
         STRING "function name over 61 characters (GnuCOBOL stops at 63): "
                DELIMITED BY SIZE MG-T DELIMITED BY SPACE INTO FATAL-MSG
         PERFORM FATAL
+    END-IF
+    *> cobc names the internals of a program X "X_" and "X_module_init".
+    *> A C function named like that (the C that cobc itself generated,
+    *> compiled back through cobolc: ROADMAP 23) would collide with the
+    *> internals of another program, so it gets a suffix. Nothing else
+    *> ends that way in practice; everything else keeps its name.
+    IF MG-T(MG-L:1) = "_"
+       OR (MG-L >= 12 AND MG-T(MG-L - 11:12) = "_module_init")
+        IF MG-L > 59
+            MOVE "function name over 59 characters ending in _ (GnuCOBOL stops at 63)"
+                TO FATAL-MSG
+            PERFORM FATAL
+        END-IF
+        MOVE "_x" TO MG-T(MG-L + 1:2)
     END-IF
     MOVE SPACES TO MG-OUT
     STRING "c_" DELIMITED BY SIZE MG-T DELIMITED BY SPACE INTO MG-OUT.
