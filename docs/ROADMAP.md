@@ -33,7 +33,7 @@ benchmarks are only comparable on one machine, which is why milestone 12 records
 | 11 | CI on GitHub Actions ✅ | — | `make test` green on every push; wasi tests nightly | the badge |
 | 12 | `make bench` ✅ | — | the table above is one command, recorded in `docs/BENCH.md` | — |
 | 13 | Computed goto (`indirectbr`, `blockaddress`) ✅ | — | `23_computed_goto` passes; Lua builds with `LUA_USE_JUMPTABLE 1` | `23_computed_goto` |
-| 14 | Memory beyond 4 MB | — | `24_bigmem` passes; `c2cob --mem=N` | `24_bigmem` |
+| 14 | Memory beyond 4 MB ✅ | — | `24_bigmem` passes; `c2cob --mem=N` | `24_bigmem` |
 | 15 | stdin, byte-exact | — | `25_stdin` passes | `25_stdin` (+ `.in`) |
 | 16 | Files | 15 | `26_files` passes | `26_files` |
 | 17 | Speed I: bitwise ops without `MOD 2` | 12 | `fnv` ≤ 1.0 s (from 6.6), `08_bits` still exact | bench |
@@ -44,7 +44,7 @@ benchmarks are only comparable on one machine, which is why milestone 12 records
 | 22 | Capstone: DOOM | 14, 16, 18 | a Freedoom demo plays to the end in ASCII; exit 42 | `wasi/06_doom` |
 | 23 | Ouroboros²: cobolc compiles cobolc | 14, 18, 19 | the translator, via cobc's C, via cobolc, translates `03_fib` identically | `selfhost/` |
 
-Milestones 11–13 are done. Milestones 13–16 have pending tests already. The rest add theirs when they start (CLAUDE.md, rule 4).
+Milestones 11–14 are done. Milestones 15 and 16 have pending tests already. The rest add theirs when they start (CLAUDE.md, rule 4).
 
 ---
 
@@ -118,6 +118,18 @@ item starts instantly (the OS zeroes pages lazily). Plan:
 - `COBOLC-START` must not zero memory by hand (`CC-MEM` starts as LOW-VALUES), or every program pays for 64 MB.
 - libcobolc's `malloc` and wasi's `memory.grow` follow the new top. `memory.grow` could actually grow,
   up to the configured size, so dlmalloc can stop pretending.
+
+**Done** (`24_bigmem`: 24 MB through the stand-in libc; `wasi/05_bigmem`: 40 MB through musl's dlmalloc with
+`--mem=64M`). As built:
+- `c2cob --mem=SIZE` (2M–256M, multiple of 64K) sets `$COBOLC_MEM` for the translator and makes
+  `build/rt-<bytes>/`: a copy of the ABI copybook with the size `sed`ded in (neither `>>DEFINE` nor a level-78
+  was needed), and the runtime compiled against it. A test asks for it with a first line `// c2cob: --mem=32M`.
+- Stack = top quarter of memory, at most 1 MB, so 4 MB keeps its old map exactly. Globals that don't fit are a FATAL
+  that says to use `--mem`.
+- Function IDs moved to `0x70000000 + n`.
+- No more `MOVE LOW-VALUES TO CC-MEM` at startup: libcob `calloc`s EXTERNAL storage (measured: 256 MB is zero
+  and costs 5 ms; zeroing it by hand cost 137 ms).
+- `memory.grow` still fails: the heap already spans all of memory, so there is nothing to grow into.
 
 ## 15. stdin, byte-exact
 

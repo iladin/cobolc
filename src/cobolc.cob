@@ -131,7 +131,8 @@ WORKING-STORAGE SECTION.
 *> ---------------------------------------------------- function table
 *> Filled by a first pass over the whole file (globals can point at
 *> functions defined later). A function pointer is FN-ID-BASE + index:
-*> above all of CC-MEM, so it never equals a data address.
+*> 0x70000000, above the largest CC-MEM GnuCOBOL allows (256 MB), so it
+*> never equals a data address. (Label addresses live at 0x7F000000.)
 01 FN-TABLE.
    05 FN-ENTRY OCCURS 4096.
       10 FN-T-NAME       PIC X(128).
@@ -141,7 +142,15 @@ WORKING-STORAGE SECTION.
 01 FN-T-N                BINARY-LONG VALUE 0.
 01 FN-T-IDX              BINARY-LONG.
 01 FF-I                  BINARY-LONG.
-01 FN-ID-BASE            BINARY-DOUBLE SIGNED VALUE 16777216.
+01 FN-ID-BASE            BINARY-DOUBLE SIGNED VALUE 1879048192.
+*> ------------------------------------------------------- memory map
+*> CC-MEM's size comes from $COBOLC_MEM (bin/c2cob --mem). The stack is
+*> the top MEM-STACK bytes; the heap is everything between the globals
+*> and the stack.
+01 MEM-SIZE              BINARY-DOUBLE SIGNED VALUE 4194304.
+01 MEM-STACK             BINARY-DOUBLE SIGNED VALUE 1048576.
+01 MEM-HEAP-END          BINARY-DOUBLE SIGNED.
+01 MEM-ENV               PIC X(32).
 01 INDIRECT              PIC X.
 01 CALLEE-VAR            PIC X(128).
 *> varargs: for variadic functions defined in this module the caller
@@ -549,6 +558,7 @@ MAIN-LINE.
     END-PERFORM
     ACCEPT WS-IN-NAME FROM ARGUMENT-VALUE
     ACCEPT WS-OUT-NAME FROM ARGUMENT-VALUE
+    PERFORM SET-MEMORY-MAP
     IF WS-IN-NAME = SPACES OR WS-OUT-NAME = SPACES
         DISPLAY "usage: cobolc input.ll output.cob" UPON SYSERR
         MOVE 2 TO RETURN-CODE
@@ -2750,7 +2760,9 @@ DO-INTRINSIC.
             PERFORM EMIT
         WHEN CALLEE(1:22) = "llvm.wasm.memory.size."
             *> all of CC-MEM, in 64 KiB wasm pages
-            MOVE "64" TO M1
+            COMPUTE NUM-VAL = MEM-SIZE / 65536
+            PERFORM ED-NUM
+            MOVE NUM-TXT TO M1
             PERFORM EMIT-MOVE-M1-DX
         WHEN CALLEE(1:22) = "llvm.wasm.memory.grow."
             *> no: the heap is the fixed region __heap_base..__heap_end
@@ -3509,17 +3521,47 @@ RESOLVE-ALIASES.
         END-PERFORM
     END-PERFORM.
 
+*> $COBOLC_MEM (bytes; bin/c2cob --mem converts 64M etc.) -> memory map.
+*> 256 MB is GnuCOBOL's limit for one data item.
+SET-MEMORY-MAP.
+    MOVE SPACES TO MEM-ENV
+    ACCEPT MEM-ENV FROM ENVIRONMENT "COBOLC_MEM"
+    IF MEM-ENV NOT = SPACES
+        IF FUNCTION TEST-NUMVAL(MEM-ENV) NOT = 0
+            MOVE "COBOLC_MEM must be a number of bytes (use c2cob --mem=64M)"
+                TO FATAL-MSG
+            PERFORM FATAL
+        END-IF
+        COMPUTE MEM-SIZE = FUNCTION NUMVAL(MEM-ENV)
+    END-IF
+    IF MEM-SIZE < 2097152 OR MEM-SIZE > 268435456
+       OR FUNCTION MOD(MEM-SIZE, 65536) NOT = 0
+        MOVE "memory must be 2 MB..256 MB, a multiple of 64 KiB (ROADMAP 14)"
+            TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    *> a quarter for the stack, up to 1 MB (4 MB of memory: 1 MB of stack)
+    IF MEM-SIZE / 4 < MEM-STACK
+        COMPUTE MEM-STACK = MEM-SIZE / 4
+    END-IF
+    COMPUTE MEM-HEAP-END = MEM-SIZE - MEM-STACK.
+
 *> Linker-provided symbols get the addresses our memory map implies.
 PATCH-LINKER-SYMBOLS.
     COMPUTE HEAP-BASE = GLOBAL-BRK + 16 - FUNCTION MOD(GLOBAL-BRK, 16)
+    IF HEAP-BASE >= MEM-HEAP-END
+        MOVE "globals don't fit in memory: use c2cob --mem=64M (ROADMAP 14)"
+            TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
     PERFORM VARYING K2 FROM 1 BY 1 UNTIL K2 > SYM-GN
         EVALUATE SYM-NAME(K2)
             WHEN "@__heap_base" WHEN "@__data_end"
                 MOVE HEAP-BASE TO SYM-VAL(K2)
             WHEN "@__heap_end" WHEN "@__stack_low"
-                MOVE 3145728 TO SYM-VAL(K2)
+                MOVE MEM-HEAP-END TO SYM-VAL(K2)
             WHEN "@__stack_high"
-                MOVE 4194304 TO SYM-VAL(K2)
+                MOVE MEM-SIZE TO SYM-VAL(K2)
             WHEN "@__global_base"
                 MOVE 1024 TO SYM-VAL(K2)
         END-EVALUATE
@@ -4761,9 +4803,13 @@ WRITE-PROLOGUE.
     PERFORM WRITE-OUT
     MOVE "PROCEDURE DIVISION." TO E-LINE
     PERFORM WRITE-OUT
-    MOVE "    MOVE LOW-VALUES TO CC-MEM" TO E-LINE
-    PERFORM WRITE-OUT
-    MOVE "    MOVE 4194304 TO CC-SP" TO E-LINE
+    *> no MOVE LOW-VALUES TO CC-MEM: libcob callocs EXTERNAL storage, and
+    *> touching 256 MB by hand would cost every program 0.14 s.
+    MOVE MEM-SIZE TO NUM-VAL
+    PERFORM ED-NUM
+    MOVE SPACES TO E-LINE
+    STRING "    MOVE " DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+           " TO CC-SP" DELIMITED BY SIZE INTO E-LINE
     PERFORM WRITE-OUT
     MOVE '    CALL "cobolc_init_globals"' TO E-LINE
     PERFORM WRITE-OUT

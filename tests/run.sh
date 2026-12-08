@@ -12,7 +12,9 @@ work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 for src in "$DIR"/[0-9]*.c; do
     name="$(basename "${src%.c}")"
     flags=("${FLAGS[@]}")
-    grep -q '^// c2cob: --wasi' "$src" && flags=(--wasi)    # per-test opt-in to the real libc
+    # a first line of "// c2cob: FLAGS" adds flags (--wasi: the real libc; --mem=32M)
+    first="$(head -1 "$src")"
+    [[ "$first" == "// c2cob: "* ]] && read -r -a extra <<< "${first#// c2cob: }" && flags+=("${extra[@]}")
     if ! bin/c2cob "${flags[@]}" "$src" -o "$work/$name" 2> "$work/$name.err"; then
         printf '  %-16s COMPILE FAILED\n' "$name"; sed 's/^/      /' "$work/$name.err" | head -5
         fail=$((fail+1)); failed+=("$name"); continue

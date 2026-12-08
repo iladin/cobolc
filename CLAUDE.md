@@ -65,9 +65,9 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
 
 ## Architecture in one screen
 
-- **Memory:** `CC-MEM`, a 4 MB `PIC X` EXTERNAL item. A C pointer is a byte offset (0 = NULL).
+- **Memory:** `CC-MEM`, a `PIC X` EXTERNAL item, 4 MB by default (`c2cob --mem=64M`, max 256 MB). A C pointer is a byte offset (0 = NULL).
   Globals start at 1024 and grow up, `malloc` bumps up from `CC-BRK`, and the stack grows down
-  from 4194304. Access goes through reference modification, `CC-MEM(addr + 1:len)`, which is 1-based, hence the `+ 1`.
+  from the top (the stack is the top quarter, at most 1 MB). Access goes through reference modification, `CC-MEM(addr + 1:len)`, which is 1-based, hence the `+ 1`.
 - **Values:** each SSA value is `V(n)` (BINARY-DOUBLE) in the function's LOCAL-STORAGE, kept in
   **canonical signed form** for its LLVM type. Arithmetic goes through `TBIG` (`PIC S9(38) COMP-3`)
   and is wrapped with `FUNCTION MOD(TBIG + 2**(w-1), 2**w) - 2**(w-1)`. Unsigned ops apply `MOD 2**w` on the fly.
@@ -76,7 +76,7 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
   Linking uses `-fstatic-call`, so `CALL "c_fib"` is a direct C call.
 - **Two passes:** pass 1 (`SCAN-FUNCTIONS`) collects function names, struct types and global addresses,
   and pass 2 generates code. Anything can reference anything, in any order.
-- **Function pointers:** ID = `16777216 + index`. An indirect call sets `CC-FN` and calls the generated
+- **Function pointers:** ID = `1879048192 + index` (0x70000000, above any memory size). An indirect call sets `CC-FN` and calls the generated
   `cobolc_dispatch` (an `EVALUATE`, `RECURSIVE`).
 - **Control flow:** basic blocks become paragraphs `BB-<label>`, and `br` becomes `GO TO`. `switch` becomes `EVALUATE`.
   Computed goto: `blockaddress` is `2130706432 + n`, and `indirectbr` is `GO TO ... DEPENDING ON` (COBOL's own computed goto).
@@ -153,6 +153,9 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
 - **`actions/checkout` can't fetch SHA-256 repos** (this is one). CI checks out with plain git.
 - **reg2mem makes phi values memory traffic, and memory is the expensive part here.** Lua's computed-goto
   build is 20% slower than its `switch` because clang merges all dispatch sites into one block full of phis.
+- **The memory size is in the ABI copybook.** `runtime/cobolc-abi.cpy` says `PIC X(4194304)`; the Makefile seds it into
+  `build/rt-<bytes>/` and builds the runtime there, per size. The translator reads the size from `$COBOLC_MEM`.
+  GnuCOBOL's largest data item is 256 MB, and it `calloc`s EXTERNAL storage, so never zero `CC-MEM` by hand.
 - `byval` means the callee owns a copy. Pass the original pointer and a callee that writes to its param
   corrupts the caller. (`14_structs_edge` checks this.)
 

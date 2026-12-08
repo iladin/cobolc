@@ -1,3 +1,4 @@
+// c2cob: --mem=32M
 /* Milestone 14: more than 4 MB of memory.
  * 24 MB is six times the old CC-MEM, and it reaches past 16 MB (16777216),
  * which is where function-pointer IDs used to start. A heap address must

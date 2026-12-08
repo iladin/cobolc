@@ -26,12 +26,15 @@ We bridge them by making one enormous field:
    05 CC-MEM PIC X(4194304).
 ```
 
+(4 MB by default. `c2cob --mem=64M` builds with a bigger one, up to GnuCOBOL's 256 MB limit for a data item;
+the Makefile builds a runtime per size in `build/rt-<bytes>/`.)
+
 | Region | Addresses | Notes |
 |---|---|---|
 | NULL guard | 0 – 1023 | Address 0 is NULL. Nothing lives below 1024. |
 | Globals | 1024 ↑ | Laid out by the translator, initialized by `COBOLC-INIT`. |
 | Heap | `CC-BRK` ↑ | Bump allocator, 16-byte aligned, 8-byte size header per block. |
-| Stack | ↓ 4194304 | `alloca` subtracts from `CC-SP` and aligns down. |
+| Stack | ↓ top of memory | `alloca` subtracts from `CC-SP` and aligns down. The top quarter, at most 1 MB. |
 
 Loads and stores pun bytes and integers through REDEFINES:
 
@@ -141,7 +144,7 @@ byte offset, a constant the translator knows. A constant GEP used as an operand 
 
 The translator reads the `.ll` file twice (`CLOSE` + `OPEN INPUT`, the COBOL way). Pass 1 learns every
 function name, struct type and global address, and pass 2 emits code, so nothing is ever referenced before it's
-known. A function's address is an ID (`16777216 + n`), and an indirect call goes through `cobolc_dispatch`,
+known. A function's address is an ID (`0x70000000 + n`, above any memory size), and an indirect call goes through `cobolc_dispatch`,
 a generated `EVALUATE CC-FN` that `CALL`s the right program. Function pointers in COBOL are a lookup
 table and a switch statement, which is also how most C programmers first meet vtables.
 
@@ -158,7 +161,7 @@ of random operations bit for bit against x86 hardware, and they all match.
 
 With `--wasi`, cobolc compiles a whole program *including the C library*. That makes it the linker too:
 - It allocates `external` globals and gives linker symbols (`__heap_base`, `__heap_end`, `__stack_high`)
-  addresses that match the memory map: heap from after the globals up to 3 MB, stack from 4 MB down to 3 MB.
+  addresses that match the memory map: heap from after the globals to the stack, stack in the top quarter of memory (at most 1 MB).
   `wasm.memory.grow` always fails, so dlmalloc lives within that region.
 - It resolves `alias`es, runs `llvm.global_ctors` in `COBOLC-INIT`, and calls `exit()` after `main` so stdio flushes.
 - It folds the constant expressions clang leaves in operands. With no recursion, folding is done by

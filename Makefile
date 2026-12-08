@@ -1,32 +1,27 @@
 # COBOLC build. `make test` is the only command that matters.
 COBC     ?= cobc
-CFLAGS_C := -free -fstatic-call -frelax-syntax-checks -I runtime
+# CC-MEM's size in bytes. The copybook is the ABI, and GnuCOBOL checks that
+# EXTERNAL items agree in size at run time, so each size gets its own runtime
+# objects in build/rt-<bytes>/. bin/c2cob --mem=64M picks one.
+MEM      ?= 4194304
+RT       := build/rt-$(MEM)
+CFLAGS_C := -free -fstatic-call -frelax-syntax-checks -I $(RT) -I runtime
+FILTER   := grep -v -e _FORTIFY_SOURCE -e 'previous definition' || true
 
-all: build/cobolc build/libcobolc.o build/softfloat.o build/core.o build/wasi.o
+all: build/cobolc $(RT)/core.o $(RT)/softfloat.o $(RT)/libcobolc.o $(RT)/wasi.o
 
 build/cobolc: src/cobolc.cob
 	@mkdir -p build
-	$(COBC) -x -free -o $@ $< 2>&1 | grep -v -e _FORTIFY_SOURCE -e 'previous definition' || true
+	$(COBC) -x -free -o $@ $< 2>&1 | $(FILTER)
 	@test -x $@
 
-build/core.o: runtime/core.cob runtime/cobolc-abi.cpy runtime/cobolc-fop.cpy
-	@mkdir -p build
-	$(COBC) -c $(CFLAGS_C) -o $@ $< 2>&1 | grep -v -e _FORTIFY_SOURCE -e 'previous definition' || true
-	@test -f $@
+$(RT)/cobolc-abi.cpy: runtime/cobolc-abi.cpy
+	@mkdir -p $(RT)
+	sed 's/PIC X(4194304)/PIC X($(MEM))/' $< > $@
+	@grep -q 'PIC X($(MEM))' $@
 
-build/wasi.o: runtime/wasi.cob runtime/cobolc-abi.cpy runtime/cobolc-fop.cpy
-	@mkdir -p build
-	$(COBC) -c $(CFLAGS_C) -o $@ $< 2>&1 | grep -v -e _FORTIFY_SOURCE -e 'previous definition' || true
-	@test -f $@
-
-build/softfloat.o: runtime/softfloat.cob runtime/cobolc-fop.cpy
-	@mkdir -p build
-	$(COBC) -c $(CFLAGS_C) -o $@ $< 2>&1 | grep -v -e _FORTIFY_SOURCE -e 'previous definition' || true
-	@test -f $@
-
-build/libcobolc.o: runtime/libcobolc.cob runtime/cobolc-abi.cpy runtime/cobolc-fop.cpy
-	@mkdir -p build
-	$(COBC) -c $(CFLAGS_C) -o $@ $< 2>&1 | grep -v -e _FORTIFY_SOURCE -e 'previous definition' || true
+$(RT)/%.o: runtime/%.cob $(RT)/cobolc-abi.cpy runtime/cobolc-fop.cpy
+	$(COBC) -c $(CFLAGS_C) -o $@ $< 2>&1 | $(FILTER)
 	@test -f $@
 
 test: all

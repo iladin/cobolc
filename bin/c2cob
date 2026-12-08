@@ -3,8 +3,10 @@
 #
 #   C --clang--> LLVM IR --opt--> LLVM IR --cobolc--> COBOL --cobc--> C --cc--> a.out
 #
-# usage: c2cob [-k] [--wasi] file.c [-o output]
+# usage: c2cob [-k] [--wasi] [--mem=SIZE] file.c [-o output]
 #   -k       keep intermediates (file.ll, file.cob) next to the output
+#   --mem=SIZE  size of C's memory (CC-MEM): bytes, or with K/M suffix.
+#            Default 4M; at most 256M (GnuCOBOL's largest data item).
 #   --wasi   link the REAL C library: wasi-libc (musl), compiled to COBOL
 #            along with your program. #include <stdio.h> works. Needs
 #            tools/build-wasi-libc.sh to have been run once.
@@ -15,15 +17,28 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 KEEP=0
 WASI=0
+MEM=4194304
 while [[ "${1:-}" == -* ]]; do
     case "$1" in
         -k) KEEP=1 ;;
         --wasi) WASI=1 ;;
+        --mem=*)
+            v="${1#--mem=}"
+            case "$v" in
+                *[kK]) MEM=$(( ${v%[kK]} * 1024 )) ;;
+                *[mM]) MEM=$(( ${v%[mM]} * 1048576 )) ;;
+                *[!0-9]*|"") echo "c2cob: --mem wants bytes or K/M, like --mem=64M" >&2; exit 2 ;;
+                *) MEM=$v ;;
+            esac
+            if (( MEM < 2097152 || MEM > 268435456 || MEM % 65536 != 0 )); then
+                echo "c2cob: --mem must be 2M..256M and a multiple of 64K (256M is GnuCOBOL's largest data item)" >&2
+                exit 2
+            fi ;;
         *) echo "c2cob: unknown option $1" >&2; exit 2 ;;
     esac
     shift
 done
-SRC="${1:?usage: c2cob [-k] [--wasi] file.c [-o output]}"
+SRC="${1:?usage: c2cob [-k] [--wasi] [--mem=SIZE] file.c [-o output]}"
 shift
 OUT="${SRC%.c}"
 if [[ "${1:-}" == "-o" ]]; then OUT="$2"; fi
@@ -40,7 +55,9 @@ WASI_DIR="${WASI_DIR:-$ROOT/build/wasi}"
 export COB_CFLAGS="${COBOLC_CFLAGS:--O0 -pipe}"
 export COB_LDFLAGS="${COBOLC_LDFLAGS:-}"
 
-make -s -C "$ROOT" all >/dev/null
+make -s -C "$ROOT" all MEM="$MEM" >/dev/null
+RT="$ROOT/build/rt-$MEM"     # runtime objects compiled for this memory size
+export COBOLC_MEM="$MEM"
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -68,13 +85,13 @@ if [[ $WASI == 1 ]]; then
     "$OPT" -passes='internalize,globaldce' -internalize-public-api-list=main,exit \
         "$WORK/$base.linked.bc" -o "$WORK/$base.raw.bc"
     "$OPT" -passes=reg2mem -S "$WORK/$base.raw.bc" -o "$WORK/$base.ll"
-    RUNTIME=("$ROOT/build/core.o" "$ROOT/build/softfloat.o" "$ROOT/build/wasi.o")
+    RUNTIME=("$RT/core.o" "$RT/softfloat.o" "$RT/wasi.o")
 else
     # 1. C -> LLVM IR
     "$CLANG" --target=wasm32 "${CFLAGS[@]}" -S -emit-llvm "$SRC" -o "$WORK/$base.raw.ll"
     # 2. demote phi nodes to memory so every block ends in a plain GO TO
     "$OPT" -passes=reg2mem -S "$WORK/$base.raw.ll" -o "$WORK/$base.ll"
-    RUNTIME=("$ROOT/build/core.o" "$ROOT/build/softfloat.o" "$ROOT/build/libcobolc.o")
+    RUNTIME=("$RT/core.o" "$RT/softfloat.o" "$RT/libcobolc.o")
 fi
 
 # 3. LLVM IR -> COBOL, by a program written in COBOL.
@@ -85,7 +102,7 @@ fi
 # 4. COBOL -> C -> machine code. The ouroboros closes.
 #    The generated code is compiled as an object (-c): with -x, GnuCOBOL caps
 #    program names at 31 characters, and C names deserve all 63.
-"$COBC" -c -free -fstatic-call -frelax-syntax-checks -I "$ROOT/runtime" \
+"$COBC" -c -free -fstatic-call -frelax-syntax-checks -I "$RT" -I "$ROOT/runtime" \
     -o "$WORK/$base.o" "$WORK/$base.cob" 2> "$WORK/cobc.err" || {
     grep -v -e '_FORTIFY_SOURCE' -e 'location of the previous definition' "$WORK/cobc.err" >&2
     exit 1
