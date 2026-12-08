@@ -20,7 +20,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq gnucobol3 clang-18 llvm-18 lld-18 cmake > /dev/null
           sudo ln -sf /usr/bin/clang-18 /usr/local/bin/clang
-          for t in opt llvm-link llvm-ar llvm-nm llvm-ranlib; do sudo ln -sf /usr/bin/$t-18 /usr/local/bin/$t; done
+          for t in opt llvm-link llvm-ar llvm-nm llvm-ranlib llvm-dis; do sudo ln -sf /usr/bin/$t-18 /usr/local/bin/$t; done
           cobc --version | head -1; clang --version | head -1
       # some tests in tests/ opt into the real libc (// c2cob: --wasi)
       - name: Cache wasi-libc bitcode
@@ -55,7 +55,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq gnucobol3 clang-18 llvm-18 lld-18 cmake dpkg-dev > /dev/null
           sudo ln -sf /usr/bin/clang-18 /usr/local/bin/clang
-          for t in opt llvm-link llvm-ar llvm-nm llvm-ranlib; do sudo ln -sf /usr/bin/$t-18 /usr/local/bin/$t; done
+          for t in opt llvm-link llvm-ar llvm-nm llvm-ranlib llvm-dis; do sudo ln -sf /usr/bin/$t-18 /usr/local/bin/$t; done
       - name: Cache wasi-libc bitcode
         uses: actions/cache@v4
         with:

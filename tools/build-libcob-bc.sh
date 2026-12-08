@@ -15,7 +15,12 @@
 # out right without a wasm linker. tools/ouroboros/shim.c supplies the
 # POSIX pieces WASI lacks (raise, signal, dlopen, getpid, getlogin).
 set -euo pipefail
-trap 'echo "build-libcob-bc: failed at line $LINENO: $BASH_COMMAND" >&2' ERR
+trap 'echo "build-libcob-bc: failed at line $LINENO: $BASH_COMMAND" >&2
+      for l in "$OUT"/gmp-build/cfg.log "$OUT"/gmp-build/make.log "$OUT"/cob-build/cfg.log; do
+          [[ -s "$l" ]] && { echo "--- tail of $l" >&2; tail -25 "$l" >&2; }; done' ERR
+for t in clang llvm-link llvm-dis llvm-ar llvm-nm llvm-ranlib opt; do
+    command -v "$t" > /dev/null || { echo "build-libcob-bc: $t not found (LLVM 18 tools, unversioned names)" >&2; exit 1; }
+done
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="$ROOT/build/ouro"
 SRC="$OUT/src"
