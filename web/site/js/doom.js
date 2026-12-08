@@ -108,7 +108,7 @@ export function initDoom(site) {
       say("IEF403I DOOM - STARTED. GNUCOBOL RUNTIME INITIALIZING. CC-MEM: PIC X(67108864).");
       const timer = document.querySelector("#doom-timer"), t0 = performance.now();
       const tick = setInterval(() => {
-        timer.textContent = `DOOM_INIT: ${((performance.now() - t0) / 1000).toFixed(0)} S OF COBOL SO FAR (USUALLY ABOUT 30)`;
+        timer.textContent = `DOOM_INIT: ${((performance.now() - t0) / 1000).toFixed(0)} S OF COBOL SO FAR (USUALLY ABOUT 10)`;
       }, 500);
       worker = new Worker(new URL("./doom-worker.js", import.meta.url), { type: "module" });
       worker.onmessage = ({ data: m }) => {

@@ -165,9 +165,15 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
   only initializer buffers are 32 KB (taken from `LN` via `TOK-POS`/`TOK-LEN`).
 - An `EVALUATE` whose only branch is `WHEN OTHER` is a syntax error in GnuCOBOL. The dispatcher
   always emits `WHEN 0` (NULL) for this reason. (Every test broke the moment that went missing.)
-- **Profile with callgrind, not gprof:** the time is in libcob and GMP (shared libraries). The cost of a `COMPUTE` is
-  converting `COMP-3` fields to and from GMP numbers, not the arithmetic itself. Native `BINARY-DOUBLE` fields and
-  plain `+ - *` skip all of it (10× measured); any `FUNCTION` call (`MOD`, `INTEGER`) goes back through decimals.
+- **Profile with callgrind, not gprof:** the time is in libcob and GMP (shared libraries). For the WebAssembly builds,
+  `node --cpu-prof tools/web/doom-verify.mjs ...` names every COBOL program (`c_R_DrawSpan_`) and libcob function.
+- **GnuCOBOL 3.1 does every `COMPUTE`, `ADD ... GIVING`, `MULTIPLY` and `DIVIDE` in GMP decimals**, even on
+  `BINARY-DOUBLE` (no flag changes that: not `-O`, not `-fnotrunc`), and a decimal division trims trailing zeros one digit
+  at a time. Binary fields only make it cheaper (`set_llint`, not packed-decimal conversion). Native: `MOVE` between
+  same-sized binary or alphanumeric items (`memcpy`), comparisons, `ADD`/`SUBTRACT` *literal* TO/FROM a field. So the hot
+  paths avoid arithmetic: byte shifts (`EMIT-BYTE-SHIFT`), `zext`/`trunc` as byte moves, unsigned compares as sign tests,
+  `CC-P2(n + 1)` for variable shifts, and allocas laid out at compile time (`CC-SP` 16-byte aligned at every call). Any
+  `FUNCTION` call (`MOD`, `INTEGER`) is a GMP division. docs/BENCH.md has the profile.
 - **This repo is SHA-256:** `actions/checkout` needs `@v6` (6.0.3+) or `@v7`; older versions init a SHA-1 repo and fail
   with "mismatched algorithms". A test in `tests/` that
   uses `--wasi` needs wasi-libc, so CI's `make test` job builds it (cached).

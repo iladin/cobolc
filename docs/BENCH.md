@@ -89,3 +89,28 @@ Loads: `CC-MEM(V(n) + 1:4)` with a `COMP-3` address 2.0 s, with a binary one 0.3
 
 (The ROADMAP's first numbers, 1.0–1.2 s for `fib` and 10.7 s for `fnv`, were taken while the machine was busy.
 That's why this table records the machine and why it's best of 3.)
+
+## 2026-12-08: decimal-free hot paths (after milestone 23)
+
+Same machine. A callgrind-style profile of DOOM in WebAssembly (`node --cpu-prof`) put 70% of the time in GMP. GnuCOBOL 3.1
+does *every* `COMPUTE`, `ADD ... GIVING`, `MULTIPLY` and `DIVIDE` in decimal, even on `BINARY-DOUBLE` fields, and a
+decimal division then trims trailing zeros one digit at a time (`__gmpn_divrem_1`, `__gmpz_divisible_ui_p`). What it
+does natively: `MOVE` between same-sized binary or alphanumeric items (`memcpy`), comparisons (`cob_cmp_s64`), and
+`ADD`/`SUBTRACT` of a literal to a field. So:
+
+- the `alloca`s at the top of a function are laid out at compile time; `CC-SP` stays 16-byte aligned at every call.
+  Before, each one aligned with a `FUNCTION MOD`: 10,213 of DOOM's 13,307.
+- shifts by a whole number of bytes, `zext` and `trunc` are byte `MOVE`s; unsigned compares are sign tests; variable
+  shift amounts index a table of powers of two instead of computing `2 ** n`.
+
+| | before | after | |
+|---|---|---|---|
+| fib | 0.247 s | **0.124 s** | 2.0× (the prologue) |
+| arith, fnv, harmonic | 0.049, 0.044, 0.389 s | 0.050, 0.046, 0.436 s | unchanged (none of it is in their loops) |
+| DOOM in WebAssembly, `doom_init` | 32.0 s | **8.6 s** | 3.7× |
+| DOOM in WebAssembly, demo frames | 0.80 fps | **1.81 fps** | 2.3× |
+| `FUNCTION MOD`s in DOOM's COBOL | 13,307 | 2,069 | |
+
+DOOM's numbers are from `tools/web/doom-verify.mjs` (node 22): frames after `doom_init`, which itself draws ~41 cheap ones
+(title screens, the wipe). The frame 60 hash stayed `9d926b6d9c032a99`, the native one. What's left on top:
+`cob_move` between 4- and 8-byte binaries (24%), on every load and store.

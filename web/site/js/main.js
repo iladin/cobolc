@@ -157,6 +157,9 @@ function speed(d) {
   const wrap = document.createElement("div"); wrap.className = "bench-scroll";
   $("#bench-table").replaceWith(wrap); wrap.appendChild(tb.parentElement);
   sel.value = "fib";
+  const fib = d.bench.find((x) => x.name === "fib");
+  const note = document.querySelector(".note-speed");
+  if (fib && note) note.innerHTML = `${fib.now.toFixed(3)} s for fib(25).<br>we consider this<br>a win.`;
   let raf = 0;
   $("#race-go").addEventListener("click", () => {
     cancelAnimationFrame(raf);
@@ -223,6 +226,25 @@ function joblog(d) {
   out.innerHTML = html;
 }
 
+// ------------------------------------------------------------ DOOM's COBOL
+function doomCobol(d) {
+  const tabs = $("#doom-tabs"), view = $("#doom-listing");
+  if (!d || !d.doom.snippets || !tabs) return;
+  const show = async (s, btn) => {
+    for (const b of tabs.children) b.setAttribute("aria-selected", b === btn ? "true" : "false");
+    view.innerHTML = highlight((await (await fetch(s.file)).text()).replace(/\n$/, ""), "cob");
+    view.scrollTop = 0;
+  };
+  d.doom.snippets.forEach((s, i) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.setAttribute("role", "tab");
+    b.textContent = `${s.name} (${s.lines} lines)`;
+    b.addEventListener("click", () => show(s, b));
+    tabs.appendChild(b);
+    if (i === 0) show(s, b);
+  });
+}
+
 // ------------------------------------------------------------ easter eggs
 function eggs() {
   const konami = ["ArrowUp", "ArrowUp", "ArrowDown", "ArrowDown", "ArrowLeft", "ArrowRight", "ArrowLeft", "ArrowRight", "b", "a"];
@@ -250,6 +272,7 @@ function eggs() {
   speed(d);
   incidents(d);
   joblog(d);
+  doomCobol(d);
   initConsole(site);
   initPunch(site);
   initDoom(site);

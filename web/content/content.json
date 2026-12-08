@@ -1,10 +1,10 @@
 {
-  "bench_source": "docs/BENCH.md, 2026-12-08: best of 3 on 2 CPUs (Intel Xeon @ 2.30GHz), cobc 3.1.2. Native is gcc -O0; native runs take about a millisecond, so ratios are rough.",
+  "bench_source": "docs/BENCH.md, 2026-12-08: best of 3 on 2 CPUs (Intel Xeon @ 2.30GHz), cobc 3.1.2. Native is gcc -O0; native runs take about a millisecond, so ratios are rough. Lua is from the milestone 18 run.",
   "bench": [
-    {"name": "fib", "what": "fib(25): calls and compares", "before": 0.676, "now": 0.247, "native": 0.002},
-    {"name": "fnv", "what": "FNV-1a over 200k ints: xor and multiply", "before": 6.621, "now": 0.044, "native": 0.002},
-    {"name": "arith", "what": "the same loop, with + instead of xor", "before": 0.480, "now": 0.049, "native": 0.002},
-    {"name": "harmonic", "what": "20k steps of s += 1.0 / i: softfloat", "before": 0.445, "now": 0.389, "native": 0.001},
+    {"name": "fib", "what": "fib(25): calls and compares", "before": 0.676, "now": 0.124, "native": 0.002},
+    {"name": "fnv", "what": "FNV-1a over 200k ints: xor and multiply", "before": 6.621, "now": 0.046, "native": 0.002},
+    {"name": "arith", "what": "the same loop, with + instead of xor", "before": 0.480, "now": 0.050, "native": 0.002},
+    {"name": "harmonic", "what": "20k steps of s += 1.0 / i: softfloat", "before": 0.445, "now": 0.436, "native": 0.001},
     {"name": "lua", "what": "Lua 5.4 and musl, saying hello", "before": 9.714, "now": 1.198, "native": 0.002}
   ],
   "incidents": [

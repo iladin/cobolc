@@ -116,6 +116,17 @@ WORKING-STORAGE SECTION.
 01 INIT-BUF.
    05 INIT-LINE          PIC X(256) OCCURS 200000.
 01 INIT-N                BINARY-LONG VALUE 0.
+01 UC-A                  PIC X(120).
+01 UC-B                  PIC X(120).
+01 BS-K                  BINARY-LONG.
+01 BS-KB                 BINARY-LONG.
+01 BS-NB                 BINARY-LONG.
+01 BS-LEN                BINARY-LONG.
+01 BS-LEN-TXT            PIC X(4).
+01 LOWB-W                BINARY-LONG.
+01 AP-ACTIVE             PIC X VALUE "N".
+01 AP-OFF                BINARY-DOUBLE VALUE 0.
+01 AP-NEW                BINARY-DOUBLE VALUE 0.
 01 INIT-PARTS            BINARY-LONG VALUE 0.
 01 INIT-CHUNK            BINARY-LONG VALUE 0.
 01 E-LINE                PIC X(256).
@@ -1197,6 +1208,10 @@ TB-FLUSH.
 *> Functions
 *> =====================================================================
 START-FUNCTION.
+    *> the allocas at the top of the entry block are laid out here, at
+    *> compile time (DO-ALLOCA)
+    MOVE "Y" TO AP-ACTIVE
+    MOVE 0 TO AP-OFF
     MOVE 0 TO K
     PERFORM VARYING K2 FROM 1 BY 1 UNTIL K2 > TOK-N OR K > 0
         IF TOK(K2)(1:1) = "@"
@@ -1400,6 +1415,9 @@ TRANSLATE-INSTR.
         MOVE TOK(P) TO OP
         ADD 1 TO P
     END-IF
+    IF AP-ACTIVE = "Y" AND OP NOT = "alloca"
+        PERFORM END-ALLOCA-PROLOGUE
+    END-IF
     MOVE 0 TO AN
     *> tokens past the 64th, or longer than TOK's 8 KB, would be lost
     *> silently (an indirectbr's target list once was: ROADMAP 23)
@@ -1526,8 +1544,15 @@ SHIFT-POWER.
             EXIT PARAGRAPH
         END-IF
     END-IF
-    STRING "(2 ** " DELIMITED BY SIZE X2 DELIMITED BY SPACE ")" DELIMITED BY SIZE
-           INTO P2-TXT.
+    *> a variable amount, which the shift guard has put in [0, w): for
+    *> w <= 32, look the power up (CC-P2 in the ABI) instead of "2 ** n"
+    IF TW <= 32 AND X2(1:2) = "V("
+        STRING "CC-P2(" DELIMITED BY SIZE X2 DELIMITED BY SPACE " + 1)" DELIMITED BY SIZE
+               INTO P2-TXT
+    ELSE
+        STRING "(2 ** " DELIMITED BY SIZE X2 DELIMITED BY SPACE ")" DELIMITED BY SIZE
+               INTO P2-TXT
+    END-IF.
 
 *> TW, X2 -> P2Q-TXT: 2^(TW - X2), exact for a literal X2, else an
 *> expression with a variable exponent (which cobc evaluates exactly).
@@ -1614,6 +1639,15 @@ DO-BINOP-BODY.
     PERFORM RESOLVE-OPERAND
     MOVE OPE TO X2
     PERFORM SHIFT-POWER
+    IF FN-WIDE = "N" AND (OP = "lshr" OR OP = "ashr" OR OP = "shl")
+       AND (TW = 16 OR TW = 32 OR TW = 64)
+       AND X2(1:1) IS NUMERIC AND FUNCTION TEST-NUMVAL(X2) = 0
+        COMPUTE BS-K = FUNCTION NUMVAL(X2)
+        IF BS-K > 0 AND BS-K < TW AND FUNCTION MOD(BS-K, 8) = 0
+            PERFORM EMIT-BYTE-SHIFT
+            EXIT PARAGRAPH
+        END-IF
+    END-IF
     MOVE SPACES TO EXPR
     MOVE 1 TO EXPR-PTR
     EVALUATE OP
@@ -1739,6 +1773,82 @@ DO-BINOP-BODY.
     PERFORM EMIT-WRAP-TBIG.
 
 *> DX = TBIG wrapped into the signed range of width TW.
+*> A shift by a whole number of bytes, done with bytes. The value is
+*> sign-extended into T64 (little-endian), and the bytes move:
+*>   ashr: high bytes down, sign-filled  (floor, as two's complement does)
+*>   lshr: high bytes of the w-bit value down, zero-filled
+*>   shl:  low bytes up, zero-filled, then the low w bits read as signed
+*> No COMPUTE, so no GMP: DOOM's fixed point is mostly >> 16.
+EMIT-BYTE-SHIFT.
+    MOVE A(2) TO OPND
+    PERFORM RESOLVE-OPERAND
+    MOVE SPACES TO E-LINE
+    STRING "    MOVE " DELIMITED BY SIZE OPX DELIMITED BY SPACE
+           " TO T64." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    COMPUTE BS-KB = BS-K / 8
+    COMPUTE BS-NB = TW / 8
+    IF OP = "ashr"
+        MOVE "    IF T64 < 0 MOVE ALL X""FF"" TO T64XB ELSE MOVE LOW-VALUES TO T64XB END-IF." TO E-LINE
+    ELSE
+        MOVE "    MOVE LOW-VALUES TO T64XB." TO E-LINE
+    END-IF
+    PERFORM EMIT
+    *> ashr works on all 8 sign-extended bytes; lshr and shl on the w-bit value's
+    IF OP = "ashr"
+        COMPUTE BS-LEN = 8 - BS-KB
+    ELSE
+        COMPUTE BS-LEN = BS-NB - BS-KB
+    END-IF
+    MOVE BS-LEN TO NUM-VAL
+    PERFORM ED-NUM
+    MOVE NUM-TXT TO BS-LEN-TXT
+    COMPUTE NUM-VAL = BS-KB + 1
+    PERFORM ED-NUM
+    MOVE SPACES TO E-LINE
+    IF OP = "shl"
+        STRING "    MOVE T64B(1:" DELIMITED BY SIZE BS-LEN-TXT DELIMITED BY SPACE
+               ") TO T64XB(" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+               ":" DELIMITED BY SIZE BS-LEN-TXT DELIMITED BY SPACE
+               ")." DELIMITED BY SIZE INTO E-LINE
+    ELSE
+        STRING "    MOVE T64B(" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+               ":" DELIMITED BY SIZE BS-LEN-TXT DELIMITED BY SPACE
+               ") TO T64XB(1:" DELIMITED BY SIZE BS-LEN-TXT DELIMITED BY SPACE
+               ")." DELIMITED BY SIZE INTO E-LINE
+    END-IF
+    PERFORM EMIT
+    IF OP = "shl" AND TW < 64
+        MOVE "    MOVE T64X TO T64." TO E-LINE
+        PERFORM EMIT
+        MOVE TW TO LOWB-W
+        PERFORM EMIT-LOW-BYTES-T64
+    ELSE
+        MOVE SPACES TO E-LINE
+        STRING "    MOVE T64X TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
+               "." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+    END-IF.
+
+*> DX = the low LOWB-W (8/16/32) bits of T64, as a signed number
+EMIT-LOW-BYTES-T64.
+    EVALUATE LOWB-W
+        WHEN 8  MOVE "    MOVE T64B(1:1) TO T8B." TO E-LINE
+        WHEN 16 MOVE "    MOVE T64B(1:2) TO T16B." TO E-LINE
+        WHEN 32 MOVE "    MOVE T64B(1:4) TO T32B." TO E-LINE
+    END-EVALUATE
+    PERFORM EMIT
+    MOVE SPACES TO E-LINE
+    EVALUATE LOWB-W
+        WHEN 8  STRING "    MOVE T8 TO " DELIMITED BY SIZE
+                    DX DELIMITED BY SPACE "." DELIMITED BY SIZE INTO E-LINE
+        WHEN 16 STRING "    MOVE T16 TO " DELIMITED BY SIZE
+                    DX DELIMITED BY SPACE "." DELIMITED BY SIZE INTO E-LINE
+        WHEN 32 STRING "    MOVE T32 TO " DELIMITED BY SIZE
+                    DX DELIMITED BY SPACE "." DELIMITED BY SIZE INTO E-LINE
+    END-EVALUATE
+    PERFORM EMIT.
+
 EMIT-WRAP-TBIG.
     MOVE SPACES TO E-LINE
     IF TW = 1
@@ -1917,6 +2027,32 @@ DO-ICMP.
     PERFORM RESOLVE-OPERAND
     MOVE OPE TO X2
     MOVE SPACES TO E-LINE
+    *> unsigned order on canonical signed values, with no FUNCTION MOD (a
+    *> GMP division): a nonnegative value is below every negative one, and
+    *> values of the same sign compare as they are. Any width, wide too.
+    IF UNSIGNED-CMP = "Y" AND TW > 1
+        MOVE SPACES TO UC-A
+        MOVE SPACES TO UC-B
+        IF A(1) = "ult" OR A(1) = "ule"
+            STRING X1 DELIMITED BY SPACE " >= 0 AND " DELIMITED BY SIZE
+                   X2 DELIMITED BY SPACE " < 0" DELIMITED BY SIZE INTO UC-A
+        ELSE
+            STRING X1 DELIMITED BY SPACE " < 0 AND " DELIMITED BY SIZE
+                   X2 DELIMITED BY SPACE " >= 0" DELIMITED BY SIZE INTO UC-A
+        END-IF
+        STRING X1 DELIMITED BY SPACE " >= 0 AND " DELIMITED BY SIZE
+               X2 DELIMITED BY SPACE " >= 0 OR " DELIMITED BY SIZE
+               X1 DELIMITED BY SPACE " < 0 AND " DELIMITED BY SIZE
+               X2 DELIMITED BY SPACE " < 0" DELIMITED BY SIZE INTO UC-B
+        STRING "    IF (" DELIMITED BY SIZE UC-A DELIMITED BY "  "
+               ") OR ((" DELIMITED BY SIZE UC-B DELIMITED BY "  "
+               ") AND " DELIMITED BY SIZE X1 DELIMITED BY SPACE " " DELIMITED BY SIZE
+               COP DELIMITED BY "  " " " DELIMITED BY SIZE
+               X2 DELIMITED BY SPACE ")" DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+        PERFORM EMIT-BOOL-TAIL
+        EXIT PARAGRAPH
+    END-IF
     IF UNSIGNED-CMP = "Y"
         STRING "    IF FUNCTION MOD(" DELIMITED BY SIZE
                X1 DELIMITED BY SPACE ", " DELIMITED BY SIZE
@@ -2312,6 +2448,25 @@ DO-CAST.
             PERFORM TYPE-WIDTH
             IF TW = 1
                 PERFORM EMIT-MOVE-M1-DX
+            ELSE IF FN-WIDE = "N" AND (TW = 8 OR TW = 16 OR TW = 32)
+                *> the low bytes into a zeroed 8-byte field: memcpy, no GMP
+                MOVE SPACES TO E-LINE
+                STRING "    MOVE " DELIMITED BY SIZE M1 DELIMITED BY SPACE
+                       " TO T64." DELIMITED BY SIZE INTO E-LINE
+                PERFORM EMIT
+                MOVE "    MOVE LOW-VALUES TO T64XB." TO E-LINE
+                PERFORM EMIT
+                COMPUTE NUM-VAL = TW / 8
+                PERFORM ED-NUM
+                MOVE SPACES TO E-LINE
+                STRING "    MOVE T64B(1:" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                       ") TO T64XB(1:" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                       ")." DELIMITED BY SIZE INTO E-LINE
+                PERFORM EMIT
+                MOVE SPACES TO E-LINE
+                STRING "    MOVE T64X TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
+                       "." DELIMITED BY SIZE INTO E-LINE
+                PERFORM EMIT
             ELSE
                 MOVE SPACES TO E-LINE
                 STRING "    COMPUTE " DELIMITED BY SIZE DX DELIMITED BY SPACE
@@ -2320,7 +2475,7 @@ DO-CAST.
                        FULL-TXT DELIMITED BY SPACE ")." DELIMITED BY SIZE
                        INTO E-LINE
                 PERFORM EMIT
-            END-IF
+            END-IF END-IF
         WHEN "sext"
             MOVE A(1) TO TY
             PERFORM TYPE-WIDTH
@@ -2338,6 +2493,16 @@ DO-CAST.
         WHEN "trunc"
             MOVE A(4) TO TY
             PERFORM TYPE-WIDTH
+            IF FN-WIDE = "N" AND (TW = 8 OR TW = 16 OR TW = 32)
+                *> the low bytes, read back as signed: two's complement
+                MOVE SPACES TO E-LINE
+                STRING "    MOVE " DELIMITED BY SIZE M1 DELIMITED BY SPACE
+                       " TO T64." DELIMITED BY SIZE INTO E-LINE
+                PERFORM EMIT
+                MOVE TW TO LOWB-W
+                PERFORM EMIT-LOW-BYTES-T64
+                EXIT PARAGRAPH
+            END-IF
             MOVE SPACES TO E-LINE
             STRING "    MOVE " DELIMITED BY SIZE M1 DELIMITED BY SPACE
                    " TO TBIG." DELIMITED BY SIZE INTO E-LINE
@@ -2376,6 +2541,36 @@ DO-ALLOCA.
             MOVE FUNCTION NUMVAL(A(K + 1)) TO ALIGN-N
         END-IF
     END-PERFORM
+    *> CC-SP is 16-byte aligned whenever a function is entered, and stays
+    *> so: everything below keeps it that way. So the run of allocas at the
+    *> top of a function is laid out now, at compile time, as offsets from
+    *> that aligned entry SP: no FUNCTION MOD (which goes through GMP) on
+    *> every call. Those MODs were 10,213 of DOOM's 13,307.
+    IF AP-ACTIVE = "Y" AND AC-COUNT = SPACES AND ALIGN-N <= 16
+        COMPUTE AP-NEW = AP-OFF + TS-SIZE + ALIGN-N - 1
+        COMPUTE AP-NEW = AP-NEW - FUNCTION MOD(AP-NEW, ALIGN-N)
+        IF AP-NEW > AP-OFF
+            COMPUTE NUM-VAL = AP-NEW - AP-OFF
+            PERFORM ED-NUM
+            MOVE SPACES TO E-LINE
+            STRING "    SUBTRACT " DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                   " FROM CC-SP." DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
+        END-IF
+        MOVE AP-NEW TO AP-OFF
+        MOVE SPACES TO E-LINE
+        STRING "    MOVE CC-SP TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
+               "." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+        EXIT PARAGRAPH
+    END-IF
+    IF AP-ACTIVE = "Y"
+        PERFORM END-ALLOCA-PROLOGUE
+    END-IF
+    *> anywhere else: align at run time, to at least 16
+    IF ALIGN-N < 16
+        MOVE 16 TO ALIGN-N
+    END-IF
     MOVE TS-SIZE TO NUM-VAL
     PERFORM ED-NUM
     MOVE NUM-TXT TO SZ-TXT
@@ -2400,6 +2595,20 @@ DO-ALLOCA.
     STRING "    MOVE CC-SP TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
            "." DELIMITED BY SIZE INTO E-LINE
     PERFORM EMIT.
+
+*> the first instruction that isn't an alloca: round the frame to 16 bytes,
+*> so whatever this function calls is entered with an aligned CC-SP
+END-ALLOCA-PROLOGUE.
+    MOVE "N" TO AP-ACTIVE
+    COMPUTE AP-NEW = AP-OFF + 15 - FUNCTION MOD(AP-OFF + 15, 16)
+    IF AP-NEW > AP-OFF
+        COMPUTE NUM-VAL = AP-NEW - AP-OFF
+        PERFORM ED-NUM
+        MOVE SPACES TO E-LINE
+        STRING "    SUBTRACT " DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+               " FROM CC-SP." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+    END-IF.
 
 *> load T, ptr p
 DO-LOAD.
@@ -3137,7 +3346,8 @@ EMIT-BYVAL-COPY.
     STRING "    SUBTRACT " DELIMITED BY SIZE BV-SIZE-TXT DELIMITED BY SPACE
            " FROM CC-SP." DELIMITED BY SIZE INTO E-LINE
     PERFORM EMIT
-    MOVE "    COMPUTE CC-SP = CC-SP - FUNCTION MOD(CC-SP, 8)." TO E-LINE
+    *> 16, not 8: CC-SP stays 16-byte aligned for the callee (DO-ALLOCA)
+    MOVE "    COMPUTE CC-SP = CC-SP - FUNCTION MOD(CC-SP, 16)." TO E-LINE
     PERFORM EMIT
     MOVE SPACES TO E-LINE
     STRING "    MOVE CC-MEM(" DELIMITED BY SIZE BV-SRC DELIMITED BY SPACE

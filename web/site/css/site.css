@@ -303,6 +303,17 @@ textarea { resize: vertical; white-space: pre; overflow: auto; }
 .verify-result.bad { color: #ff5a4a; }
 .doom-help { max-width: 64ch; margin: 1.5rem auto 0; color: #e2cfb2; font-size: .95rem; }
 .doom-help code { color: #fff; }
+.doom-cobol { max-width: 54rem; margin: 2.5rem auto 0; }
+.doom-cobol h3 { color: #ffcf3f; text-shadow: none; margin-top: 0; }
+.doom-cobol p { color: #e2cfb2; max-width: 64ch; }
+.doom-cobol code { color: #fff; }
+.doom-tabs { display: flex; gap: .5rem; flex-wrap: wrap; margin-bottom: .6rem; }
+.doom-tabs button { font: 700 .85rem/1 var(--print); color: #e2cfb2; background: transparent; border: 1px solid #6b4a3a; padding: .5rem .7rem; cursor: pointer; }
+.doom-tabs button[aria-selected="true"] { background: #ffcf3f; color: #1a0806; border-color: #ffcf3f; }
+.doom-listing { margin: 0; max-height: 24rem; overflow: auto; padding: .8rem 1rem; background: var(--tube); color: var(--phosphor); font: 400 1.05rem/1.25 var(--crt); border: 1px solid #0d3a1f; white-space: pre; }
+.doom-listing .sq { color: #1f8a4c; user-select: none; }
+.doom-listing .kw { color: #b7ffd0; }
+.doom-listing .cm { color: #2fb865; }
 .doom-console { max-width: 54rem; max-height: 14rem; overflow: auto; margin: 1rem auto 0; padding: .8rem 1rem; background: var(--tube); color: var(--phosphor); font: 400 1rem/1.2 var(--crt); white-space: pre-wrap; border: 1px solid #0d3a1f; }
 .touchpad { display: grid; grid-template-columns: repeat(4, 1fr); gap: .5rem; max-width: 30rem; margin: 1rem auto 0; }
 .touchpad[hidden] { display: none; }

@@ -97,7 +97,7 @@
             <button class="key red" id="doom-play" type="button">Play</button>
             <button class="key" id="doom-verify" type="button">Verify against native</button>
           </div>
-          <p class="doom-size">Downloads <span data-stat="doom.wasm_gz_mb">?</span> MB of WebAssembly and <span data-stat="doom.wad_gz_mb">?</span> MB of Freedoom game data.</p>
+          <p class="doom-size">Downloads <span data-stat="doom.wasm_gz_mb">?</span> MB of WebAssembly and <span data-stat="doom.wad_gz_mb">?</span> MB of Freedoom game data, then spends about ten seconds in COBOL before the first frame. Patience was a virtue in 1959 too.</p>
         </div>
         <div class="crt-loading" id="doom-loading" hidden>
           <div class="bar"><span id="doom-bar"></span></div>
@@ -120,8 +120,14 @@
     <p class="verify-result" id="verify-result" role="status"></p>
     <div class="doom-help">
       <p><b>Keys.</b> Arrows move. Ctrl fires, Space opens doors, Shift runs, Alt strafes, Enter selects, Esc is the menu, 1&ndash;7 pick weapons.</p>
-      <p><b>About the frame rate.</b> About three frames a second, after about half a minute of starting up. Every pixel goes through COBOL arithmetic. GnuCOBOL adds two binary integers with a C <code>+</code>, but anything involving <code>FUNCTION MOD</code> takes a detour through GMP bignums. DOOM was designed for a 33&nbsp;MHz 486. It is now running on what is, in spirit, a 1959 business computer.</p>
+      <p><b>About the frame rate.</b> About two frames a second on the 2.3 GHz server core this page was built on, after about ten seconds of starting up. Your computer is probably faster. Every pixel goes through COBOL arithmetic. GnuCOBOL adds two binary integers with a C <code>+</code>, but anything involving <code>FUNCTION MOD</code> takes a detour through GMP bignums. DOOM was designed for a 33&nbsp;MHz 486. It is now running on what is, in spirit, a 1959 business computer.</p>
       <p><b>Verify against native.</b> Plays Freedoom's first demo with a fake clock and hashes frame 60. The hash must equal the one from DOOM compiled natively by gcc on x86-64: <code>9d926b6d9c032a99</code>. Every pixel identical, after a round trip through COBOL.</p>
+    </div>
+    <div class="doom-cobol">
+      <h3>The COBOL behind the pixels</h3>
+      <p>These are the programs drawing the frame above, as they run in this tab. <code>FixedMul</code> is DOOM's 16.16 fixed-point multiply: the <code>&gt;&gt; 16</code> is the line that moves bytes 3 to 8 down by two.</p>
+      <div class="doom-tabs" id="doom-tabs" role="tablist" aria-label="COBOL programs"></div>
+      <pre class="doom-listing" id="doom-listing" tabindex="0"></pre>
     </div>
     <pre class="doom-console" id="doom-console" aria-label="DOOM's standard output" hidden></pre>
     <div class="touchpad" id="touchpad" aria-hidden="true" hidden>
@@ -174,6 +180,7 @@
     <tbody></tbody>
   </table>
   <p class="measure small">The biggest win came from noticing that every <code>COMPUTE</code> on a packed-decimal field converts both operands to GMP bignums and back. Storing values as native 64-bit integers made FNV hashing 150 times faster. It is still 22 times slower than native. That is the improved version.</p>
+  <p class="measure small">Then a profile of DOOM showed 70% of its time in GMP anyway: GnuCOBOL does <em>every</em> <code>COMPUTE</code> in decimal, even on binary fields, and a division trims trailing zeros one digit at a time. Every function call aligned its stack with thirteen <code>FUNCTION MOD</code>s. Now shifts by whole bytes are byte moves, unsigned compares are sign tests, and stack frames are laid out at compile time. DOOM starts 3.7 times faster and draws frames 2.3 times faster, and frame 60 still hashes the same as native.</p>
   <p class="pencil note-speed" aria-hidden="true">0.247 s for fib(25).<br>we consider this<br>a win.</p>
 </section>
 

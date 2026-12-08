@@ -29,6 +29,7 @@ inst.exports._initialize();
 const tInit = performance.now();
 inst.exports.doom_init();
 const init = performance.now() - tInit;
+const initFrames = frames;          // title screens and the wipe: drawn inside doom_init, and cheap
 const tRun = performance.now();
 try {
   while (result === null) inst.exports.doom_tick();
@@ -38,6 +39,6 @@ try {
   process.exit(1);
 }
 const run = (performance.now() - tRun) / 1000;
-console.log(`init ${(init / 1000).toFixed(2)} s; ${frames} frames in ${run.toFixed(2)} s = ${(frames / run).toFixed(2)} fps`);
+console.log(`init ${(init / 1000).toFixed(2)} s (${initFrames} frames); then ${frames - initFrames} frames in ${run.toFixed(2)} s = ${((frames - initFrames) / run).toFixed(2)} fps`);
 console.log(`frame 60 hash ${result} (${result === NATIVE ? "identical to native" : "DIFFERS from native " + NATIVE})`);
 process.exit(result === NATIVE ? 42 : 1);

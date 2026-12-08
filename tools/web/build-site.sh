@@ -86,6 +86,11 @@ echo "site: the translator, as WebAssembly"
 tools/web/build-cobolc-wasm.sh
 gzip -9 -c "$WEB/cobolc.wasm" > "$OUT/wasm/cobolc.wasm.gz"
 if [[ -f "$WEB/doom.wasm" ]]; then
+    # the COBOL behind the pixels: three programs from DOOM's COBOL, as built
+    mkdir -p "$OUT/data/doom"
+    for fn in FixedMul R_DrawColumn R_DrawSpan; do
+        awk -v fn="$fn" '$0 ~ "AS \"c_" fn "\"" {f=1} f {print} f && /^END PROGRAM/ {exit}' "$WEB/doom.cob" > "$OUT/data/doom/$fn.cob"
+    done
     gzip -9 -c "$WEB/doom.wasm" > "$OUT/wasm/doom.wasm.gz"
     gzip -9 -c build/freedoom/freedoom1.wad > "$OUT/wasm/freedoom1.wad.gz"
     cp build/freedoom/COPYING-freedoom.txt "$OUT/wasm/"
@@ -113,6 +118,8 @@ if os.path.exists(f"{web}/doom.cob"):
     doom = {"cob_lines": cob.count("\n"), "programs": cob.count("\nEND PROGRAM"), "paragraphs": sum(1 for l in cob.split("\n") if l.startswith("BB-")),
             "c_lines": int(open(f"{web}/doom.c.lines").read()) if os.path.exists(f"{web}/doom.c.lines") else 0,
             "wasm_bytes": size(f"{web}/doom.wasm"), "wasm_gz_bytes": size(f"{out}/wasm/doom.wasm.gz"), "wad_gz_bytes": size(f"{out}/wasm/freedoom1.wad.gz")}
+    doom["snippets"] = [{"name": n, "file": f"data/doom/{n}.cob", "lines": sum(1 for _ in open(f"{out}/data/doom/{n}.cob"))}
+                        for n in ("FixedMul", "R_DrawColumn", "R_DrawSpan") if os.path.exists(f"{out}/data/doom/{n}.cob")]
     doom["wasm_gz_mb"] = f'{doom["wasm_gz_bytes"] / 1048576:.0f}'
     doom["wad_gz_mb"] = f'{doom["wad_gz_bytes"] / 1048576:.0f}'
 gitlog = []
