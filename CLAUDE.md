@@ -166,6 +166,13 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
   1-byte records on `/dev/stdin`. `CBL_READ_FILE` seeks first, so it fails on pipes. `OFF` is reserved, too.
 - **libcob's `CBL_` file routines fail on one-character names** (`a`, `d`); `./a` works. `W-FS` prefixes every path
   with `./`. Also: `CBL_OPEN_FILE` access 2 truncates; a read that crosses EOF gives no count (clamp to the size).
+- **cobc folds *any* literal-only arithmetic in 64-bit ints**, not just `**`: `4722366482869645213696 / (256)` overflows.
+  Never emit two big literals in one operation; compute the result in the translator (`SHIFT-COPOWER`).
+- **Odd-width integers load and store their *store size*, ceil(N/8) bytes**, not their allocation size (an `i40` is 5
+  bytes, an `i72` 9). Reading more mixes in a neighbour; for wide types it also overflows `TBIG`'s 38 digits *silently*
+  (`COMPUTE` without `ON SIZE ERROR` truncates). clang makes these for bitfield containers.
+- **Fuzz:** `tools/fuzz.sh` (Csmith). Reduce a failure with creduce, and make the interestingness test run the native
+  build under `gcc -m32 -fsanitize=address,undefined`, or creduce "fixes" it with out-of-bounds reads.
 - `byval` means the callee owns a copy. Pass the original pointer and a callee that writes to its param
   corrupts the caller. (`14_structs_edge` checks this.)
 

@@ -510,7 +510,14 @@ WORKING-STORAGE SECTION.
 01 OPE                   PIC X(64).
 01 X1                    PIC X(64).
 01 X2                    PIC X(64).
+01 OW-SB                 BINARY-LONG.
+01 WB-RTN                PIC X(8).
+01 WB-X                  PIC X(64).
+01 WB-LO                 PIC X(8).
+01 WB-HI                 PIC X(8).
+01 OW-SB-TXT             PIC X(8).
 01 P2-TXT                PIC X(80).
+01 P2Q-TXT               PIC X(80).
 01 P2-ED                 PIC -(39)9.
 01 P2-K                  BINARY-LONG SIGNED.
 01 X3                    PIC X(64).
@@ -1419,15 +1426,32 @@ SHIFT-POWER.
     STRING "(2 ** " DELIMITED BY SIZE X2 DELIMITED BY SPACE ")" DELIMITED BY SIZE
            INTO P2-TXT.
 
+*> TW, X2 -> P2Q-TXT: 2^(TW - X2), exact for a literal X2, else an
+*> expression with a variable exponent (which cobc evaluates exactly).
+SHIFT-COPOWER.
+    MOVE SPACES TO P2Q-TXT
+    IF X2(1:1) IS NUMERIC AND FUNCTION TEST-NUMVAL(X2) = 0
+        COMPUTE P2-K = TW - FUNCTION NUMVAL(X2)
+        IF P2-K >= 0 AND P2-K <= 126
+            MOVE TP2(P2-K + 1) TO P2-ED
+            STRING "(" DELIMITED BY SIZE FUNCTION TRIM(P2-ED) DELIMITED BY SIZE
+                   ")" DELIMITED BY SIZE INTO P2Q-TXT
+            EXIT PARAGRAPH
+        END-IF
+    END-IF
+    MOVE TW TO NUM-VAL
+    PERFORM ED-NUM
+    STRING "(2 ** (" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE " - "
+           DELIMITED BY SIZE X2 DELIMITED BY SPACE "))" DELIMITED BY SIZE
+           INTO P2Q-TXT.
+
 *> --------------------------------------------------- integer binops
 *> A(1)=type A(2)=lhs A(3)=rhs.  Result -> TBIG -> wrapped into DX.
 DO-BINOP.
     MOVE A(1) TO TY
     PERFORM TYPE-WIDTH
-    IF TW > 64 AND (OP = "shl" OR OP = "lshr" OR OP = "ashr")
-        MOVE "shift of an integer wider than 64 bits" TO FATAL-MSG
-        PERFORM FATAL
-    END-IF
+    *> shifts of wide integers (i65..i120, clang's bitfield containers)
+    *> work in 38 digits: lshr/ashr divide, and shl reduces first (below).
     MOVE A(2) TO OPND
     PERFORM RESOLVE-OPERAND
     MOVE OPE TO X1
@@ -1448,9 +1472,21 @@ DO-BINOP.
             STRING X1 DELIMITED BY SPACE " * " DELIMITED BY SIZE
                    X2 DELIMITED BY SPACE INTO EXPR WITH POINTER EXPR-PTR
         WHEN "shl"
-            STRING X1 DELIMITED BY SPACE " * " DELIMITED BY SIZE
-                   P2-TXT DELIMITED BY "  "
-                   INTO EXPR WITH POINTER EXPR-PTR
+            IF TW > 64
+                *> a * 2^k can pass 38 digits for a wide a; (a mod 2^(w-k))
+                *> * 2^k is the same number mod 2^w and never exceeds 2^w.
+                *> 2^(w-k) is computed HERE for a literal k: cobc would fold
+                *> "2^w / 2^k" (two literals) in 64-bit ints, and overflow.
+                PERFORM SHIFT-COPOWER
+                STRING "FUNCTION MOD(" DELIMITED BY SIZE X1 DELIMITED BY SPACE
+                       ", " DELIMITED BY SIZE P2Q-TXT DELIMITED BY "  "
+                       ") * " DELIMITED BY SIZE P2-TXT DELIMITED BY "  "
+                       INTO EXPR WITH POINTER EXPR-PTR
+            ELSE
+                STRING X1 DELIMITED BY SPACE " * " DELIMITED BY SIZE
+                       P2-TXT DELIMITED BY "  "
+                       INTO EXPR WITH POINTER EXPR-PTR
+            END-IF
         WHEN "sdiv"
             STRING "FUNCTION INTEGER-PART(" DELIMITED BY SIZE
                    X1 DELIMITED BY SPACE " / " DELIMITED BY SIZE
@@ -1578,10 +1614,6 @@ EMIT-WRAP-TBIG.
 DO-BITOP.
     MOVE A(1) TO TY
     PERFORM TYPE-WIDTH
-    IF TW > 64
-        MOVE "bitwise op on an integer wider than 64 bits" TO FATAL-MSG
-        PERFORM FATAL
-    END-IF
     MOVE A(2) TO OPND
     PERFORM RESOLVE-OPERAND
     MOVE OPX TO M1
@@ -1621,6 +1653,8 @@ DO-BITOP.
                    " = -1 - " DELIMITED BY SIZE X1 DELIMITED BY SPACE
                    "." DELIMITED BY SIZE INTO E-LINE
             PERFORM EMIT
+        WHEN TW > 64
+            PERFORM EMIT-WIDE-BITOP
         WHEN OTHER
             *> GnuCOBOL's CBL_AND / CBL_OR / CBL_XOR combine byte buffers:
             *> target := source op target. Both values are canonical
@@ -1649,6 +1683,60 @@ DO-BITOP.
                    "." DELIMITED BY SIZE INTO E-LINE
             PERFORM EMIT
     END-EVALUATE.
+
+*> and/or/xor on i65..i120: split each operand (unsigned, mod 2^w) into a
+*> low 64 bits (as a signed int64, so it fits BINARY-DOUBLE) and a high
+*> part (< 2^56), run the byte routine on each half, and put it back
+*> together. Uses TBIG, T64, BOP-A, BOP-B and BOP-R.
+EMIT-WIDE-BITOP.
+    EVALUATE OP
+        WHEN "and" MOVE "CBL_AND" TO WB-RTN
+        WHEN "or"  MOVE "CBL_OR"  TO WB-RTN
+        WHEN "xor" MOVE "CBL_XOR" TO WB-RTN
+    END-EVALUATE
+    MOVE X1 TO WB-X
+    MOVE "BOP-A" TO WB-LO
+    MOVE "BOP-R" TO WB-HI
+    PERFORM EMIT-WIDE-SPLIT
+    MOVE X2 TO WB-X
+    MOVE "BOP-B" TO WB-LO
+    MOVE "T64" TO WB-HI
+    PERFORM EMIT-WIDE-SPLIT
+    MOVE SPACES TO E-LINE
+    STRING '    CALL "' DELIMITED BY SIZE WB-RTN DELIMITED BY SPACE
+           '" USING BOP-A BOP-B BY VALUE 8.' DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    MOVE SPACES TO E-LINE
+    STRING '    CALL "' DELIMITED BY SIZE WB-RTN DELIMITED BY SPACE
+           '" USING BOP-R T64 BY VALUE 8.' DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    MOVE "    COMPUTE TBIG = T64 * 18446744073709551616" TO E-LINE
+    PERFORM EMIT
+    MOVE "        + FUNCTION MOD(BOP-B, 18446744073709551616)." TO E-LINE
+    PERFORM EMIT
+    PERFORM EMIT-WRAP-TBIG.
+
+*> WB-X (a wide value) -> WB-LO (low 64 bits, signed) and WB-HI (the rest)
+EMIT-WIDE-SPLIT.
+    MOVE SPACES TO E-LINE
+    STRING "    COMPUTE TBIG = FUNCTION MOD(" DELIMITED BY SIZE
+           WB-X DELIMITED BY SPACE ", " DELIMITED BY SIZE
+           FULL-TXT DELIMITED BY SPACE ")." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    MOVE SPACES TO E-LINE
+    STRING "    COMPUTE " DELIMITED BY SIZE WB-HI DELIMITED BY SPACE
+           " = (TBIG - FUNCTION MOD(TBIG, 18446744073709551616))"
+           DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    MOVE "        / 18446744073709551616." TO E-LINE
+    PERFORM EMIT
+    MOVE SPACES TO E-LINE
+    STRING "    COMPUTE " DELIMITED BY SIZE WB-LO DELIMITED BY SPACE
+           " = FUNCTION MOD(TBIG + 9223372036854775808, 18446744073709551616)"
+           DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    MOVE "        - 9223372036854775808." TO E-LINE
+    PERFORM EMIT.
 
 *> ---------------------------------------------------------------- icmp
 *> A(1)=pred A(2)=type A(3)=lhs A(4)=rhs
@@ -2108,6 +2196,25 @@ DO-LOAD.
         PERFORM EMIT-WIDE-LOAD
         EXIT PARAGRAPH
     END-IF
+    PERFORM ODD-WIDTH
+    IF OW-SB > 0
+        *> an odd-width integer (i24, i40, ...: clang's bitfield
+        *> containers) reads only its store size, ceil(N/8) bytes, not
+        *> its allocation size, then sign-extends from bit N-1. Reading 8
+        *> bytes for an i40 picked up the next array element (Csmith).
+        MOVE "    MOVE LOW-VALUES TO T64B." TO E-LINE
+        PERFORM EMIT
+        MOVE SPACES TO E-LINE
+        STRING "    MOVE CC-MEM(" DELIMITED BY SIZE X1 DELIMITED BY SPACE
+               " + 1:" DELIMITED BY SIZE OW-SB-TXT DELIMITED BY SPACE
+               ") TO T64B(1:" DELIMITED BY SIZE OW-SB-TXT DELIMITED BY SPACE
+               ")." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+        MOVE "    MOVE T64 TO TBIG." TO E-LINE
+        PERFORM EMIT
+        PERFORM EMIT-WRAP-TBIG
+        EXIT PARAGRAPH
+    END-IF
     MOVE SPACES TO E-LINE
     STRING "    MOVE CC-MEM(" DELIMITED BY SIZE X1 DELIMITED BY SPACE
            " + 1:" DELIMITED BY SIZE SZ-TXT DELIMITED BY SPACE
@@ -2142,6 +2249,21 @@ DO-STORE.
         PERFORM EMIT-WIDE-STORE
         EXIT PARAGRAPH
     END-IF
+    PERFORM ODD-WIDTH
+    IF OW-SB > 0
+        *> write only the store size: the rest belongs to someone else
+        MOVE SPACES TO E-LINE
+        STRING "    MOVE " DELIMITED BY SIZE X3 DELIMITED BY SPACE
+               " TO T64." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+        MOVE SPACES TO E-LINE
+        STRING "    MOVE T64B(1:" DELIMITED BY SIZE OW-SB-TXT DELIMITED BY SPACE
+               ") TO CC-MEM(" DELIMITED BY SIZE X1 DELIMITED BY SPACE
+               " + 1:" DELIMITED BY SIZE OW-SB-TXT DELIMITED BY SPACE
+               ")." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+        EXIT PARAGRAPH
+    END-IF
     MOVE SPACES TO E-LINE
     STRING "    MOVE " DELIMITED BY SIZE X3 DELIMITED BY SPACE
            " TO " DELIMITED BY SIZE M1 DELIMITED BY SPACE
@@ -2162,14 +2284,24 @@ EMIT-WIDE-LOAD.
     PERFORM EMIT
     MOVE "    COMPUTE TBIG = FUNCTION MOD(T64, 18446744073709551616)." TO E-LINE
     PERFORM EMIT
+    *> the high part: only the store size's remaining ceil(N/8) - 8 bytes.
+    *> Reading all 8 picked up the next global's bytes, and T64 * 2^64 then
+    *> overflowed TBIG's 38 digits, silently (Csmith, an i72 bitfield).
+    MOVE A(1) TO TY
+    PERFORM TYPE-WIDTH
+    COMPUTE OW-SB = (TW + 7) / 8 - 8
+    MOVE OW-SB TO NUM-VAL
+    PERFORM ED-NUM
+    MOVE "    MOVE LOW-VALUES TO T64B." TO E-LINE
+    PERFORM EMIT
     MOVE SPACES TO E-LINE
     STRING "    MOVE CC-MEM(" DELIMITED BY SIZE X1 DELIMITED BY SPACE
-           " + 9:8) TO T64B." DELIMITED BY SIZE INTO E-LINE
+           " + 9:" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+           ") TO T64B(1:" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+           ")." DELIMITED BY SIZE INTO E-LINE
     PERFORM EMIT
     MOVE "    COMPUTE TBIG = TBIG + T64 * 18446744073709551616." TO E-LINE
     PERFORM EMIT
-    MOVE A(1) TO TY
-    PERFORM TYPE-WIDTH
     PERFORM EMIT-WRAP-TBIG.
 
 EMIT-WIDE-STORE.
@@ -2190,10 +2322,37 @@ EMIT-WIDE-STORE.
     PERFORM EMIT
     MOVE "        / 18446744073709551616." TO E-LINE
     PERFORM EMIT
+    *> the high part: only up to the store size (an i72 is 9 bytes, not 16)
+    MOVE A(1) TO TY
+    PERFORM TYPE-WIDTH
+    COMPUTE OW-SB = (TW + 7) / 8 - 8
+    MOVE OW-SB TO NUM-VAL
+    PERFORM ED-NUM
     MOVE SPACES TO E-LINE
-    STRING "    MOVE T64B TO CC-MEM(" DELIMITED BY SIZE X1 DELIMITED BY SPACE
-           " + 9:8)." DELIMITED BY SIZE INTO E-LINE
+    STRING "    MOVE T64B(1:" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+           ") TO CC-MEM(" DELIMITED BY SIZE X1 DELIMITED BY SPACE
+           " + 9:" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+           ")." DELIMITED BY SIZE INTO E-LINE
     PERFORM EMIT.
+
+*> A(1) an integer type of odd width (not i1/i8/i16/i32/i64) up to i64
+*> -> OW-SB (its store size, ceil(N/8) bytes) and OW-SB-TXT; else 0.
+*> Leaves TW/HALF-TXT/FULL-TXT set for EMIT-WRAP-TBIG.
+ODD-WIDTH.
+    MOVE 0 TO OW-SB
+    MOVE A(1) TO TY
+    IF TY(1:1) NOT = "i" OR TY = "i1" OR TY = "i8" OR TY = "i16" OR TY = "i32"
+       OR TY = "i64" OR FUNCTION TEST-NUMVAL(TY(2:)) NOT = 0
+        EXIT PARAGRAPH
+    END-IF
+    PERFORM TYPE-WIDTH
+    IF TW > 64
+        EXIT PARAGRAPH
+    END-IF
+    COMPUTE OW-SB = (TW + 7) / 8
+    MOVE OW-SB TO NUM-VAL
+    PERFORM ED-NUM
+    MOVE NUM-TXT TO OW-SB-TXT.
 
 *> A struct-typed SSA value (e.g. the {i32, i1} of an overflow
 *> intrinsic, which reg2mem spills to memory) lives in companion slots:
