@@ -21,7 +21,10 @@
 *>   S2F U2F              int A of width W2 -> float W   -> R bits
 *>   F2S F2U              float A of width W -> int W2   -> R (canonical)
 *>   CNV                  float A width W -> float width W2
-*>   FIX                  printf("%.<W2>f", A) (A is a double) -> TXT
+*>   FIX SCI GEN          printf %f %e %g of the double A, precision W2
+*>                        (-1: the default), PRED(1:1) "#" for the alt
+*>                        form, (2:1) "U" for upper case -> TXT without
+*>                        its sign; R = sign bit + 2 if not finite
 *>   FLR CEI TRC RND RNE  floor ceil trunc round(half away) rint(half even)
 *>
 *> Never use ** here for big powers: GnuCOBOL computes 2 ** 125 as 0.
@@ -99,16 +102,48 @@ WORKING-STORAGE SECTION.
 01 IS-N                  PIC S9(38) COMP-3.
 01 IS-X                  PIC S9(38) COMP-3.
 01 IS-Y                  PIC S9(38) COMP-3.
-*> %f formatting
-01 FX-PREC               BINARY-LONG.
-01 FX-T10                PIC S9(38) COMP-3.
-01 FX-DIG                PIC 9(38).
-01 FX-DIGX REDEFINES FX-DIG PIC X(38).
-01 FX-FIRST              BINARY-LONG.
-01 FX-ND                 BINARY-LONG.
-01 FX-INT                BINARY-LONG.
-01 FX-I                  BINARY-LONG.
-01 FX-PTR                BINARY-LONG.
+*> %f %e %g formatting: an exact decimal bignum, limbs of 10^9, little-
+*> endian. Row 1 is the numerator (then the remainder), row 2 the
+*> quotient, rows 3 and 4 scratch. 72 limbs = 648 digits: enough for
+*> DBL_MAX * 10^150 and for the smallest denormal * 10^474.
+01 BN-ROWS.
+   05 BN-ROW OCCURS 4.
+      10 BN-N               BINARY-LONG.
+      10 BN-L               PIC S9(18) COMP-3 OCCURS 72.
+01 BN-X                  BINARY-LONG.
+01 BN-Y                  BINARY-LONG.
+01 BN-I                  BINARY-LONG.
+01 BN-P                  BINARY-LONG.
+01 BN-CH                 BINARY-LONG.
+01 BN-K                  PIC S9(18) COMP-3.
+01 BN-C                  PIC S9(38) COMP-3.
+01 BN-T                  PIC S9(38) COMP-3.
+01 BN-CMP                PIC X.
+01 BN-BASE               PIC S9(18) COMP-3 VALUE 1000000000.
+01 BN-NINE               PIC 9(9).
+01 BN-TOP                PIC Z(8)9.
+01 T10-TABLE.
+   05 T10                PIC S9(18) COMP-3 OCCURS 13.
+01 FM-P2D                BINARY-LONG.
+01 FM-P5D                BINARY-LONG.
+01 FM-P10D               BINARY-LONG.
+01 FM-S10                BINARY-LONG.
+01 FM-M                  BINARY-LONG.
+01 FM-X                  BINARY-LONG.
+01 FM-E2                 BINARY-LONG.
+01 FM-TRY                BINARY-LONG.
+01 FM-PREC               BINARY-LONG.
+01 FM-P1                 BINARY-LONG.
+01 FM-INT                BINARY-LONG.
+01 FM-FRAC               BINARY-LONG.
+01 FM-Z                  BINARY-LONG.
+01 FM-I                  BINARY-LONG.
+01 FM-PTR                BINARY-LONG.
+01 FM-ALT                PIC X.
+01 FM-DS                 PIC X(700).
+01 FM-DL                 BINARY-LONG.
+01 FM-EXP                PIC 999.
+01 FM-FR                 PIC X(700).
 
 LINKAGE SECTION.
 01 FOP-BLOCK.
@@ -120,6 +155,10 @@ MAIN-ENTRY.
         MOVE 1 TO POW2(1)
         PERFORM VARYING PI FROM 2 BY 1 UNTIL PI > 127
             COMPUTE POW2(PI) = POW2(PI - 1) + POW2(PI - 1)
+        END-PERFORM
+        MOVE 1 TO T10(1)
+        PERFORM VARYING PI FROM 2 BY 1 UNTIL PI > 13
+            COMPUTE T10(PI) = T10(PI - 1) * 10
         END-PERFORM
         MOVE "Y" TO INIT-DONE
     END-IF
@@ -136,8 +175,8 @@ MAIN-ENTRY.
             PERFORM FLOAT-TO-INT
         WHEN "CNV"
             PERFORM CONVERT
-        WHEN "FIX"
-            PERFORM DO-FIXED
+        WHEN "FIX" WHEN "SCI" WHEN "GEN"
+            PERFORM DO-FORMAT
         WHEN "FLR" WHEN "CEI" WHEN "TRC" WHEN "RND" WHEN "RNE"
             PERFORM DO-ROUND
         WHEN OTHER
@@ -749,81 +788,406 @@ CONVERT.
     MOVE K-BITS TO FOP-R.
 
 *> =====================================================================
-*> printf("%.Nf") for a double: round(|A| * 10^N) exactly, then digits.
-*> Exact while the scaled value fits in 38 digits; past that we print
-*> a marker rather than a wrong number (rule 5: fail loudly).
+*> printf %f %e %g, exactly. |A| = M * 2^E. Each conversion wants some
+*> integer round(|A| * 10^S) (half to even, on the exact value): S is the
+*> precision for %f, and precision - X for %e, X being the decimal
+*> exponent. That is a ratio of a numerator and powers of 2, 5 and 10,
+*> done in the bignum below: no FLOAT-LONG, no 38-digit ceiling.
 *> =====================================================================
-DO-FIXED.
+DO-FORMAT.
     MOVE 64 TO FB-W
     PERFORM UNPACK-A
-    MOVE FOP-W2 TO FX-PREC
-    IF FX-PREC > 20
-        MOVE 20 TO FX-PREC
-    END-IF
     MOVE SPACES TO FOP-TXT
-    MOVE 1 TO FX-PTR
-    IF A-S = 1 AND A-CLS NOT = "Q"
-        STRING "-" DELIMITED BY SIZE INTO FOP-TXT WITH POINTER FX-PTR
+    MOVE 1 TO FM-PTR
+    MOVE A-S TO FOP-R
+    MOVE FOP-W2 TO FM-PREC
+    IF FM-PREC < 0
+        MOVE 6 TO FM-PREC
     END-IF
-    EVALUATE A-CLS
-        WHEN "Q"
-            STRING "nan" DELIMITED BY SIZE INTO FOP-TXT WITH POINTER FX-PTR
-        WHEN "I"
-            STRING "inf" DELIMITED BY SIZE INTO FOP-TXT WITH POINTER FX-PTR
+    MOVE "N" TO FM-ALT
+    IF FOP-PRED(1:1) = "#"
+        MOVE "Y" TO FM-ALT
+    END-IF
+    EVALUATE TRUE
+        WHEN A-CLS = "Q"
+            ADD 2 TO FOP-R
+            STRING "nan" DELIMITED BY SIZE INTO FOP-TXT WITH POINTER FM-PTR
+        WHEN A-CLS = "I"
+            ADD 2 TO FOP-R
+            STRING "inf" DELIMITED BY SIZE INTO FOP-TXT WITH POINTER FM-PTR
+        WHEN FM-PREC > 150
+            *> rule 5: a marker, not a wrong number
+            STRING "(cobolc: printf precision over 150)" DELIMITED BY SIZE
+                   INTO FOP-TXT WITH POINTER FM-PTR
         WHEN OTHER
-            PERFORM FIXED-DIGITS
+            IF A-CLS = "Z"
+                MOVE 0 TO A-M A-E
+            END-IF
+            EVALUATE FOP-OP
+                WHEN "FIX" PERFORM FMT-FIXED
+                WHEN "SCI" PERFORM FMT-SCI
+                WHEN OTHER PERFORM FMT-GEN
+            END-EVALUATE
     END-EVALUATE
-    COMPUTE FOP-TLEN = FX-PTR - 1.
+    COMPUTE FOP-TLEN = FM-PTR - 1
+    IF FOP-PRED(2:1) = "U"
+        INSPECT FOP-TXT(1:FOP-TLEN) CONVERTING "einfa" TO "EINFA"
+    END-IF.
 
-FIXED-DIGITS.
-    MOVE 1 TO FX-T10
-    PERFORM FX-PREC TIMES
-        MULTIPLY 10 BY FX-T10
-    END-PERFORM
-    MOVE 0 TO X
-    IF A-CLS = "N"
-        COMPUTE Y = A-M * FX-T10
-        IF A-E >= 0
-            MOVE Y TO BL-X
-            PERFORM BITLEN
-            IF BL-N + A-E > 125
-                STRING "(cobolc: too large for %f)" DELIMITED BY SIZE
-                       INTO FOP-TXT WITH POINTER FX-PTR
-                EXIT PARAGRAPH
+*> %f: round(|A| * 10^P), then a point P digits from the right
+FMT-FIXED.
+    MOVE FM-PREC TO FM-S10
+    PERFORM SCALED-DIGITS
+    IF FM-DL <= FM-PREC
+        *> fewer digits than the precision: zeros in front, one before the point
+        COMPUTE FM-Z = FM-PREC + 1 - FM-DL
+        MOVE FM-DS(1:FM-DL) TO FM-FR
+        MOVE ALL "0" TO FM-DS(1:FM-Z)
+        MOVE FM-FR(1:FM-DL) TO FM-DS(FM-Z + 1:FM-DL)
+        ADD FM-Z TO FM-DL
+    END-IF
+    COMPUTE FM-INT = FM-DL - FM-PREC
+    STRING FM-DS(1:FM-INT) DELIMITED BY SIZE INTO FOP-TXT WITH POINTER FM-PTR
+    IF FM-PREC > 0 OR FM-ALT = "Y"
+        STRING "." DELIMITED BY SIZE INTO FOP-TXT WITH POINTER FM-PTR
+    END-IF
+    IF FM-PREC > 0
+        STRING FM-DS(FM-INT + 1:FM-PREC) DELIMITED BY SIZE
+               INTO FOP-TXT WITH POINTER FM-PTR
+    END-IF.
+
+*> %e: P + 1 significant digits and the exponent X
+FMT-SCI.
+    PERFORM SCI-DIGITS
+    STRING FM-DS(1:1) DELIMITED BY SIZE INTO FOP-TXT WITH POINTER FM-PTR
+    IF FM-PREC > 0 OR FM-ALT = "Y"
+        STRING "." DELIMITED BY SIZE INTO FOP-TXT WITH POINTER FM-PTR
+    END-IF
+    IF FM-PREC > 0
+        STRING FM-DS(2:FM-PREC) DELIMITED BY SIZE INTO FOP-TXT WITH POINTER FM-PTR
+    END-IF
+    PERFORM PUT-EXPONENT.
+
+PUT-EXPONENT.
+    IF FM-X < 0
+        STRING "e-" DELIMITED BY SIZE INTO FOP-TXT WITH POINTER FM-PTR
+        COMPUTE FM-EXP = 0 - FM-X
+    ELSE
+        STRING "e+" DELIMITED BY SIZE INTO FOP-TXT WITH POINTER FM-PTR
+        MOVE FM-X TO FM-EXP
+    END-IF
+    IF FM-EXP >= 100
+        STRING FM-EXP DELIMITED BY SIZE INTO FOP-TXT WITH POINTER FM-PTR
+    ELSE
+        STRING FM-EXP(2:2) DELIMITED BY SIZE INTO FOP-TXT WITH POINTER FM-PTR
+    END-IF.
+
+*> %g: P significant digits (0 means 1). Style e if X < -4 or X >= P,
+*> else style f with P - 1 - X decimals; trailing zeros go, unless "#".
+FMT-GEN.
+    IF FM-PREC = 0
+        MOVE 1 TO FM-PREC
+    END-IF
+    MOVE FM-PREC TO FM-P1
+    SUBTRACT 1 FROM FM-PREC
+    PERFORM SCI-DIGITS
+    *> FM-DS: FM-P1 digits, d.ddd * 10^FM-X
+    IF FM-X < -4 OR FM-X >= FM-P1
+        COMPUTE FM-FRAC = FM-P1 - 1
+        MOVE FM-DS(2:) TO FM-FR
+        PERFORM STRIP-ZEROS
+        STRING FM-DS(1:1) DELIMITED BY SIZE INTO FOP-TXT WITH POINTER FM-PTR
+        PERFORM PUT-FRACTION
+        PERFORM PUT-EXPONENT
+    ELSE
+        IF FM-X >= 0
+            COMPUTE FM-INT = FM-X + 1
+            STRING FM-DS(1:FM-INT) DELIMITED BY SIZE INTO FOP-TXT WITH POINTER FM-PTR
+            COMPUTE FM-FRAC = FM-P1 - FM-INT
+            MOVE SPACES TO FM-FR
+            IF FM-FRAC > 0
+                MOVE FM-DS(FM-INT + 1:FM-FRAC) TO FM-FR
             END-IF
-            COMPUTE X = Y * POW2(A-E + 1)
         ELSE
-            COMPUTE SH = 0 - A-E
-            IF SH > 126
-                MOVE 0 TO X
-            ELSE
-                DIVIDE Y BY POW2(SH + 1) GIVING X REMAINDER R
-                MOVE POW2(SH) TO HALF
-                IF R > HALF OR (R = HALF AND FUNCTION MOD(X, 2) = 1)
-                    ADD 1 TO X
-                END-IF
+            STRING "0" DELIMITED BY SIZE INTO FOP-TXT WITH POINTER FM-PTR
+            COMPUTE FM-Z = 0 - FM-X - 1
+            COMPUTE FM-FRAC = FM-Z + FM-P1
+            MOVE ALL "0" TO FM-FR(1:FM-FRAC)
+            MOVE FM-DS(1:FM-P1) TO FM-FR(FM-Z + 1:FM-P1)
+        END-IF
+        PERFORM STRIP-ZEROS
+        PERFORM PUT-FRACTION
+    END-IF.
+
+*> FM-FR(1:FM-FRAC) loses its trailing zeros, unless "#"
+STRIP-ZEROS.
+    IF FM-ALT = "N"
+        PERFORM UNTIL FM-FRAC = 0
+            IF FM-FR(FM-FRAC:1) NOT = "0"
+                EXIT PERFORM
             END-IF
+            SUBTRACT 1 FROM FM-FRAC
+        END-PERFORM
+    END-IF.
+
+PUT-FRACTION.
+    IF FM-FRAC > 0 OR FM-ALT = "Y"
+        STRING "." DELIMITED BY SIZE INTO FOP-TXT WITH POINTER FM-PTR
+    END-IF
+    IF FM-FRAC > 0
+        STRING FM-FR(1:FM-FRAC) DELIMITED BY SIZE INTO FOP-TXT WITH POINTER FM-PTR
+    END-IF.
+
+*> FM-DS := FM-PREC + 1 digits of |A|, FM-X its decimal exponent. Guess X
+*> from the binary exponent (M has 53 bits), then fix it: too many digits
+*> (or a round-up to 10^(P+1)) means X was one too small.
+SCI-DIGITS.
+    IF A-CLS = "Z"
+        MOVE 0 TO FM-X
+        COMPUTE FM-DL = FM-PREC + 1
+        MOVE ALL "0" TO FM-DS(1:FM-DL)
+        EXIT PARAGRAPH
+    END-IF
+    COMPUTE FM-E2 = A-E + 52
+    COMPUTE FM-X = FUNCTION INTEGER(FM-E2 * 0.30102999566398)
+    PERFORM VARYING FM-TRY FROM 1 BY 1 UNTIL FM-TRY > 4
+        COMPUTE FM-S10 = FM-PREC - FM-X
+        PERFORM SCALED-DIGITS
+        EVALUATE TRUE
+            WHEN FM-DL > FM-PREC + 1
+                ADD 1 TO FM-X
+            WHEN FM-DL < FM-PREC + 1
+                SUBTRACT 1 FROM FM-X
+            WHEN OTHER
+                EXIT PERFORM
+        END-EVALUATE
+    END-PERFORM.
+
+*> FM-DS/FM-DL := the digits of round(M * 2^E * 10^FM-S10). Powers of 2
+*> in the numerator cancel against 10s in the denominator and back, so
+*> the bignum stays as small as the answer allows.
+SCALED-DIGITS.
+    MOVE 1 TO BN-X
+    MOVE A-M TO BN-K
+    PERFORM BN-SET
+    MOVE 0 TO FM-P2D FM-P5D FM-P10D
+    IF FM-S10 >= 0
+        IF A-E >= 0
+            MOVE A-E TO BN-P
+            PERFORM BN-MUL-P2
+            MOVE FM-S10 TO BN-P
+            PERFORM BN-MUL-P10
+        ELSE
+            *> 10^S / 2^-E = 5^m * 10^(S - m) / 2^(-E - m), m = min(S, -E)
+            COMPUTE FM-M = FUNCTION MIN(FM-S10, 0 - A-E)
+            MOVE FM-M TO BN-P
+            PERFORM BN-MUL-P5
+            COMPUTE BN-P = FM-S10 - FM-M
+            PERFORM BN-MUL-P10
+            COMPUTE FM-P2D = 0 - A-E - FM-M
+        END-IF
+    ELSE
+        IF A-E >= 0
+            *> 2^E / 10^-S = 2^(E - m) / (5^m * 10^(-S - m)), m = min(E, -S)
+            COMPUTE FM-M = FUNCTION MIN(A-E, 0 - FM-S10)
+            COMPUTE BN-P = A-E - FM-M
+            PERFORM BN-MUL-P2
+            MOVE FM-M TO FM-P5D
+            COMPUTE FM-P10D = 0 - FM-S10 - FM-M
+        ELSE
+            COMPUTE FM-P2D = 0 - A-E
+            COMPUTE FM-P10D = 0 - FM-S10
         END-IF
     END-IF
-    *> X = the digits, with FX-PREC of them after the point
-    MOVE X TO FX-DIG
-    MOVE 38 TO FX-FIRST
-    PERFORM VARYING FX-I FROM 1 BY 1 UNTIL FX-I > 38
-        IF FX-DIGX(FX-I:1) NOT = "0"
-            MOVE FX-I TO FX-FIRST
+    PERFORM ROUND-RATIO
+    MOVE 2 TO BN-X
+    PERFORM BN-TO-DIGITS.
+
+*> row 2 := row 1 / (2^P2D * 5^P5D * 10^P10D), rounded half to even.
+*> Floor by small divisions, then the remainder, doubled, against the
+*> denominator. Row 1 is spent.
+ROUND-RATIO.
+    MOVE BN-ROW(1) TO BN-ROW(2)
+    IF FM-P2D = 0 AND FM-P5D = 0 AND FM-P10D = 0
+        EXIT PARAGRAPH
+    END-IF
+    MOVE 2 TO BN-X
+    PERFORM BN-DIV-DEN
+    MOVE BN-ROW(2) TO BN-ROW(3)
+    MOVE 3 TO BN-X
+    PERFORM BN-MUL-DEN
+    MOVE 1 TO BN-X
+    MOVE 3 TO BN-Y
+    PERFORM BN-SUB
+    MOVE 2 TO BN-K
+    PERFORM BN-MULS
+    MOVE 4 TO BN-X
+    MOVE 1 TO BN-K
+    PERFORM BN-SET
+    PERFORM BN-MUL-DEN
+    MOVE 1 TO BN-X
+    MOVE 4 TO BN-Y
+    PERFORM BN-COMPARE
+    IF BN-CMP = ">" OR (BN-CMP = "=" AND FUNCTION MOD(BN-L(2, 1), 2) = 1)
+        MOVE 2 TO BN-X
+        MOVE 1 TO BN-K
+        PERFORM BN-ADD-SMALL
+    END-IF.
+
+BN-MUL-DEN.
+    MOVE FM-P2D TO BN-P
+    PERFORM BN-MUL-P2
+    MOVE FM-P5D TO BN-P
+    PERFORM BN-MUL-P5
+    MOVE FM-P10D TO BN-P
+    PERFORM BN-MUL-P10.
+
+*> floor(floor(n / a) / b) = floor(n / (a * b)), so chunk by chunk
+BN-DIV-DEN.
+    MOVE FM-P2D TO BN-P
+    PERFORM UNTIL BN-P = 0
+        COMPUTE BN-CH = FUNCTION MIN(BN-P, 29)
+        MOVE POW2(BN-CH + 1) TO BN-K
+        PERFORM BN-DIVS
+        SUBTRACT BN-CH FROM BN-P
+    END-PERFORM
+    MOVE FM-P5D TO BN-P
+    PERFORM UNTIL BN-P = 0
+        COMPUTE BN-CH = FUNCTION MIN(BN-P, 12)
+        COMPUTE BN-K = 5 ** BN-CH
+        PERFORM BN-DIVS
+        SUBTRACT BN-CH FROM BN-P
+    END-PERFORM
+    MOVE FM-P10D TO BN-P
+    PERFORM UNTIL BN-P = 0
+        COMPUTE BN-CH = FUNCTION MIN(BN-P, 9)
+        MOVE T10(BN-CH + 1) TO BN-K
+        PERFORM BN-DIVS
+        SUBTRACT BN-CH FROM BN-P
+    END-PERFORM.
+
+BN-MUL-P2.
+    PERFORM UNTIL BN-P = 0
+        COMPUTE BN-CH = FUNCTION MIN(BN-P, 29)
+        MOVE POW2(BN-CH + 1) TO BN-K
+        PERFORM BN-MULS
+        SUBTRACT BN-CH FROM BN-P
+    END-PERFORM.
+
+BN-MUL-P5.
+    PERFORM UNTIL BN-P = 0
+        COMPUTE BN-CH = FUNCTION MIN(BN-P, 12)
+        COMPUTE BN-K = 5 ** BN-CH
+        PERFORM BN-MULS
+        SUBTRACT BN-CH FROM BN-P
+    END-PERFORM.
+
+BN-MUL-P10.
+    PERFORM UNTIL BN-P = 0
+        COMPUTE BN-CH = FUNCTION MIN(BN-P, 9)
+        MOVE T10(BN-CH + 1) TO BN-K
+        PERFORM BN-MULS
+        SUBTRACT BN-CH FROM BN-P
+    END-PERFORM.
+
+*> row BN-X := BN-K (< 10^18)
+BN-SET.
+    DIVIDE BN-K BY BN-BASE GIVING BN-C REMAINDER BN-L(BN-X, 1)
+    MOVE BN-C TO BN-L(BN-X, 2)
+    MOVE 2 TO BN-N(BN-X)
+    PERFORM BN-TRIM.
+
+BN-TRIM.
+    PERFORM UNTIL BN-N(BN-X) = 1
+        IF BN-L(BN-X, BN-N(BN-X)) NOT = 0
             EXIT PERFORM
         END-IF
+        SUBTRACT 1 FROM BN-N(BN-X)
+    END-PERFORM.
+
+*> row BN-X *= BN-K (<= 10^9)
+BN-MULS.
+    MOVE 0 TO BN-C
+    PERFORM VARYING BN-I FROM 1 BY 1 UNTIL BN-I > BN-N(BN-X)
+        COMPUTE BN-T = BN-L(BN-X, BN-I) * BN-K + BN-C
+        DIVIDE BN-T BY BN-BASE GIVING BN-C REMAINDER BN-L(BN-X, BN-I)
     END-PERFORM
-    *> always at least one digit before the point
-    IF FX-FIRST > 38 - FX-PREC
-        COMPUTE FX-FIRST = 38 - FX-PREC
-    END-IF
-    COMPUTE FX-INT = 38 - FX-PREC - FX-FIRST + 1
-    STRING FX-DIGX(FX-FIRST:FX-INT) DELIMITED BY SIZE
-           INTO FOP-TXT WITH POINTER FX-PTR
-    IF FX-PREC > 0
-        STRING "." DELIMITED BY SIZE
-               FX-DIGX(38 - FX-PREC + 1:FX-PREC) DELIMITED BY SIZE
-               INTO FOP-TXT WITH POINTER FX-PTR
-    END-IF.
+    PERFORM UNTIL BN-C = 0
+        IF BN-N(BN-X) >= 72
+            DISPLAY "cobolc_fop: printf bignum overflow (72 limbs)" UPON SYSERR
+            MOVE 134 TO RETURN-CODE
+            STOP RUN
+        END-IF
+        ADD 1 TO BN-N(BN-X)
+        DIVIDE BN-C BY BN-BASE GIVING BN-C REMAINDER BN-L(BN-X, BN-N(BN-X))
+    END-PERFORM
+    PERFORM BN-TRIM.
+
+*> row BN-X := floor(row BN-X / BN-K), BN-K <= 10^9
+BN-DIVS.
+    MOVE 0 TO BN-C
+    PERFORM VARYING BN-I FROM BN-N(BN-X) BY -1 UNTIL BN-I < 1
+        COMPUTE BN-T = BN-C * BN-BASE + BN-L(BN-X, BN-I)
+        DIVIDE BN-T BY BN-K GIVING BN-L(BN-X, BN-I) REMAINDER BN-C
+    END-PERFORM
+    PERFORM BN-TRIM.
+
+*> row BN-X += BN-K (< 10^9)
+BN-ADD-SMALL.
+    MOVE BN-K TO BN-C
+    PERFORM VARYING BN-I FROM 1 BY 1 UNTIL BN-C = 0
+        IF BN-I > BN-N(BN-X)
+            MOVE BN-I TO BN-N(BN-X)
+            MOVE 0 TO BN-L(BN-X, BN-I)
+        END-IF
+        COMPUTE BN-T = BN-L(BN-X, BN-I) + BN-C
+        DIVIDE BN-T BY BN-BASE GIVING BN-C REMAINDER BN-L(BN-X, BN-I)
+    END-PERFORM.
+
+*> row BN-X -= row BN-Y (row BN-X >= row BN-Y)
+BN-SUB.
+    MOVE 0 TO BN-C
+    PERFORM VARYING BN-I FROM 1 BY 1 UNTIL BN-I > BN-N(BN-X)
+        COMPUTE BN-T = BN-L(BN-X, BN-I) - BN-C
+        IF BN-I <= BN-N(BN-Y)
+            SUBTRACT BN-L(BN-Y, BN-I) FROM BN-T
+        END-IF
+        MOVE 0 TO BN-C
+        IF BN-T < 0
+            ADD BN-BASE TO BN-T
+            MOVE 1 TO BN-C
+        END-IF
+        MOVE BN-T TO BN-L(BN-X, BN-I)
+    END-PERFORM
+    PERFORM BN-TRIM.
+
+*> BN-CMP := "<", "=" or ">" for row BN-X against row BN-Y (both trimmed)
+BN-COMPARE.
+    MOVE "=" TO BN-CMP
+    EVALUATE TRUE
+        WHEN BN-N(BN-X) > BN-N(BN-Y) MOVE ">" TO BN-CMP
+        WHEN BN-N(BN-X) < BN-N(BN-Y) MOVE "<" TO BN-CMP
+        WHEN OTHER
+            PERFORM VARYING BN-I FROM BN-N(BN-X) BY -1
+                    UNTIL BN-I < 1 OR BN-CMP NOT = "="
+                EVALUATE TRUE
+                    WHEN BN-L(BN-X, BN-I) > BN-L(BN-Y, BN-I) MOVE ">" TO BN-CMP
+                    WHEN BN-L(BN-X, BN-I) < BN-L(BN-Y, BN-I) MOVE "<" TO BN-CMP
+                END-EVALUATE
+            END-PERFORM
+    END-EVALUATE.
+
+*> row BN-X -> FM-DS(1:FM-DL), decimal, no leading zeros ("0" for zero)
+BN-TO-DIGITS.
+    MOVE BN-L(BN-X, BN-N(BN-X)) TO BN-TOP
+    MOVE SPACES TO FM-DS
+    MOVE 0 TO FM-Z
+    INSPECT BN-TOP TALLYING FM-Z FOR LEADING SPACES
+    COMPUTE FM-DL = 9 - FM-Z
+    MOVE BN-TOP(FM-Z + 1:FM-DL) TO FM-DS(1:FM-DL)
+    PERFORM VARYING BN-I FROM BN-N(BN-X) BY -1 UNTIL BN-I < 2
+        MOVE BN-L(BN-X, BN-I - 1) TO BN-NINE
+        MOVE BN-NINE TO FM-DS(FM-DL + 1:9)
+        ADD 9 TO FM-DL
+    END-PERFORM.
 END PROGRAM RT-SOFTFLOAT.

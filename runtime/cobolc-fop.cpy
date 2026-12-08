@@ -12,4 +12,4 @@
     05 FOP-B                 USAGE BINARY-DOUBLE SIGNED.
     05 FOP-R                 USAGE BINARY-DOUBLE SIGNED.
     05 FOP-TLEN              USAGE BINARY-LONG SIGNED.
-    05 FOP-TXT               PIC X(128).
+    05 FOP-TXT               PIC X(512).

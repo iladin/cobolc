@@ -11,12 +11,13 @@
 *> offsets into CC-MEM. External names are "c_<name>" so generated code
 *> can CALL "c_printf" and land here.
 *>
-*> Contents:  putchar puts printf exit abort strlen strcmp
+*> Contents:  putchar puts printf getchar exit abort strlen strcmp
 *>            memcpy memmove memset malloc calloc realloc free
 *>
-*> printf is a hand-rolled subset: %d %i %u %x %X %c %s %p %f %%, with
-*> flags '-' and '0', a width, a .precision (for %f), and l/ll/h/z
-*> length modifiers. %f is exact (it uses softfloat.cob's FIX). The
+*> printf is a hand-rolled subset: %d %i %u %x %X %c %s %p %f %e %g %%
+*> (and %F %E %G), with the flags - 0 + space #, a width, a .precision
+*> (for the floats), and l/ll/h/z length modifiers. The floats are exact
+*> for every double (softfloat.cob's FIX/SCI/GEN, a decimal bignum). The
 *> ROADMAP's "real" printf comes from compiling wasi-libc through cobolc.
 *> =====================================================================
 
@@ -93,16 +94,21 @@ COPY "cobolc-abi.cpy".
 01 FC        PIC X.
 01 FB        USAGE BINARY-LONG SIGNED.
 01 OUT-CH    PIC X.
+01 SIGN-CH   PIC X.
 01 F-LEFT    PIC X.
 01 F-ZERO    PIC X.
 01 F-WIDTH   USAGE BINARY-LONG SIGNED.
 01 F-LONGS   USAGE BINARY-LONG SIGNED.
 01 F-NEG     PIC X.
+01 F-PLUS    PIC X.
+01 F-SPACE   PIC X.
+01 F-ALT     PIC X.
+01 F-SIGNED  PIC X.
 01 NV        PIC S9(38) COMP-3.
 01 DIGIT     USAGE BINARY-LONG SIGNED.
 01 BASE      USAGE BINARY-LONG SIGNED.
 01 UPPER     PIC X.
-01 TXT       PIC X(128).
+01 TXT       PIC X(512).
 01 F-PREC    USAGE BINARY-LONG SIGNED.
 01 TXT-LEN   USAGE BINARY-LONG SIGNED.
 01 SP-PTR    USAGE BINARY-DOUBLE SIGNED.
@@ -130,12 +136,18 @@ PROCEDURE DIVISION.
     GOBACK.
 
 DO-SPEC.
-    MOVE "N" TO F-LEFT F-ZERO F-NEG IS-STR UPPER
+    MOVE "N" TO F-LEFT F-ZERO F-NEG IS-STR UPPER F-PLUS F-SPACE F-ALT F-SIGNED
     MOVE 0 TO F-WIDTH F-LONGS
-    PERFORM UNTIL CC-MEM(FP + 1:1) NOT = "-" AND
-                  CC-MEM(FP + 1:1) NOT = "0"
-        IF CC-MEM(FP + 1:1) = "-" MOVE "Y" TO F-LEFT END-IF
-        IF CC-MEM(FP + 1:1) = "0" MOVE "Y" TO F-ZERO END-IF
+    PERFORM UNTIL CC-MEM(FP + 1:1) NOT = "-" AND CC-MEM(FP + 1:1) NOT = "0"
+              AND CC-MEM(FP + 1:1) NOT = "+" AND CC-MEM(FP + 1:1) NOT = " "
+              AND CC-MEM(FP + 1:1) NOT = "#"
+        EVALUATE CC-MEM(FP + 1:1)
+            WHEN "-" MOVE "Y" TO F-LEFT
+            WHEN "0" MOVE "Y" TO F-ZERO
+            WHEN "+" MOVE "Y" TO F-PLUS
+            WHEN " " MOVE "Y" TO F-SPACE
+            WHEN OTHER MOVE "Y" TO F-ALT
+        END-EVALUATE
         ADD 1 TO FP
     END-PERFORM
     PERFORM UNTIL CC-MEM(FP + 1:1) < "0" OR CC-MEM(FP + 1:1) > "9"
@@ -165,6 +177,7 @@ DO-SPEC.
     MOVE 0 TO TXT-LEN
     EVALUATE FC
         WHEN "d" WHEN "i"
+            MOVE "Y" TO F-SIGNED
             MOVE CC-ARG(AI) TO NV
             ADD 1 TO AI
             IF NV < 0
@@ -192,19 +205,34 @@ DO-SPEC.
             PERFORM NUM-TO-TXT
             MOVE FUNCTION CONCATENATE("0x", TXT(1:TXT-LEN)) TO TXT
             ADD 2 TO TXT-LEN
-        WHEN "f" WHEN "F"
+        WHEN "f" WHEN "F" WHEN "e" WHEN "E" WHEN "g" WHEN "G"
             *> exact decimal expansion, courtesy of softfloat.cob
-            MOVE "FIX" TO FOP-OP
+            EVALUATE FC
+                WHEN "f" WHEN "F" MOVE "FIX" TO FOP-OP
+                WHEN "e" WHEN "E" MOVE "SCI" TO FOP-OP
+                WHEN OTHER MOVE "GEN" TO FOP-OP
+            END-EVALUATE
+            MOVE SPACES TO FOP-PRED
+            IF F-ALT = "Y"
+                MOVE "#" TO FOP-PRED(1:1)
+            END-IF
+            IF FC = "F" OR FC = "E" OR FC = "G"
+                MOVE "U" TO FOP-PRED(2:1)
+            END-IF
             MOVE CC-ARG(AI) TO FOP-A
             ADD 1 TO AI
-            IF F-PREC < 0
-                MOVE 6 TO FOP-W2
-            ELSE
-                MOVE F-PREC TO FOP-W2
-            END-IF
+            MOVE F-PREC TO FOP-W2
             CALL "cobolc_fop" USING FOP-BLOCK
             MOVE FOP-TXT TO TXT
             MOVE FOP-TLEN TO TXT-LEN
+            MOVE "Y" TO F-SIGNED
+            IF FUNCTION MOD(FOP-R, 2) = 1
+                MOVE "Y" TO F-NEG
+            END-IF
+            IF FOP-R >= 2
+                *> inf and nan pad with spaces, never zeros
+                MOVE "N" TO F-ZERO
+            END-IF
         WHEN "c"
             COMPUTE DIGIT = FUNCTION MOD(CC-ARG(AI), 256)
             ADD 1 TO AI
@@ -255,19 +283,27 @@ NUM-TO-TXT.
     MOVE TXT(I + 1:TXT-LEN) TO TXT.
 
 EMIT-FIELD.
+    MOVE LOW-VALUE TO SIGN-CH
+    IF F-NEG = "Y"
+        MOVE "-" TO SIGN-CH
+    ELSE IF F-SIGNED = "Y" AND F-PLUS = "Y"
+        MOVE "+" TO SIGN-CH
+    ELSE IF F-SIGNED = "Y" AND F-SPACE = "Y"
+        MOVE " " TO SIGN-CH
+    END-IF END-IF END-IF
     IF IS-STR = "Y"
         COMPUTE PAD-N = F-WIDTH - STR-LEN
     ELSE
         COMPUTE PAD-N = F-WIDTH - TXT-LEN
-        IF F-NEG = "Y"
+        IF SIGN-CH NOT = LOW-VALUE
             SUBTRACT 1 FROM PAD-N
         END-IF
     END-IF
     IF F-LEFT = "N" AND F-ZERO = "N"
         PERFORM PAD-SPACES
     END-IF
-    IF F-NEG = "Y"
-        MOVE "-" TO OUT-CH
+    IF SIGN-CH NOT = LOW-VALUE
+        MOVE SIGN-CH TO OUT-CH
         PERFORM PUT-CH
     END-IF
     IF F-LEFT = "N" AND F-ZERO = "Y"
@@ -301,6 +337,53 @@ PUT-CH.
     DISPLAY OUT-CH WITH NO ADVANCING
     ADD 1 TO CNT.
 END PROGRAM RT-PRINTF.
+
+*> ---------------------------------------------------------------------
+*> getchar: one byte of stdin, or -1 (EOF) from then on. ACCEPT is line-
+*> oriented and eats newlines, so stdin is a record-sequential file of
+*> one-byte records on /dev/stdin, as in wasi.cob: byte-exact, pipes ok.
+*> ---------------------------------------------------------------------
+IDENTIFICATION DIVISION.
+PROGRAM-ID. RT-GETCHAR AS "c_getchar".
+ENVIRONMENT DIVISION.
+INPUT-OUTPUT SECTION.
+FILE-CONTROL.
+    SELECT STDIN-F ASSIGN TO DYNAMIC STDIN-PATH
+        ORGANIZATION IS SEQUENTIAL
+        FILE STATUS IS STDIN-ST.
+DATA DIVISION.
+FILE SECTION.
+FD STDIN-F.
+01 STDIN-BYTE PIC X.
+WORKING-STORAGE SECTION.
+COPY "cobolc-abi.cpy".
+01 STDIN-PATH PIC X(16) VALUE "/dev/stdin".
+01 STDIN-ST   PIC XX.
+01 STDIN-STATE PIC X VALUE "C".
+   88 STDIN-CLOSED VALUE "C".
+   88 STDIN-OPEN   VALUE "O".
+   88 STDIN-EOF    VALUE "E".
+PROCEDURE DIVISION.
+    MOVE -1 TO CC-RET
+    IF STDIN-CLOSED
+        OPEN INPUT STDIN-F
+        IF STDIN-ST NOT = "00"
+            SET STDIN-EOF TO TRUE
+        ELSE
+            SET STDIN-OPEN TO TRUE
+        END-IF
+    END-IF
+    IF STDIN-OPEN
+        READ STDIN-F
+            AT END
+                CLOSE STDIN-F
+                SET STDIN-EOF TO TRUE
+            NOT AT END
+                COMPUTE CC-RET = FUNCTION ORD(STDIN-BYTE) - 1
+        END-READ
+    END-IF
+    GOBACK.
+END PROGRAM RT-GETCHAR.
 
 *> ---------------------------------------------------------------------
 *> process control

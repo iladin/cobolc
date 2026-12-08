@@ -57,11 +57,11 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
 |---|---|
 | `src/cobolc.cob` | The translator: reads `.ll`, writes `.cob`. One big program, paragraphs grouped by concern. |
 | `runtime/cobolc-abi.cpy` | **The ABI.** EXTERNAL memory and "registers" shared by every program. Change it and rebuild everything. |
-| `runtime/softfloat.cob` | IEEE 754 binary32/64 in COBOL integers (`cobolc_fop`), plus exact `%f`. |
+| `runtime/softfloat.cob` | IEEE 754 binary32/64 in COBOL integers (`cobolc_fop`), plus exact `%f %e %g` (a decimal bignum). |
 | `runtime/core.cob` | Always linked: `cobolc_bitcount`, `cobolc_memmove/memset`, longjmp. |
 | `runtime/wasi.cob` | WASI preview1 syscalls in COBOL, under the real libc (`--wasi`). Files and stdio are `W-FS` (one program, an `ENTRY` per call, the fd table in its working storage). |
 | `tools/build-wasi-libc.sh` | Builds wasi-libc (pinned) as LLVM bitcode → `build/wasi/`. |
-| `runtime/libcobolc.cob` | Stand-in libc in COBOL (non-`--wasi` builds): `printf`, `puts`, `putchar`, `malloc`, `mem*`, `str*`, `exit`. |
+| `runtime/libcobolc.cob` | Stand-in libc in COBOL (non-`--wasi` builds): `printf`, `puts`, `putchar`, `getchar`, `malloc`, `mem*`, `str*`, `exit`. |
 | `bin/c2cob` | Driver script for the whole pipeline. Takes several `.c` files, and `.cob` files to link in. |
 | `third_party/` | Lua 5.4.7, doomgeneric (DOOM). `tools/get-freedoom.sh` fetches the game data. |
 | `tests/`, `tests/pending/` | Passing tests, and future milestones. `tests/wasi` (real libc, nightly), `tests/doom`. |
@@ -252,6 +252,9 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
 - `TEST-NUMVAL` (so `IS-LITERAL`) gives up on 40-digit numbers, and `RESOLVE-OPERAND` refuses constants past 64 bits:
   `HUGE-RESOLVE` takes a decimal constant as text, `HUGE-LIT` turns it into 32 bytes by long division.
 - `BIT` is reserved too (`USAGE BIT`). And gcc -m32 has no `__int128`: `43_int128`'s expected output is x86-64 clang.
+- **glibc is a reference, not an oracle.** glibc 2.39 prints `printf("%#g", 999999.5)` as `1.e+06` (the round-to-even
+  carry drops `#`'s zeros) but `9999995.0` as `1.00000e+07`. For a disputed output, build the test `--wasi`: that is
+  musl, run through cobolc, a second opinion for free (`44_printf_float`).
 - **CC-SP is 16-byte aligned between any two instructions** (prologue allocas, dynamic allocas, byval copies and the
   varargs buffer all round to 16), so nothing re-aligns it at run time.
 

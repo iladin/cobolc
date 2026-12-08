@@ -421,8 +421,6 @@ Getting there fixed eight real bugs, most of them silent:
 - `@llvm.*.with.overflow.i128` (`__builtin_mul_overflow` on `__int128`) → FATAL; plain `__int128` arithmetic works.
 - `long double` (`%Lf`): wasm32's `long double` is binary128, which softfloat doesn't do.
 - Whole-aggregate SSA values beyond `{T, i1}` (`load %struct.P`, general `insertvalue`) → FATAL.
-- `%e`/`%g` in the stand-in libc (musl has them under `--wasi`).
-- `getchar`/stdin in the stand-in libc (`--wasi` has it).
 
 ## Out of scope, forever (probably)
 
