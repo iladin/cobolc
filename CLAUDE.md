@@ -68,9 +68,10 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
 - **Memory:** `CC-MEM`, a `PIC X` EXTERNAL item, 4 MB by default (`c2cob --mem=64M`, max 256 MB). A C pointer is a byte offset (0 = NULL).
   Globals start at 1024 and grow up, `malloc` bumps up from `CC-BRK`, and the stack grows down
   from the top (the stack is the top quarter, at most 1 MB). Access goes through reference modification, `CC-MEM(addr + 1:len)`, which is 1-based, hence the `+ 1`.
-- **Values:** each SSA value is `V(n)` (BINARY-DOUBLE) in the function's LOCAL-STORAGE, kept in
-  **canonical signed form** for its LLVM type. Arithmetic goes through `TBIG` (`PIC S9(38) COMP-3`)
-  and is wrapped with `FUNCTION MOD(TBIG + 2**(w-1), 2**w) - 2**(w-1)`. Unsigned ops apply `MOD 2**w` on the fly.
+- **Values:** each SSA value is `V(n)` in the function's LOCAL-STORAGE, kept in **canonical signed form** for its
+  LLVM type. `V` is `BINARY-DOUBLE` unless the function touches an integer wider than 64 bits (`FN-WIDE`), then
+  `PIC S9(38) COMP-3`. i8/i16/i32 `add/sub/mul/shl` compute into `T64` and wrap by taking its low bytes; `nsw` ops
+  don't wrap; everything else goes through `TBIG` (`COMP-3`) and `FUNCTION MOD(TBIG + 2**(w-1), 2**w) - 2**(w-1)`.
 - **Functions:** one `RECURSIVE` program per C function, `PROGRAM-ID. CFN-nnnn AS "c_<name>"`.
   Args arrive in `CC-ARG(i)` and the result goes in `CC-RET`. The frame saves `CC-SP` on entry and restores it on `ret`.
   Linking uses `-fstatic-call`, so `CALL "c_fib"` is a direct C call.
@@ -86,8 +87,7 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
   whether a float literal is `float` or `double`. Set it before resolving any operand that might be a float.
 - **Varargs:** module-defined variadic functions get a hidden buffer pointer (wasm32 layout). libcobolc's
   variadic functions (`printf`) take extras in `CC-ARG`. `DETECT-VARARGS` decides which applies, per call.
-- **Values** are `PIC S9(38) COMP-3` slots, so any `iN` ≤ i120 fits. First-class `{T, i1}` aggregates use companion
-  slots `%v#1`.
+- Wide functions' `COMP-3` slots hold any `iN` ≤ i120. First-class `{T, i1}` aggregates use companion slots `%v#1`.
 - **Pass 2 folds constant expressions** (`FOLD-CONST-EXPRS`) by rewriting the line text, innermost `( )` first.
 - **Names:** a C function `foo` is COBOL program `c_foo`, the same name on both sides, via `MANGLE`.
 - **setjmp/longjmp:** longjmp raises `CC-LJ-ACTIVE`, every CALL is followed by a check → `LJ-CHECK` catches it
@@ -151,7 +151,8 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
 - An `EVALUATE` whose only branch is `WHEN OTHER` is a syntax error in GnuCOBOL. The dispatcher
   always emits `WHEN 0` (NULL) for this reason. (Every test broke the moment that went missing.)
 - **Profile with callgrind, not gprof:** the time is in libcob and GMP (shared libraries). The cost of a `COMPUTE` is
-  converting `COMP-3` fields to and from GMP numbers, not the arithmetic itself.
+  converting `COMP-3` fields to and from GMP numbers, not the arithmetic itself. Native `BINARY-DOUBLE` fields and
+  plain `+ - *` skip all of it (10× measured); any `FUNCTION` call (`MOD`, `INTEGER`) goes back through decimals.
 - **This repo is SHA-256:** `actions/checkout` needs `@v6` (6.0.3+) or `@v7`; older versions init a SHA-1 repo and fail
   with "mismatched algorithms". A test in `tests/` that
   uses `--wasi` needs wasi-libc, so CI's `make test` job builds it (cached).

@@ -37,14 +37,14 @@ benchmarks are only comparable on one machine, which is why milestone 12 records
 | 15 | stdin, byte-exact ✅ | — | `25_stdin` passes | `25_stdin` (+ `.in`) |
 | 16 | Files ✅ | 15 | `26_files` passes | `26_files` |
 | 17 | Speed I: bitwise ops without `MOD 2` ✅ | 12 | `fnv` ≤ 1.0 s (from 6.6), `08_bits` still exact | `27_bits_exact` |
-| 18 | Speed II: arithmetic and calls | 12, 17 | `fib` ≤ 0.25 s (from 0.66), Lua ≤ 1.5 s (from 3.1) | bench |
+| 18 | Speed II: arithmetic and calls ✅ | 12, 17 | `fib` ≤ 0.25 s (from 0.66), Lua ≤ 1.5 s (from 3.1) | bench |
 | 19 | Csmith differential fuzzing | 11 | 1,000 consecutive seeds agree with native | regression tests per bug |
 | 20 | The Lua test suite | 13, 15, 16, 18 | a chosen subset of `lua-5.4.7-tests` passes | `wasi/05_lua_suite` |
 | 21 | COBOL ⇄ C interop | — | C calls a COBOL money routine; COBOL calls C's `qsort` | `27_interop` |
 | 22 | Capstone: DOOM | 14, 16, 18 | a Freedoom demo plays to the end in ASCII; exit 42 | `wasi/06_doom` |
 | 23 | Ouroboros²: cobolc compiles cobolc | 14, 18, 19 | the translator, via cobc's C, via cobolc, translates `03_fib` identically | `selfhost/` |
 
-Milestones 11–17 are done. The rest add their pending tests when they start (CLAUDE.md, rule 4).
+Milestones 11–18 are done. The rest add their pending tests when they start (CLAUDE.md, rule 4).
 
 ---
 
@@ -222,7 +222,19 @@ Profile first (milestone 12's recipe). Candidates, cheapest first:
 - **`cobc -O`** for small programs (with `-O0` kept for Lua-sized ones, which made GCC run out of memory).
 
 **Targets:** `fib` ≤ 0.25 s (from 0.66 s); Lua ≤ 1.5 s (from 3.1 s after milestone 17; the original target, 4 s, fell
-to milestone 17 alone), on the BENCH.md baseline machine. Correctness first: every change runs the full suite,
+to milestone 17 alone), on the BENCH.md baseline machine.
+
+**Done:** `fib` 0.66 s → **0.25 s**, Lua 3.1 s → **1.2 s** (and `arith`/`fnv` ~10×). Profile first: in `fib`, libcob's
+packed-decimal ↔ GMP conversions and `cob_get_int` (a `COMP-3` address in `CC-MEM(V(n) + 1:4)`) were ~60% of the
+time; `fib`'s own code was 1.9%. A COBOL microbenchmark then picked the design (numbers in BENCH.md):
+- **Binary slots.** `V` is `BINARY-DOUBLE SIGNED` unless the function touches an integer wider than 64 bits
+  (`FN-WIDE`, set by `TYPE-WIDTH`/`SIZE-ALIGN`; the declaration is written after the body, so it can know).
+- **Wrap by punning.** For i8/i16/i32 `add`/`sub`/`mul`/`shl`, the exact result fits in 64 bits, so
+  `COMPUTE T64 = ...`, then `MOVE T64B(1:4) TO T32B`: the low bytes *are* the wrapped value.
+- **No wrap for `nsw`.** Signed overflow is undefined behavior, so there's nothing to wrap.
+- `28_arith_exact` (differential, UBSan-clean) guards all three, next to `27_bits_exact`.
+- Not done, for later: softfloat's internals are still `COMP-3` (`harmonic` barely moved), `alloca` aligns with
+  `FUNCTION MOD`, and call overhead (`LOCAL-STORAGE` per call) is untouched. Correctness first: every change runs the full suite,
 and `18_float_exact` must stay bit-exact.
 
 ## 19. Csmith differential fuzzing

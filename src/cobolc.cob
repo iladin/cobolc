@@ -119,6 +119,12 @@ WORKING-STORAGE SECTION.
 
 *> ----------------------------------------------------- function state
 01 IN-FUNC               PIC X VALUE "N".
+*> milestone 18: SSA slots are BINARY-DOUBLE (native int64: no packed
+*> decimal, no GMP) unless the function touches an integer wider than 64
+*> bits, which needs the 38-digit COMP-3 slots. Set by TYPE-WIDTH and
+*> SIZE-ALIGN; the slot declaration is written after the body.
+01 FN-WIDE               PIC X VALUE "N".
+01 INS-NSW               PIC X VALUE "N".
 01 IN-SWITCH             PIC X VALUE "N".
 01 SW-DEFAULT            PIC X(80).
 01 FN-COUNT              BINARY-LONG VALUE 0.
@@ -1141,6 +1147,7 @@ START-FUNCTION.
         MOVE FN-SIG(PP + 2:PARGS-LEN) TO PARGS
     END-IF
     ADD 1 TO FN-COUNT
+    MOVE "N" TO FN-WIDE
     MOVE 0 TO SJ-N
     MOVE SYM-GN TO SYM-N
     MOVE 0 TO V-COUNT BODY-N
@@ -1207,9 +1214,15 @@ END-FUNCTION.
     MOVE V-COUNT TO NUM-VAL
     PERFORM ED-NUM
     MOVE SPACES TO E-LINE
-    STRING "   05 V PIC S9(38) USAGE COMP-3 OCCURS " DELIMITED BY SIZE
-           NUM-TXT DELIMITED BY SPACE
-           "." DELIMITED BY SIZE INTO E-LINE
+    IF FN-WIDE = "Y"
+        STRING "   05 V PIC S9(38) USAGE COMP-3 OCCURS " DELIMITED BY SIZE
+               NUM-TXT DELIMITED BY SPACE
+               "." DELIMITED BY SIZE INTO E-LINE
+    ELSE
+        STRING "   05 V USAGE BINARY-DOUBLE SIGNED OCCURS " DELIMITED BY SIZE
+               NUM-TXT DELIMITED BY SPACE
+               "." DELIMITED BY SIZE INTO E-LINE
+    END-IF
     PERFORM WRITE-OUT
     MOVE "PROCEDURE DIVISION." TO E-LINE
     PERFORM WRITE-OUT
@@ -1265,6 +1278,7 @@ MAKE-PARA.
 *> =====================================================================
 TRANSLATE-INSTR.
     MOVE "double" TO FCTX
+    MOVE "N" TO INS-NSW
     IF TOK-N >= 2 AND TOK(2) = "="
         MOVE TOK(1) TO DST
         MOVE 3 TO P
@@ -1281,7 +1295,9 @@ TRANSLATE-INSTR.
     MOVE 0 TO AN
     PERFORM VARYING K FROM P BY 1 UNTIL K > TOK-N
         EVALUATE TOK(K)
-            WHEN "nsw" WHEN "nuw" WHEN "exact" WHEN "inbounds"
+            WHEN "nsw"
+                MOVE "Y" TO INS-NSW
+            WHEN "nuw" WHEN "exact" WHEN "inbounds"
             WHEN "disjoint" WHEN "nneg" WHEN "volatile" WHEN "samesign"
             WHEN "noundef" WHEN "signext" WHEN "zeroext" WHEN "nonnull"
             WHEN "fast" WHEN "nnan" WHEN "ninf" WHEN "nsz" WHEN "arcp"
@@ -1467,6 +1483,45 @@ DO-BINOP.
                    P2-TXT DELIMITED BY "  " ")" DELIMITED BY SIZE
                    INTO EXPR WITH POINTER EXPR-PTR
     END-EVALUATE
+    *> fast paths (milestone 18), for add/sub/mul/shl:
+    *>  - nsw: signed overflow is undefined behavior, so no wrap at all.
+    *>  - i8/i16/i32: the exact result fits in 64 bits (|a|,|b| < 2^31, so
+    *>    even a product is < 2^62); wrap by taking its low bytes, which is
+    *>    what two's complement *means*. (Little-endian punning, like loads.)
+    IF OP = "add" OR OP = "sub" OR OP = "mul" OR OP = "shl"
+        EVALUATE TRUE
+            WHEN INS-NSW = "Y" AND TW > 1 AND TW <= 64
+                MOVE SPACES TO E-LINE
+                STRING "    COMPUTE " DELIMITED BY SIZE DX DELIMITED BY SPACE
+                       " = " DELIMITED BY SIZE EXPR(1:EXPR-PTR - 1) DELIMITED BY SIZE
+                       "." DELIMITED BY SIZE INTO E-LINE
+                PERFORM EMIT
+                EXIT PARAGRAPH
+            WHEN TW = 8 OR TW = 16 OR TW = 32
+                MOVE SPACES TO E-LINE
+                STRING "    COMPUTE T64 = " DELIMITED BY SIZE
+                       EXPR(1:EXPR-PTR - 1) DELIMITED BY SIZE
+                       "." DELIMITED BY SIZE INTO E-LINE
+                PERFORM EMIT
+                EVALUATE TW
+                    WHEN 8  MOVE "    MOVE T64B(1:1) TO T8B." TO E-LINE
+                    WHEN 16 MOVE "    MOVE T64B(1:2) TO T16B." TO E-LINE
+                    WHEN 32 MOVE "    MOVE T64B(1:4) TO T32B." TO E-LINE
+                END-EVALUATE
+                PERFORM EMIT
+                MOVE SPACES TO E-LINE
+                EVALUATE TW
+                    WHEN 8  STRING "    MOVE T8 TO " DELIMITED BY SIZE
+                                DX DELIMITED BY SPACE "." DELIMITED BY SIZE INTO E-LINE
+                    WHEN 16 STRING "    MOVE T16 TO " DELIMITED BY SIZE
+                                DX DELIMITED BY SPACE "." DELIMITED BY SIZE INTO E-LINE
+                    WHEN 32 STRING "    MOVE T32 TO " DELIMITED BY SIZE
+                                DX DELIMITED BY SPACE "." DELIMITED BY SIZE INTO E-LINE
+                END-EVALUATE
+                PERFORM EMIT
+                EXIT PARAGRAPH
+        END-EVALUATE
+    END-IF
     MOVE SPACES TO E-LINE
     IF TW > 60
         *> a 38-digit TBIG can overflow on i64*i64-ish products of wide
@@ -4437,6 +4492,9 @@ TYPE-WIDTH.
                 PERFORM FATAL
             END-IF
             MOVE FUNCTION NUMVAL(TY(2:)) TO TW
+            IF TW > 64 AND IN-FUNC = "Y"
+                MOVE "Y" TO FN-WIDE
+            END-IF
             IF TW < 1 OR TW > 120
                 MOVE SPACES TO FATAL-MSG
                 STRING "integer type too wide for 38 COBOL digits: "
@@ -4507,6 +4565,9 @@ SIZE-ALIGN.
                     PERFORM FATAL
             END-EVALUATE
             IF SA-SIZE > 8
+                IF IN-FUNC = "Y"
+                    MOVE "Y" TO FN-WIDE
+                END-IF
                 MOVE 8 TO SA-ALIGN
             ELSE
                 MOVE SA-SIZE TO SA-ALIGN

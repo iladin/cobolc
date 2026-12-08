@@ -69,5 +69,23 @@ Same machine. `and`/`or`/`xor` pun into 8-byte buffers and call GnuCOBOL's byte 
 
 An `xor` is now cheaper than an `add` (`fnv` < `arith`): the add's wrap goes through packed decimal.
 
+## 2026-12-08: milestone 18, binary slots
+
+Same machine. SSA slots are `BINARY-DOUBLE` (native int64) instead of `COMP-3` unless a function touches an integer
+wider than 64 bits; i8/i16/i32 results wrap by taking the low bytes of a 64-bit result; `nsw` ops don't wrap.
+
+| benchmark | M17 | M18 | |
+|---|---|---|---|
+| arith | 0.472 s | **0.049 s** | 9.6× |
+| fib | 0.657 s | **0.247 s** | 2.7× |
+| fnv | 0.441 s | **0.044 s** | 10× |
+| harmonic | 0.460 s | 0.389 s | (softfloat is still `COMP-3` inside) |
+| lua (wasi/04_lua) | 3.083 s | **1.198 s** | 2.6× |
+| lua build | 90.2 s | 75.3 s | |
+
+From the phase 2 baseline: `fnv` 150×, Lua 8×, `fib` 2.7×. The microbenchmark that chose the design (20M i32 increments):
+`COMP-3` + `FUNCTION MOD` 8.9 s; binary + `MOD` 6.9 s; binary + low-byte wrap 0.8 s; binary `nsw` (no wrap) 0.49 s.
+Loads: `CC-MEM(V(n) + 1:4)` with a `COMP-3` address 2.0 s, with a binary one 0.31 s (`cob_get_int` was 14.5% of `fib`).
+
 (The ROADMAP's first numbers, 1.0–1.2 s for `fib` and 10.7 s for `fnv`, were taken while the machine was busy.
 That's why this table records the machine and why it's best of 3.)

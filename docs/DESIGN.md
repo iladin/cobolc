@@ -54,7 +54,9 @@ That would arguably be the most authentic configuration.
 ## 3. Values and integer semantics
 
 Every SSA value `%x` becomes `V(n)` in the function's `LOCAL-STORAGE` (so recursion works), declared
-`BINARY-DOUBLE SIGNED OCCURS <count>`. The count is only known at the end of the function, which is
+`BINARY-DOUBLE SIGNED OCCURS <count>`, or `PIC S9(38) COMP-3` in a function that uses integers wider than 64 bits.
+Fast paths (milestone 18): i8/i16/i32 `add/sub/mul/shl` wrap by taking the low bytes of a 64-bit result, and
+`nsw` ops don't wrap at all (signed overflow is undefined). The count is only known at the end of the function, which is
 why bodies are buffered. COBOL insists that you declare everything up front.
 
 **Canonical form:** a value is always held as the *signed* interpretation of its LLVM type. An i32
