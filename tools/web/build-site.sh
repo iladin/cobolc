@@ -89,7 +89,9 @@ if [[ -f "$WEB/doom.wasm" ]]; then
     # the COBOL behind the pixels: three programs from DOOM's COBOL, as built
     mkdir -p "$OUT/data/doom"
     for fn in FixedMul R_DrawColumn R_DrawSpan; do
-        awk -v fn="$fn" '$0 ~ "AS \"c_" fn "\"" {f=1} f {print} f && /^END PROGRAM/ {exit}' "$WEB/doom.cob" > "$OUT/data/doom/$fn.cob"
+        # (from the "*> C function:" comment above the program, to its END PROGRAM)
+        awk -v fn="$fn" '$0 ~ "AS \"c_" fn "\"" {f=1; print p2; print p1} f {print} f && /^END PROGRAM/ {exit} {p2 = p1; p1 = $0}' \
+            "$WEB/doom.cob" > "$OUT/data/doom/$fn.cob"
     done
     gzip -9 -c "$WEB/doom.wasm" > "$OUT/wasm/doom.wasm.gz"
     gzip -9 -c build/freedoom/freedoom1.wad > "$OUT/wasm/freedoom1.wad.gz"
