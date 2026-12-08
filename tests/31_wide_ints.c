@@ -10,6 +10,10 @@ struct S1 { signed f0 : 18; signed f1 : 3; unsigned f7 : 31; unsigned f8 : 14; }
 static struct S1 zero_s1;                    /* an i72 container, all zero... */
 char after[] = "checksum = ";                /* ...with nonzero bytes right after it */
 volatile struct S1 vs1 = { -5, 2, 2147483647, 16383 };
+typedef unsigned _BitInt(120) u120;
+__attribute__((noinline)) void show120(const char *n, u120 v) { printf("%s %08x%08x%08x%08x\n", n, (unsigned)(v >> 96), (unsigned)(v >> 64), (unsigned)(v >> 32), (unsigned)v); }
+__attribute__((noinline)) u120 make120(unsigned long long a, unsigned long long b) { return ((u120)a << 64) | b; }
+__attribute__((noinline)) u120 twice(u120 v, int k) { return (v << k) + v; }
 typedef unsigned _BitInt(72) u72; typedef signed _BitInt(72) s72;
 typedef unsigned _BitInt(100) u100;
 static unsigned long long s = 88172645463325252ull;
@@ -29,6 +33,10 @@ int main(void) {
     printf("zero %d %d %u %u | after %s| vs1 %d %d %u %u\n", zero_s1.f0, zero_s1.f1, zero_s1.f7, zero_s1.f8,
            after, vs1.f0, vs1.f1, vs1.f7, vs1.f8);
     vs1.f8 = 1234; vs1.f0 = -77;
+    volatile unsigned long long hi = 0x01e60a64ull << 24, lo = 0x123456789abcdefull;
+    u120 x = make120(hi, lo);
+    show120("x", x); show120("lshr89", x >> 89); show120("shl20", x << 20); show120("twice", twice(x, 3));
+    printf("f5 %u\n", (unsigned)(x >> 89) & 0xffffff);
     printf("vs1 %d %d %u %u\n", vs1.f0, vs1.f1, vs1.f7, vs1.f8);
     return 42;
 }

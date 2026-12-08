@@ -518,6 +518,9 @@ WORKING-STORAGE SECTION.
 01 OW-SB-TXT             PIC X(8).
 01 P2-TXT                PIC X(80).
 01 P2Q-TXT               PIC X(80).
+01 IW-TY                 PIC X(1024).
+01 IW                    PIC X.
+01 CALL-RTY              PIC X(1024).
 01 P2-ED                 PIC -(39)9.
 01 P2-K                  BINARY-LONG SIGNED.
 01 X3                    PIC X(64).
@@ -541,8 +544,8 @@ WORKING-STORAGE SECTION.
 *> -------------------------------------------------------------- types
 01 TY                    PIC X(1024).
 01 TW                    BINARY-LONG.
-01 HALF-TXT              PIC X(32).
-01 FULL-TXT              PIC X(32).
+01 HALF-TXT              PIC X(40).
+01 FULL-TXT              PIC X(40).
 01 TS-TY                 PIC X(1024).
 01 TS-SIZE               BINARY-DOUBLE SIGNED.
 01 TS-MULT               BINARY-DOUBLE SIGNED.
@@ -1178,15 +1181,24 @@ START-FUNCTION.
             MOVE SPLIT-VAL(SJ) TO OPND
         END-IF
         PERFORM RESOLVE-OPERAND
+        MOVE SPLIT-TY(SJ) TO IW-TY
+        PERFORM IS-WIDE-TY
         MOVE SJ TO NUM-VAL
         PERFORM ED-NUM
         MOVE SPACES TO E-LINE
-        STRING "    MOVE CC-ARG(" DELIMITED BY SIZE
-               NUM-TXT DELIMITED BY SPACE
-               ") TO " DELIMITED BY SIZE
-               OPX DELIMITED BY SPACE
-               "." DELIMITED BY SIZE
-               INTO E-LINE
+        IF IW = "Y"
+            MOVE "Y" TO FN-WIDE
+            STRING "    MOVE CC-WARG(" DELIMITED BY SIZE
+                   NUM-TXT DELIMITED BY SPACE ") TO " DELIMITED BY SIZE
+                   OPX DELIMITED BY SPACE "." DELIMITED BY SIZE INTO E-LINE
+        ELSE
+            STRING "    MOVE CC-ARG(" DELIMITED BY SIZE
+                   NUM-TXT DELIMITED BY SPACE
+                   ") TO " DELIMITED BY SIZE
+                   OPX DELIMITED BY SPACE
+                   "." DELIMITED BY SIZE
+                   INTO E-LINE
+        END-IF
         PERFORM EMIT
     END-PERFORM.
 
@@ -1444,6 +1456,16 @@ SHIFT-COPOWER.
     STRING "(2 ** (" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE " - "
            DELIMITED BY SIZE X2 DELIMITED BY SPACE "))" DELIMITED BY SIZE
            INTO P2Q-TXT.
+
+*> IW-TY -> IW = "Y" if it's an integer type wider than 64 bits (whose
+*> values travel in CC-WARG/CC-WRET). Pure text: clobbers nothing else.
+IS-WIDE-TY.
+    MOVE "N" TO IW
+    IF IW-TY(1:1) = "i" AND FUNCTION TEST-NUMVAL(IW-TY(2:)) = 0
+        IF FUNCTION NUMVAL(IW-TY(2:)) > 64
+            MOVE "Y" TO IW
+        END-IF
+    END-IF.
 
 *> --------------------------------------------------- integer binops
 *> A(1)=type A(2)=lhs A(3)=rhs.  Result -> TBIG -> wrapped into DX.
@@ -2543,6 +2565,7 @@ DO-GEP.
 
 *> ---------------------------------------------------------------- call
 DO-CALL.
+    MOVE A(1) TO CALL-RTY
     *> inline assembly: wasm, not COBOL. One idiom is honoured: reading
     *> the stack pointer, which IS CC-SP.
     PERFORM VARYING K FROM 1 BY 1 UNTIL K > AN
@@ -2789,12 +2812,20 @@ EMIT-ARG-MOVES.
             MOVE SPLIT-VAL(SJ) TO OPND
             PERFORM RESOLVE-OPERAND
         END-IF
+        MOVE SPLIT-TY(SJ) TO IW-TY
+        PERFORM IS-WIDE-TY
         MOVE SJ TO NUM-VAL
         PERFORM ED-NUM
         MOVE SPACES TO E-LINE
-        STRING "    MOVE " DELIMITED BY SIZE OPX DELIMITED BY SPACE
-               " TO CC-ARG(" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
-               ")." DELIMITED BY SIZE INTO E-LINE
+        IF IW = "Y"
+            STRING "    MOVE " DELIMITED BY SIZE OPX DELIMITED BY SPACE
+                   " TO CC-WARG(" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                   ")." DELIMITED BY SIZE INTO E-LINE
+        ELSE
+            STRING "    MOVE " DELIMITED BY SIZE OPX DELIMITED BY SPACE
+                   " TO CC-ARG(" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                   ")." DELIMITED BY SIZE INTO E-LINE
+        END-IF
         PERFORM EMIT
     END-PERFORM
     IF VA-MODE = "Y"
@@ -2944,9 +2975,17 @@ EMIT-BYVAL-RESTORE.
 
 EMIT-RET-MOVE.
     IF DST NOT = SPACES
+        MOVE CALL-RTY TO IW-TY
+        PERFORM IS-WIDE-TY
         MOVE SPACES TO E-LINE
-        STRING "    MOVE CC-RET TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
-               "." DELIMITED BY SIZE INTO E-LINE
+        IF IW = "Y"
+            MOVE "Y" TO FN-WIDE
+            STRING "    MOVE CC-WRET TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
+                   "." DELIMITED BY SIZE INTO E-LINE
+        ELSE
+            STRING "    MOVE CC-RET TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
+                   "." DELIMITED BY SIZE INTO E-LINE
+        END-IF
         PERFORM EMIT
     END-IF.
 
@@ -3627,9 +3666,16 @@ DO-RET.
         MOVE A(1) TO FCTX
         MOVE A(2) TO OPND
         PERFORM RESOLVE-OPERAND
+        MOVE A(1) TO IW-TY
+        PERFORM IS-WIDE-TY
         MOVE SPACES TO E-LINE
-        STRING "    MOVE " DELIMITED BY SIZE OPX DELIMITED BY SPACE
-               " TO CC-RET." DELIMITED BY SIZE INTO E-LINE
+        IF IW = "Y"
+            STRING "    MOVE " DELIMITED BY SIZE OPX DELIMITED BY SPACE
+                   " TO CC-WRET." DELIMITED BY SIZE INTO E-LINE
+        ELSE
+            STRING "    MOVE " DELIMITED BY SIZE OPX DELIMITED BY SPACE
+                   " TO CC-RET." DELIMITED BY SIZE INTO E-LINE
+        END-IF
         PERFORM EMIT
     END-IF
     MOVE "    MOVE FRAME-SP TO CC-SP." TO E-LINE

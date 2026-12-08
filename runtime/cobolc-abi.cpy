@@ -39,6 +39,11 @@
     05 CC-LJ-VAL             USAGE BINARY-DOUBLE SIGNED.
     05 CC-FRAMES             USAGE BINARY-DOUBLE SIGNED.
     05 CC-ARG                USAGE BINARY-DOUBLE SIGNED OCCURS 32.
+ *> integers wider than 64 bits (i65..i120: clang's bitfield containers,
+ *> _BitInt) don't fit the BINARY-DOUBLE registers, so they travel here.
+ 01 CC-WREGS EXTERNAL.
+    05 CC-WRET               PIC S9(38) USAGE COMP-3.
+    05 CC-WARG               PIC S9(38) USAGE COMP-3 OCCURS 32.
 *> --- scratch "registers" for punning bytes <-> integers ---------
  01 T8                       USAGE BINARY-CHAR SIGNED.
  01 T8B  REDEFINES T8        PIC X(1).
