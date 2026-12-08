@@ -41,10 +41,10 @@ benchmarks are only comparable on one machine, which is why milestone 12 records
 | 19 | Csmith differential fuzzing ✅ (see notes) | 11 | 1,000 consecutive seeds agree with native | regression tests per bug |
 | 20 | The Lua test suite ✅ | 13, 15, 16, 18 | a chosen subset of `lua-5.4.7-tests` passes | `wasi/05_lua_suite` |
 | 21 | COBOL ⇄ C interop ✅ | — | C calls a COBOL money routine; COBOL calls C's `qsort` | `27_interop` |
-| 22 | Capstone: DOOM | 14, 16, 18 | a Freedoom demo plays to the end in ASCII; exit 42 | `wasi/06_doom` |
+| 22 | Capstone: DOOM ✅ | 14, 16, 18 | a Freedoom demo plays to the end in ASCII; exit 42 | `wasi/06_doom` |
 | 23 | Ouroboros²: cobolc compiles cobolc | 14, 18, 19 | the translator, via cobc's C, via cobolc, translates `03_fib` identically | `selfhost/` |
 
-Milestones 11–21 are done. The rest add their pending tests when they start (CLAUDE.md, rule 4).
+Milestones 11–22 are done. The rest add their pending tests when they start (CLAUDE.md, rule 4).
 
 ---
 
@@ -334,6 +334,23 @@ hash compared against a native build of the same doomgeneric for the test.
 Needs about 8 MB+ of memory (14), files (16) and every bit of speed (18). DOOM is about 60k lines of C; expect
 a Lua-sized COBOL program, and a GCC build that tests the `-O0` plan again. Even at one frame per second, "DOOM runs
 on COBOL" is the README's new first line.
+
+**Done** (`tests/doom/01_doom`, `make freedoom test-doom`, nightly in CI). doomgeneric (vendored, GPLv2, without
+its platform files, 320x200) plus musl: **287,346 lines of COBOL**, translated and compiled in ~80 s, and **60 frames of
+Freedoom's demo1 in 24 s (2.5 fps)**. Frame 60's framebuffer hash equals a native gcc build of the same sources. The
+platform (`01_doom.c`) has no window, keyboard or clock: time advances when asked, so the run is deterministic.
+The WAD is read through `fopen` → `path_open` → `CBL_OPEN_FILE`.
+
+What it took:
+- **The global initializer walk, rewritten zero-copy.** DOOM's `finesine` (10,240 entries, a 115 KB IR line) and
+  `states` (98 KB) broke both the 64 KB line limit and the 1,024-element split. Initializers are now walked in place
+  inside one 256 KB line buffer with a small stack of frames (position, index, element type, address): any number of
+  elements, no copies. Lines are read without `READ ... INTO`, which would space-fill 256 KB per line.
+- `c2cob` takes several `.c` files (bitcode each, then `llvm-link`), and a test's `// c2cob:` line can name them
+  with a glob.
+- Platform stubs: `system()` (no shell in WASI) in the test's platform file.
+- Not needed, to my surprise: any change to the code generator. The fuzzing and Lua milestones had already found
+  what DOOM would have.
 
 ## 23. Ouroboros²: cobolc compiles cobolc
 

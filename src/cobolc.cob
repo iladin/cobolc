@@ -39,8 +39,8 @@ FILE-CONTROL.
 DATA DIVISION.
 FILE SECTION.
 FD IR-FILE
-    RECORD VARYING IN SIZE FROM 0 TO 65536 CHARACTERS DEPENDING ON IR-LEN.
-01 IR-REC                PIC X(65536).
+    RECORD VARYING IN SIZE FROM 0 TO 262144 CHARACTERS DEPENDING ON IR-LEN.
+01 IR-REC                PIC X(262144).
 FD COB-FILE.
 01 COB-REC               PIC X(256).
 
@@ -51,7 +51,8 @@ WORKING-STORAGE SECTION.
 01 WS-IN-STAT            PIC XX.
 01 WS-OUT-STAT           PIC XX.
 01 WS-EOF                PIC X VALUE "N".
-01 LN                    PIC X(65536).
+01 LN                    PIC X(262144).
+01 LN-HIGH               BINARY-LONG VALUE 262144.
 01 IR-LEN                BINARY-LONG.
 01 LN-LEN                BINARY-LONG.
 01 LINE-NO               BINARY-LONG VALUE 0.
@@ -67,7 +68,7 @@ WORKING-STORAGE SECTION.
    05 TOK-POS            BINARY-LONG OCCURS 64.
    05 TOK-LEN            BINARY-LONG OCCURS 64.
 01 TB-START              BINARY-LONG.
-01 TB                    PIC X(65536).
+01 TB                    PIC X(262144).
 01 TB-LEN                BINARY-LONG.
 01 CI                    BINARY-LONG.
 01 DEPTH                 BINARY-LONG.
@@ -399,7 +400,7 @@ WORKING-STORAGE SECTION.
 01 CX-B2                 PIC S9(38) COMP-3.
 01 CX-PLACE              PIC S9(38) COMP-3.
 01 CX-I                  BINARY-LONG.
-01 CX-TAIL               PIC X(65536).
+01 CX-TAIL               PIC X(262144).
 01 CX-PTR                BINARY-LONG.
 
 *> --------------------------------------------- constructors, linker
@@ -478,18 +479,34 @@ WORKING-STORAGE SECTION.
 01 LW-L                  BINARY-LONG.
 01 NG-I                  BINARY-LONG.
 01 NG-J                  BINARY-LONG.
-01 NG-TMP                PIC X(65536).
+01 NG-TMP                PIC X(262144).
 01 CL-SI                 BINARY-LONG.
 
 *> ------------------------------------- aggregate initializer work stack
 *> Nested constants ({ %struct.p { i32 1, i32 2 }, [2 x i8] c"hi" })
 *> are walked with an explicit stack, for the same no-recursion reason.
-01 WK-STACK.
-   05 WK-ENTRY OCCURS 256.
-      10 WK-TY           PIC X(1024).
-      10 WK-INIT         PIC X(65536).
-      10 WK-ADDR         BINARY-DOUBLE SIGNED.
-01 WK-N                  BINARY-LONG.
+*> the global initializer walk (INIT-GLOBAL): frames over G-INIT
+01 FR-STACK.
+   05 FR-ENTRY OCCURS 64.
+      10 FR-KIND         PIC X.
+      10 FR-TY           PIC X(1024).
+      10 FR-ETY          PIC X(1024).
+      10 FR-ESIZE        BINARY-DOUBLE SIGNED.
+      10 FR-SIDX         BINARY-LONG.
+      10 FR-ADDR         BINARY-DOUBLE SIGNED.
+      10 FR-POS          BINARY-LONG.
+      10 FR-END          BINARY-LONG.
+      10 FR-IDX          BINARY-LONG.
+01 FR-N                  BINARY-LONG.
+01 IV-TY                 PIC X(1024).
+01 IV-POS                BINARY-LONG.
+01 IV-LEN                BINARY-LONG.
+01 IV-ADDR               BINARY-DOUBLE SIGNED.
+01 IE-P                  BINARY-LONG.
+01 IE-START              BINARY-LONG.
+01 IE-SP                 BINARY-LONG.
+01 IE-DEPTH              BINARY-LONG.
+01 IE-Q                  PIC X.
 01 WK-TY1                PIC X(1024).
 01 WK-INIT1              PIC X(65536).
 01 WK-ADDR1              BINARY-DOUBLE SIGNED.
@@ -563,7 +580,9 @@ WORKING-STORAGE SECTION.
 
 *> ------------------------------------------------------------ globals
 01 G-TY                  PIC X(1024).
-01 G-INIT                PIC X(65536).
+01 G-INIT                PIC X(262144).
+01 GI-LEN                BINARY-LONG.
+01 CS-BUF                PIC X(262144).
 01 G-ADDR                BINARY-DOUBLE SIGNED.
 01 G-SKIP                PIC X.
 01 G-OFF                 BINARY-DOUBLE SIGNED.
@@ -612,11 +631,12 @@ MAIN-LINE.
     PERFORM WRITE-PROLOGUE
     PERFORM UNTIL WS-EOF = "Y"
         MOVE 0 TO IR-LEN
-        READ IR-FILE INTO LN
+        READ IR-FILE
             AT END
                 MOVE "Y" TO WS-EOF
             NOT AT END
                 ADD 1 TO LINE-NO
+                PERFORM RECORD-TO-LN
                 PERFORM PROCESS-LINE
         END-READ
     END-PERFORM
@@ -634,11 +654,12 @@ MAIN-LINE.
 SCAN-FUNCTIONS.
     PERFORM UNTIL WS-EOF = "Y"
         MOVE 0 TO IR-LEN
-        READ IR-FILE INTO LN
+        READ IR-FILE
             AT END
                 MOVE "Y" TO WS-EOF
             NOT AT END
                 ADD 1 TO LINE-NO
+                PERFORM RECORD-TO-LN
                 MOVE IR-LEN TO LN-LEN
                 PERFORM TRIM-LN
                 EVALUATE TRUE
@@ -706,10 +727,22 @@ FIND-FUNC.
         ADD 1 TO AL-HOPS
     END-PERFORM.
 
+*> IR-REC -> LN. "READ ... INTO LN" space-fills all 256 KB of LN for every
+*> line; instead copy the record and blank only what the last line used
+*> (splices only ever shorten a line, so that's the high-water mark).
+RECORD-TO-LN.
+    IF IR-LEN > 0
+        MOVE IR-REC(1:IR-LEN) TO LN(1:IR-LEN)
+    END-IF
+    IF LN-HIGH > IR-LEN
+        MOVE SPACES TO LN(IR-LEN + 1:LN-HIGH - IR-LEN)
+    END-IF
+    MOVE IR-LEN TO LN-HIGH.
+
 *> LN-LEN (an upper bound: the record length) -> without trailing spaces
 TRIM-LN.
-    IF LN-LEN >= 65536
-        MOVE "an IR line is 64 KB or longer (LN, IR-REC and the initializer buffers are 64 KB)"
+    IF LN-LEN >= 262144
+        MOVE "an IR line is 256 KB or longer (LN and IR-REC are 256 KB)"
             TO FATAL-MSG
         PERFORM FATAL
     END-IF
@@ -3821,13 +3854,11 @@ PARSE-GLOBAL.
     IF G-EXT = "Y"
         *> we are the linker now: give it zeroed storage
         MOVE "zeroinitializer" TO G-INIT
+        MOVE 15 TO GI-LEN
     ELSE
         *> straight from the line: an initializer can be longer than a token
-        IF TOK-LEN(K2 + 2) > 65536
-            MOVE "global initializer longer than 64 KB" TO FATAL-MSG
-            PERFORM FATAL
-        END-IF
         MOVE LN(TOK-POS(K2 + 2):TOK-LEN(K2 + 2)) TO G-INIT
+        MOVE TOK-LEN(K2 + 2) TO GI-LEN
     END-IF
     MOVE 8 TO ALIGN-N
     PERFORM VARYING K FROM K2 BY 1 UNTIL K >= TOK-N
@@ -3998,117 +4029,179 @@ INIT-GLOBAL.
     PERFORM FIND-GLOBAL
     MOVE LK-VAL TO G-ADDR
     MOVE "I" TO EMIT-TO
-    MOVE 1 TO WK-N
-    MOVE G-TY TO WK-TY(1)
-    MOVE G-INIT TO WK-INIT(1)
-    MOVE G-ADDR TO WK-ADDR(1)
-    PERFORM UNTIL WK-N = 0
-        MOVE WK-TY(WK-N) TO WK-TY1
-        MOVE WK-INIT(WK-N) TO WK-INIT1
-        MOVE WK-ADDR(WK-N) TO WK-ADDR1
-        SUBTRACT 1 FROM WK-N
-        PERFORM INIT-ONE
+    *> Zero-copy: every nested constant is a piece of G-INIT, so the walk
+    *> keeps positions, not copies. A frame per aggregate being walked (an
+    *> array or struct, with a scan position); scalars are stored as
+    *> they're met. Arrays of any length; nesting up to 64 deep.
+    MOVE 0 TO FR-N
+    MOVE G-TY TO IV-TY
+    MOVE 1 TO IV-POS
+    MOVE GI-LEN TO IV-LEN
+    MOVE G-ADDR TO IV-ADDR
+    PERFORM INIT-VALUE
+    PERFORM UNTIL FR-N = 0
+        PERFORM INIT-NEXT-ELEMENT
     END-PERFORM
     MOVE "B" TO EMIT-TO.
 
-*> Initialize one (type, constant, address) popped off the work stack.
-INIT-ONE.
+*> one constant: IV-TY at IV-ADDR, text G-INIT(IV-POS:IV-LEN). Stores a
+*> scalar or a string now; opens a frame for an aggregate.
+INIT-VALUE.
+    PERFORM UNTIL IV-LEN = 0 OR G-INIT(IV-POS:1) NOT = SPACE
+        ADD 1 TO IV-POS
+        SUBTRACT 1 FROM IV-LEN
+    END-PERFORM
+    PERFORM UNTIL IV-LEN = 0 OR G-INIT(IV-POS + IV-LEN - 1:1) NOT = SPACE
+        SUBTRACT 1 FROM IV-LEN
+    END-PERFORM
+    IF IV-LEN = 0
+        MOVE "empty constant in a global initializer" TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
     EVALUATE TRUE
-        WHEN WK-INIT1 = "zeroinitializer" OR WK-INIT1 = "undef"
-          OR WK-INIT1 = "poison"
+        WHEN G-INIT(IV-POS:IV-LEN) = "zeroinitializer"
+          OR G-INIT(IV-POS:IV-LEN) = "undef"
+          OR G-INIT(IV-POS:IV-LEN) = "poison"
             *> CC-MEM starts as LOW-VALUES: nothing to do
             CONTINUE
-        WHEN WK-INIT1(1:2) = 'c"'
-            MOVE WK-INIT1 TO G-INIT
-            MOVE WK-ADDR1 TO G-OFF
+        WHEN G-INIT(IV-POS:2) = 'c"'
+            MOVE SPACES TO CS-BUF
+            MOVE G-INIT(IV-POS:IV-LEN) TO CS-BUF(1:IV-LEN)
+            MOVE IV-ADDR TO G-OFF
             PERFORM INIT-CSTRING
-        WHEN WK-TY1(1:1) = "["
-            PERFORM INIT-ARRAY-VALUE
-        WHEN WK-TY1(1:1) = "%" OR WK-TY1(1:1) = "{" OR WK-TY1(1:2) = "<{"
-            PERFORM INIT-STRUCT-VALUE
+        WHEN IV-TY(1:1) = "["
+            PERFORM OPEN-ARRAY-FRAME
+        WHEN IV-TY(1:1) = "%" OR IV-TY(1:1) = "{" OR IV-TY(1:2) = "<{"
+            PERFORM OPEN-STRUCT-FRAME
         WHEN OTHER
-            MOVE WK-TY1 TO TS-TY
+            IF IV-LEN > 8192
+                MOVE "a scalar constant longer than 8 KB" TO FATAL-MSG
+                PERFORM FATAL
+            END-IF
+            MOVE IV-TY TO TS-TY
             PERFORM TYPE-SIZE
-            MOVE WK-ADDR1 TO G-OFF
-            MOVE WK-TY1 TO FCTX
-            MOVE WK-INIT1 TO OPND
+            MOVE IV-ADDR TO G-OFF
+            MOVE IV-TY TO FCTX
+            MOVE SPACES TO OPND
+            MOVE G-INIT(IV-POS:IV-LEN) TO OPND
             PERFORM INIT-SCALAR
     END-EVALUATE.
 
-*> [T a, T b, ...]. Scalars are stored now, aggregates pushed. All sizes
-*> are computed BEFORE SPLIT-ARGS, because sizing an anonymous struct
-*> registers it, and registering one runs SPLIT-ARGS.
-INIT-ARRAY-VALUE.
-    MOVE WK-TY1 TO TS-TY
+*> "[T a, T b, ...]": sizes are computed before anything else (sizing an
+*> anonymous struct registers it, which runs SPLIT-ARGS).
+OPEN-ARRAY-FRAME.
+    PERFORM PUSH-FRAME
+    MOVE "A" TO FR-KIND(FR-N)
+    MOVE IV-TY TO TS-TY
     PERFORM ARRAY-ELEM
-    MOVE TS-ELEM TO WK-ETY
-    MOVE WK-ETY TO TS-TY
+    MOVE TS-ELEM TO FR-ETY(FR-N)
+    MOVE TS-ELEM TO TS-TY
     PERFORM TYPE-SIZE
-    MOVE TS-SIZE TO WK-ESIZE
-    PERFORM STRIP-AGGREGATE
-    PERFORM SPLIT-ARGS
-    PERFORM VARYING SJ FROM 1 BY 1 UNTIL SJ > SPLIT-N
-        PERFORM PIECE-REST
-        COMPUTE WK-FADDR = WK-ADDR1 + (SJ - 1) * WK-ESIZE
-        MOVE WK-ETY TO TY
-        PERFORM INIT-FIELD
-    END-PERFORM.
-
-*> { T a, T b } / <{ ... }> against the struct's computed layout.
-INIT-STRUCT-VALUE.
-    MOVE WK-TY1 TO TS-TY
-    PERFORM TYPE-SIZE
-    MOVE WK-TY1 TO FS-NAME
-    PERFORM FIND-STRUCT
-    MOVE FS-IDX TO WK-SIDX
-    PERFORM STRIP-AGGREGATE
-    PERFORM SPLIT-ARGS
-    IF SPLIT-N NOT = ST-NF(WK-SIDX)
-        MOVE SPLIT-N TO SI-ED1
-        MOVE ST-NF(WK-SIDX) TO SI-ED2
-        MOVE SPACES TO FATAL-MSG
-        STRING "struct initializer has" DELIMITED BY SIZE SI-ED1 DELIMITED BY SIZE
-               " values but its type has" DELIMITED BY SIZE SI-ED2 DELIMITED BY SIZE
-               " fields: " DELIMITED BY SIZE WK-TY1 DELIMITED BY "  "
-               INTO FATAL-MSG
+    MOVE TS-SIZE TO FR-ESIZE(FR-N)
+    IF G-INIT(IV-POS:1) NOT = "["
+        MOVE "array initializer that is not [ ... ]" TO FATAL-MSG
         PERFORM FATAL
     END-IF
-    PERFORM VARYING SJ FROM 1 BY 1 UNTIL SJ > SPLIT-N
-        PERFORM PIECE-REST
-        COMPUTE WK-FADDR = WK-ADDR1 + ST-FOFF(WK-SIDX, SJ)
-        MOVE ST-FTY(WK-SIDX, SJ) TO TY
-        PERFORM INIT-FIELD
-    END-PERFORM.
+    COMPUTE FR-POS(FR-N) = IV-POS + 1
+    COMPUTE FR-END(FR-N) = IV-POS + IV-LEN - 1.
 
-*> TY = element/field type, WK-VAL = its constant, WK-FADDR = address.
-INIT-FIELD.
-    IF TY(1:1) = "[" OR TY(1:1) = "%" OR TY(1:1) = "{" OR TY(1:1) = "<"
-        IF WK-N >= 256
-            MOVE "global initializer nested too deeply/widely" TO FATAL-MSG
+*> "{ T a, T b }" or "<{ ... }>", against the struct's computed layout
+OPEN-STRUCT-FRAME.
+    MOVE IV-TY TO TS-TY
+    PERFORM TYPE-SIZE
+    MOVE IV-TY TO FS-NAME
+    PERFORM FIND-STRUCT
+    PERFORM PUSH-FRAME
+    MOVE "S" TO FR-KIND(FR-N)
+    MOVE FS-IDX TO FR-SIDX(FR-N)
+    IF G-INIT(IV-POS:2) = "<{"
+        COMPUTE FR-POS(FR-N) = IV-POS + 2
+        COMPUTE FR-END(FR-N) = IV-POS + IV-LEN - 2
+    ELSE
+        COMPUTE FR-POS(FR-N) = IV-POS + 1
+        COMPUTE FR-END(FR-N) = IV-POS + IV-LEN - 1
+    END-IF.
+
+PUSH-FRAME.
+    IF FR-N >= 64
+        MOVE "global initializer nested more than 64 deep" TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    ADD 1 TO FR-N
+    MOVE IV-TY TO FR-TY(FR-N)
+    MOVE IV-ADDR TO FR-ADDR(FR-N)
+    MOVE 0 TO FR-IDX(FR-N).
+
+*> the next "T value" of the top frame, or close the frame. The parent's
+*> position moves past the element *before* the element is handled, since
+*> handling it may open a frame on top.
+INIT-NEXT-ELEMENT.
+    MOVE FR-POS(FR-N) TO IE-P
+    PERFORM UNTIL IE-P >= FR-END(FR-N) OR G-INIT(IE-P:1) NOT = SPACE
+        ADD 1 TO IE-P
+    END-PERFORM
+    IF IE-P >= FR-END(FR-N)
+        IF FR-KIND(FR-N) = "S" AND FR-IDX(FR-N) NOT = ST-NF(FR-SIDX(FR-N))
+            MOVE FR-IDX(FR-N) TO SI-ED1
+            MOVE ST-NF(FR-SIDX(FR-N)) TO SI-ED2
+            MOVE SPACES TO FATAL-MSG
+            STRING "struct initializer has" DELIMITED BY SIZE SI-ED1 DELIMITED BY SIZE
+                   " values but its type has" DELIMITED BY SIZE SI-ED2 DELIMITED BY SIZE
+                   " fields: " DELIMITED BY SIZE FR-TY(FR-N) DELIMITED BY "  "
+                   INTO FATAL-MSG
             PERFORM FATAL
         END-IF
-        ADD 1 TO WK-N
-        MOVE TY TO WK-TY(WK-N)
-        MOVE WK-VAL TO WK-INIT(WK-N)
-        MOVE WK-FADDR TO WK-ADDR(WK-N)
-    ELSE
-        EVALUATE TY
-            WHEN "i1" WHEN "i8"  MOVE 1 TO TS-SIZE
-            WHEN "i16"           MOVE 2 TO TS-SIZE
-            WHEN "i32" WHEN "ptr" WHEN "float" MOVE 4 TO TS-SIZE
-            WHEN "i64" WHEN "double" MOVE 8 TO TS-SIZE
-            WHEN OTHER
-                MOVE SPACES TO FATAL-MSG
-                STRING "unsupported initializer element type: "
-                       DELIMITED BY SIZE TY DELIMITED BY SPACE
-                       INTO FATAL-MSG
-                PERFORM FATAL
+        SUBTRACT 1 FROM FR-N
+        EXIT PARAGRAPH
+    END-IF
+    *> the element runs to the next top-level comma (strings are opaque)
+    MOVE IE-P TO IE-START
+    MOVE 0 TO IE-DEPTH
+    MOVE "N" TO IE-Q
+    MOVE 0 TO IE-SP
+    PERFORM UNTIL IE-P >= FR-END(FR-N)
+        EVALUATE TRUE
+            WHEN IE-Q = "Y"
+                IF G-INIT(IE-P:1) = '"'
+                    MOVE "N" TO IE-Q
+                END-IF
+            WHEN G-INIT(IE-P:1) = '"'
+                MOVE "Y" TO IE-Q
+            WHEN G-INIT(IE-P:1) = "(" OR G-INIT(IE-P:1) = "["
+              OR G-INIT(IE-P:1) = "{" OR G-INIT(IE-P:1) = "<"
+                ADD 1 TO IE-DEPTH
+            WHEN G-INIT(IE-P:1) = ")" OR G-INIT(IE-P:1) = "]"
+              OR G-INIT(IE-P:1) = "}" OR G-INIT(IE-P:1) = ">"
+                SUBTRACT 1 FROM IE-DEPTH
+            WHEN G-INIT(IE-P:1) = "," AND IE-DEPTH = 0
+                EXIT PERFORM
+            WHEN G-INIT(IE-P:1) = SPACE AND IE-DEPTH = 0 AND IE-SP = 0
+                *> the first top-level space ends the element's type
+                MOVE IE-P TO IE-SP
         END-EVALUATE
-        MOVE WK-FADDR TO G-OFF
-        MOVE TY TO FCTX
-        MOVE WK-VAL TO OPND
-        PERFORM INIT-SCALAR
-    END-IF.
+        ADD 1 TO IE-P
+    END-PERFORM
+    COMPUTE FR-POS(FR-N) = IE-P + 1
+    IF IE-SP = 0
+        MOVE "global initializer element without a type" TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    ADD 1 TO FR-IDX(FR-N)
+    IF FR-KIND(FR-N) = "A"
+        MOVE FR-ETY(FR-N) TO IV-TY
+        COMPUTE IV-ADDR = FR-ADDR(FR-N) + (FR-IDX(FR-N) - 1) * FR-ESIZE(FR-N)
+    ELSE
+        IF FR-IDX(FR-N) > ST-NF(FR-SIDX(FR-N))
+            MOVE "struct initializer has more values than its type has fields"
+                TO FATAL-MSG
+            PERFORM FATAL
+        END-IF
+        MOVE ST-FTY(FR-SIDX(FR-N), FR-IDX(FR-N)) TO IV-TY
+        COMPUTE IV-ADDR = FR-ADDR(FR-N) + ST-FOFF(FR-SIDX(FR-N), FR-IDX(FR-N))
+    END-IF
+    COMPUTE IV-POS = IE-SP + 1
+    COMPUTE IV-LEN = IE-P - IE-SP - 1
+    PERFORM INIT-VALUE.
 
 *> WK-INIT1 "[...]" / "{...}" / "<{...}>" -> PARGS, PARGS-LEN
 STRIP-AGGREGATE.
@@ -4173,26 +4266,26 @@ INIT-SCALAR.
 *> c"Hello\0A\00" -> MOVE X"48656C6C6F0A00" TO CC-MEM(addr:n), in chunks
 INIT-CSTRING.
     *> caller sets G-OFF
-    COMPUTE L = FUNCTION LENGTH(FUNCTION TRIM(G-INIT TRAILING))
+    COMPUTE L = FUNCTION LENGTH(FUNCTION TRIM(CS-BUF TRAILING))
     MOVE SPACES TO HEXBUF
     MOVE 0 TO HEX-LEN HEX-BYTES
     MOVE 3 TO K
     PERFORM UNTIL K >= L
-        IF G-INIT(K:1) = "\" AND G-INIT(K + 1:1) = "\"
+        IF CS-BUF(K:1) = "\" AND CS-BUF(K + 1:1) = "\"
             *> LLVM spells a backslash "\\", everything else as \XX
             ADD 1 TO HEX-LEN
             MOVE "5" TO HEXBUF(HEX-LEN:1)
             ADD 1 TO HEX-LEN
             MOVE "C" TO HEXBUF(HEX-LEN:1)
             ADD 2 TO K
-        ELSE IF G-INIT(K:1) = "\"
+        ELSE IF CS-BUF(K:1) = "\"
             ADD 1 TO HEX-LEN
-            MOVE G-INIT(K + 1:1) TO HEXBUF(HEX-LEN:1)
+            MOVE CS-BUF(K + 1:1) TO HEXBUF(HEX-LEN:1)
             ADD 1 TO HEX-LEN
-            MOVE G-INIT(K + 2:1) TO HEXBUF(HEX-LEN:1)
+            MOVE CS-BUF(K + 2:1) TO HEXBUF(HEX-LEN:1)
             ADD 3 TO K
         ELSE
-            COMPUTE BYTE-VAL = FUNCTION ORD(G-INIT(K:1)) - 1
+            COMPUTE BYTE-VAL = FUNCTION ORD(CS-BUF(K:1)) - 1
             DIVIDE BYTE-VAL BY 16 GIVING HI-N REMAINDER LO-N
             ADD 1 TO HEX-LEN
             MOVE HEXDIG(HI-N + 1:1) TO HEXBUF(HEX-LEN:1)

@@ -63,3 +63,14 @@ bench: all
 
 bench-lua: all build/wasi/libc.bc
 	@bench/run.sh --lua
+
+# Freedoom (BSD game data) for tests/doom, downloaded and checksummed. Once.
+freedoom: build/freedoom/freedoom1.wad
+
+build/freedoom/freedoom1.wad:
+	tools/get-freedoom.sh
+
+# DOOM on COBOL: ~80 s to build, ~25 s to play 60 frames of the demo.
+test-doom: all build/wasi/libc.bc build/freedoom/freedoom1.wad
+	@tests/run.sh tests/doom
+

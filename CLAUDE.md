@@ -39,6 +39,7 @@ bin/c2cob -k foo.c -o foo    # compile one file, keep foo.ll + foo.cob for inspe
 bin/c2cob foo.c bar.cob -o foo   # link hand-written COBOL in (C <-> COBOL interop, DESIGN.md §10)
 make ouroboros T=tests/03_fib.c   # show the C that cobc generates from our COBOL
 make bench      # timings vs native (bench/*.c); make bench-lua adds Lua. History: docs/BENCH.md
+make freedoom test-doom   # DOOM on COBOL: 60 frames of Freedoom's demo, framebuffer hash vs native
 ```
 
 Toolchain: GnuCOBOL **3.x** (`cobc`), clang + `opt` (LLVM 18 tested). Ubuntu: `apt install gnucobol3 clang llvm`.
@@ -56,8 +57,9 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
 | `runtime/wasi.cob` | WASI preview1 syscalls in COBOL, under the real libc (`--wasi`). Files and stdio are `W-FS` (one program, an `ENTRY` per call, the fd table in its working storage). |
 | `tools/build-wasi-libc.sh` | Builds wasi-libc (pinned) as LLVM bitcode → `build/wasi/`. |
 | `runtime/libcobolc.cob` | Stand-in libc in COBOL (non-`--wasi` builds): `printf`, `puts`, `putchar`, `malloc`, `mem*`, `str*`, `exit`. |
-| `bin/c2cob` | Driver script for the whole pipeline. |
-| `tests/`, `tests/pending/` | Passing tests, and future milestones. |
+| `bin/c2cob` | Driver script for the whole pipeline. Takes several `.c` files, and `.cob` files to link in. |
+| `third_party/` | Lua 5.4.7, doomgeneric (DOOM). `tools/get-freedoom.sh` fetches the game data. |
+| `tests/`, `tests/pending/` | Passing tests, and future milestones. `tests/wasi` (real libc, nightly), `tests/doom`. |
 | `docs/DESIGN.md` | How C semantics are mapped onto COBOL. Read it before changing lowering. |
 | `docs/ROADMAP.md` | Phase 2 milestones (11–23), in dependency order, with a plan and a measurable "done when" for each. |
 | `docs/BENCH.md` | Benchmark history, and how to profile (callgrind, not gprof). |
@@ -146,6 +148,9 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
 - **GnuCOBOL's default `COB_CFLAGS` (`-ggdb3 -finline-functions`, LTO) make GCC OOM on big programs.** `c2cob`
   exports `-O0 -pipe`. Lua's 30k-line `luaV_execute` compiles in ~2 min that way.
 - LLVM spells a backslash in `c"..."` as `\\`, every other escape as `\XX`.
+- **Global initializers are walked in place** (`INIT-GLOBAL`: frames of positions into `G-INIT`), never copied per
+  level: DOOM's tables are 10,000+ elements on 100+ KB lines. Lines are up to 256 KB; `RECORD-TO-LN` avoids
+  `READ INTO`, which would space-fill 256 KB per line.
 - **Never scan a big buffer per line.** `TRIM-LN` once walked 16 KB backwards for every IR line, and 2-KB `MOVE`s per
   operand add up too. Lines come from `RECORD VARYING ... DEPENDING ON IR-LEN`. Hot buffers stay 8 KB, and
   only initializer buffers are 32 KB (taken from `LN` via `TOK-POS`/`TOK-LEN`).

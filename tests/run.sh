@@ -16,7 +16,8 @@ for src in "$DIR"/[0-9]*.c; do
     flags=("${FLAGS[@]}")
     # a first line of "// c2cob: FLAGS" adds flags (--wasi: the real libc; --mem=32M)
     first="$(head -1 "$src")"
-    [[ "$first" == "// c2cob: "* ]] && read -r -a extra <<< "${first#// c2cob: }" && flags+=("${extra[@]}")
+    # (unquoted on purpose: globs like third_party/doomgeneric/*.c expand, from the repo root)
+    if [[ "$first" == "// c2cob: "* ]]; then for w in ${first#// c2cob: }; do flags+=("$w"); done; fi
     extra=(); [[ -f "$DIR/$name.cob" ]] && extra=("$DIR/$name.cob")   # hand-written COBOL to link in
     if ! bin/c2cob "${flags[@]}" "$src" "${extra[@]}" -o "$work/$name" 2> "$work/$name.err"; then
         printf '  %-16s COMPILE FAILED\n' "$name"; sed 's/^/      /' "$work/$name.err" | head -5

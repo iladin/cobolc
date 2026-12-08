@@ -3,7 +3,7 @@
 #
 #   C --clang--> LLVM IR --opt--> LLVM IR --cobolc--> COBOL --cobc--> C --cc--> a.out
 #
-# usage: c2cob [-k] [--wasi] [--mem=SIZE] file.c [extra.cob ...] [-o output]
+# usage: c2cob [-k] [--wasi] [--mem=SIZE] file.c [more.c ...] [extra.cob ...] [-o output]
 #   extra.cob   hand-written COBOL to link in (C <-> COBOL interop)
 #   -k       keep intermediates (file.ll, file.cob) next to the output
 #   --mem=SIZE  size of C's memory (CC-MEM): bytes, or with K/M suffix.
@@ -46,10 +46,12 @@ OUT="${SRC%.c}"
 # with PROGRAM-ID ... AS "c_foo" is the C function foo(); it uses the ABI in
 # runtime/cobolc-abi.cpy (COPY "cobolc-abi.cpy"). See docs/DESIGN.md §10.
 EXTRA_COB=()
+EXTRA_C=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
         -o) OUT="$2"; shift 2 ;;
         *.cob|*.cbl) EXTRA_COB+=("$(realpath "$1")"); shift ;;
+        *.c) EXTRA_C+=("$(realpath "$1")"); shift ;;   # more C: compiled and linked as one program
         *) echo "c2cob: unexpected argument $1" >&2; exit 2 ;;
     esac
 done
@@ -91,18 +93,35 @@ if [[ $WASI == 1 ]]; then
     # implements setjmp/longjmp itself, so tell the header it may proceed.
     # -fmath-errno keeps sin/pow/exp as calls into musl's libm (compiled to
     # COBOL like the rest) instead of LLVM intrinsics.
-    "$CLANG" --target=wasm32-wasip1 -isystem "$WASI_DIR/include" "${CFLAGS[@]}" \
-        -D__wasm_exception_handling__ -fmath-errno \
-        -c -emit-llvm "$SRC" -o "$WORK/$base.bc"
+    BCS=()
+    n=0
+    for c in "$SRC" "${EXTRA_C[@]}"; do
+        n=$((n + 1))
+        "$CLANG" --target=wasm32-wasip1 -isystem "$WASI_DIR/include" "${CFLAGS[@]}" \
+            -D__wasm_exception_handling__ -fmath-errno \
+            -c -emit-llvm "$c" -o "$WORK/c$n.bc"
+        BCS+=("$WORK/c$n.bc")
+    done
     # 2. link the whole libc, then keep only what main() can reach
-    "$LLVM_LINK" "$WORK/$base.bc" "$WASI_DIR/libc.bc" -o "$WORK/$base.linked.bc"
+    "$LLVM_LINK" "${BCS[@]}" "$WASI_DIR/libc.bc" -o "$WORK/$base.linked.bc"
     "$OPT" -passes='internalize,globaldce' -internalize-public-api-list=main,__main_argc_argv,exit \
         "$WORK/$base.linked.bc" -o "$WORK/$base.raw.bc"
     "$OPT" -passes=reg2mem -S "$WORK/$base.raw.bc" -o "$WORK/$base.ll"
     RUNTIME=("$RT/core.o" "$RT/softfloat.o" "$RT/wasi.o")
 else
-    # 1. C -> LLVM IR
-    "$CLANG" --target=wasm32 "${CFLAGS[@]}" -S -emit-llvm "$SRC" -o "$WORK/$base.raw.ll"
+    # 1. C -> LLVM IR (several files: bitcode each, then one linked module)
+    if [[ ${#EXTRA_C[@]} == 0 ]]; then
+        "$CLANG" --target=wasm32 "${CFLAGS[@]}" -S -emit-llvm "$SRC" -o "$WORK/$base.raw.ll"
+    else
+        BCS=()
+        n=0
+        for c in "$SRC" "${EXTRA_C[@]}"; do
+            n=$((n + 1))
+            "$CLANG" --target=wasm32 "${CFLAGS[@]}" -c -emit-llvm "$c" -o "$WORK/c$n.bc"
+            BCS+=("$WORK/c$n.bc")
+        done
+        "$LLVM_LINK" -S "${BCS[@]}" -o "$WORK/$base.raw.ll"
+    fi
     # 2. demote phi nodes to memory so every block ends in a plain GO TO
     "$OPT" -passes=reg2mem -S "$WORK/$base.raw.ll" -o "$WORK/$base.ll"
     RUNTIME=("$RT/core.o" "$RT/softfloat.o" "$RT/libcobolc.o")

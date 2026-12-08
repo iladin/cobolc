@@ -63,3 +63,5 @@ jobs:
           key: wasi-libc-${{ runner.os }}-llvm18-${{ hashFiles('tools/build-wasi-libc.sh') }}
       - run: make wasi-libc
       - run: make test-wasi
+      - name: DOOM on COBOL (60 frames of Freedoom's demo, framebuffer identical to native)
+        run: make test-doom
