@@ -81,11 +81,14 @@ END PROGRAM RT-MEMSET.
 *> ---------------------------------------------------------------------
 IDENTIFICATION DIVISION.
 PROGRAM-ID. RT-BITCOUNT AS "cobolc_bitcount".
+*> L-OP: "L" ctlz, "T" cttz, "P" ctpop, "R" bitreverse (of the low L-W bits)
 DATA DIVISION.
 WORKING-STORAGE SECTION.
 01 U        PIC S9(38) COMP-3.
 01 FULL     PIC S9(38) COMP-3.
 01 N        BINARY-LONG.
+01 REV      PIC S9(38) COMP-3.
+01 LOWBIT   PIC S9(38) COMP-3.
 LINKAGE SECTION.
 01 L-OP     PIC X.
 01 L-A      USAGE BINARY-DOUBLE SIGNED.
@@ -116,6 +119,18 @@ PROCEDURE DIVISION USING L-OP L-A L-W L-R.
                 END-PERFORM
                 MOVE N TO L-R
             END-IF
+        WHEN "R"
+            *> llvm.bitreverse: the low W bits back to front, then
+            *> canonical signed for W bits (an i1 stays 0 or 1)
+            MOVE 0 TO REV
+            PERFORM L-W TIMES
+                DIVIDE U BY 2 GIVING U REMAINDER LOWBIT
+                COMPUTE REV = REV * 2 + LOWBIT
+            END-PERFORM
+            IF L-W > 1 AND REV * 2 >= FULL
+                SUBTRACT FULL FROM REV
+            END-IF
+            MOVE REV TO L-R
         WHEN OTHER
             PERFORM UNTIL U = 0
                 IF FUNCTION MOD(U, 2) = 1

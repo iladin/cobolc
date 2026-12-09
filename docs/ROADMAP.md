@@ -441,8 +441,8 @@ Getting there fixed eight real bugs, most of them silent:
 
 ## Known paper cuts (small, good first tasks)
 
-- Vectors (`<4 x i32>`, `__attribute__((vector_size))`) → FATAL. `c2cob` turns clang's vectorizers off, so only
-  explicit vector code meets this.
+- Vectors (`<4 x i32>`, `__attribute__((vector_size))`) → FATAL: ROADMAP 27. `c2cob` turns clang's vectorizers
+  off, so only explicit vector code meets this.
 - Aggregate *constants* used as values (`insertvalue {i32, i32} { i32 1, i32 2 }, ...`) → FATAL; `undef`,
   `poison` and `zeroinitializer` work. So do integers of 65-120 bits inside an aggregate, except to or from memory.
 - `long double`: `fmal` (a fused multiply-add must not round twice) → FATAL, and the stand-in libc has no `sinl`,
@@ -452,5 +452,50 @@ Getting there fixed eight real bugs, most of them silent:
 
 ## Out of scope, forever (probably)
 
-Threads (one COBOL run unit, one thread), inline assembly beyond the `__stack_pointer` idiom, and
+Threads (one COBOL run unit, one thread), inline assembly beyond the `__stack_pointer` idiom and empty `asm("")`, and
 signals. `setjmp`/`longjmp` was on this list once, too.
+
+# Phase 3 (from December 2026)
+
+Phase 2 ended with every milestone done and Csmith seeds 1-10000 clean. Phase 3 widens what C gets tested, then runs
+something big, then makes it fast. Same rules: a pending test before each milestone, and "done" is measured.
+
+## 24. gcc's C torture suite
+
+gcc's `gcc.c-torture/execute`: 1,656 small self-checking programs (they `abort()` when wrong), many of them a past
+compiler bug each. `tools/get-torture.sh` fetches them (gcc 14.2.0, GPL, so never committed); `tools/torture.sh`
+builds each natively with gcc and clang (`-m32`) and through cobolc (the stand-in libc, or `--wasi` when a test needs
+more), and only tests both native compilers pass count. Csmith never writes varargs, `asm`, complex numbers or library
+calls; these do.
+
+**Done** (December 2026): **1,536 of the 1,576 that both native compilers pass, 97.5%** (80 more fail natively:
+nested functions and other GNU C clang lacks, and undefined behaviour gcc and clang read differently). The first run
+found a silent miscompile and five missing pieces [`51_torture_shapes`, `52_torture_shapes2`, `wasi/10_math_intrinsics`]:
+- a small struct through `...`, which clang coerces to an `i16`, took 2 bytes of the varargs buffer where wasm32's
+  `va_arg` steps 4: every later argument came from the wrong place (931004-4, 931004-8);
+- `asm("")`, gcc's optimization barrier, in 64 tests: no instructions, so it is translated exactly (DESIGN.md §6i);
+- complex `*` and `/` (`__mulsc3`, `__divdc3`...) and float/double to and from `__int128`, from compiler-rt;
+- `llvm.bitreverse`; calls with up to 64 arguments (was 32); `llvm.sin` and the other libm intrinsics (`--wasi`).
+
+The 40 left: vectors, 26 (ROADMAP 27); `__builtin_return_address` and `frame_address`, 5 (COBOL has no return address
+to give; they stay FATAL, and `return-addr` prints addresses, which never match); WASI has no `mmap` or `tmpnam`, 5;
+and clang refuses 4 for wasm32 (`__builtin_longjmp`, an x87 `asm` constraint, a label's address).
+
+## 25. SQLite on COBOL
+
+The amalgamation (one 250,000-line C file) under `--wasi`, running SQL from a script and checked against the native
+build's output. The headline after DOOM and Lua, and the hardest test yet of the translator's buffers and the libc.
+**Done when** a script of CREATE/INSERT/SELECT/JOIN/aggregate queries gives the native output byte for byte, in CI.
+
+## 26. Phi values in slots, not memory
+
+`reg2mem` turns every phi into a store and a load, and memory is the expensive part (Lua's computed-goto build is 20%
+slower than its `switch` because of it). Translate phis directly: each predecessor's branch moves the incoming values
+into the phi's slot before its `GO TO`. **Done when** `make bench` improves on Lua and DOOM, and every test, the
+torture suite and Csmith 1-1000 still agree.
+
+## 27. Vectors
+
+`<N x T>` values as N leaves (the aggregate machinery of §6g), `extractelement`, `insertelement`, `shufflevector`,
+element-wise arithmetic and compares, vector constants. **Done when** the 26 vector tests of the torture suite pass;
+then `c2cob` can stop turning off clang's vectorizers if it doesn't cost speed.

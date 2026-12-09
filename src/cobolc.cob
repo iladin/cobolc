@@ -327,6 +327,20 @@ WORKING-STORAGE SECTION.
 01 VA-OFF                BINARY-DOUBLE SIGNED.
 01 VA-TOTAL              BINARY-DOUBLE SIGNED.
 01 VA-SIZE               BINARY-DOUBLE SIGNED.
+01 VA-STEP               BINARY-DOUBLE SIGNED.
+*> empty inline asm (DO-EMPTY-ASM)
+01 AS-OK                 PIC X.
+01 AS-P                  BINARY-LONG.
+01 AS-Q                  BINARY-LONG OCCURS 4.
+01 AS-QN                 BINARY-LONG.
+01 AS-I                  BINARY-LONG.
+01 AS-D                  BINARY-LONG.
+01 AS-CON                PIC X(512).
+01 AS-C                  PIC X(64) OCCURS 32.
+01 AS-NC                 BINARY-LONG.
+01 AS-OUTS               BINARY-LONG.
+01 AS-ARGI               BINARY-LONG.
+01 AS-TIE                BINARY-LONG.
 01 VA-ALIGN              BINARY-DOUBLE SIGNED.
 
 *> -------------------------------------------------- instruction parse
@@ -645,7 +659,7 @@ WORKING-STORAGE SECTION.
 01 BV-SIZE-TXT           PIC X(32).
 01 BV-NAME               PIC X(128).
 01 BV-TABLE.
-   05 BV-REF             PIC X(64) OCCURS 32.
+   05 BV-REF             PIC X(64) OCCURS 64.
 01 SP-Q                  PIC X.
 
 *> -------------------------------------------- second, private splitter
@@ -5186,6 +5200,10 @@ DO-CALL.
                 PERFORM EMIT-MOVE-M1-DX
                 EXIT PARAGRAPH
             END-IF
+            PERFORM DO-EMPTY-ASM
+            IF AS-OK = "Y"
+                EXIT PARAGRAPH
+            END-IF
             MOVE "inline assembly (it is WebAssembly; we only speak COBOL)"
                 TO FATAL-MSG
             PERFORM FATAL
@@ -5226,8 +5244,8 @@ DO-CALL.
         MOVE FN-SIG(PP + 2:PARGS-LEN) TO PARGS
     END-IF
     PERFORM SPLIT-ARGS
-    IF SPLIT-N > 32
-        MOVE "call with more than 32 arguments (CC-ARG has 32 slots)"
+    IF SPLIT-N > 64
+        MOVE "call with more than 64 arguments (CC-ARG has 64 slots)"
             TO FATAL-MSG
         PERFORM FATAL
     END-IF
@@ -5487,7 +5505,7 @@ EMIT-VA-BUFFER.
     MOVE 0 TO VA-OFF
     PERFORM VARYING SJ FROM VA-FIRST BY 1 UNTIL SJ > SPLIT-N
         PERFORM VA-SLOT
-        ADD VA-SIZE TO VA-OFF
+        ADD VA-STEP TO VA-OFF
     END-PERFORM
     COMPUTE VA-TOTAL = VA-OFF + 16 - FUNCTION MOD(VA-OFF, 16)
     MOVE VA-TOTAL TO NUM-VAL
@@ -5521,7 +5539,7 @@ EMIT-VA-BUFFER.
                    " + 1:" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
                    ")." DELIMITED BY SIZE INTO E-LINE
             PERFORM EMIT
-            ADD VA-SIZE TO VA-OFF
+            ADD VA-STEP TO VA-OFF
             EXIT PERFORM CYCLE
         END-IF
         MOVE VA-SIZE TO TS-SIZE
@@ -5536,7 +5554,7 @@ EMIT-VA-BUFFER.
         STRING "CC-SP + " DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
                INTO X1
         PERFORM EMIT-STORE-X3
-        ADD VA-SIZE TO VA-OFF
+        ADD VA-STEP TO VA-OFF
     END-PERFORM.
 
 *> size/alignment of vararg SJ; VA-OFF aligned up for it
@@ -5555,9 +5573,116 @@ VA-SLOT.
         MOVE "aggregate passed through ... (not supported)" TO FATAL-MSG
         PERFORM FATAL
     END-IF
+    *> wasm32's va_arg steps at least 4 bytes, 4-aligned: an i8/i16 (a small
+    *> struct, coerced; C's promotions never make one) takes a whole slot
+    *> (gcc torture 931004-4)
+    MOVE VA-SIZE TO VA-STEP
+    IF VA-STEP < 4
+        MOVE 4 TO VA-STEP
+    END-IF
+    IF VA-ALIGN < 4
+        MOVE 4 TO VA-ALIGN
+    END-IF
     IF FUNCTION MOD(VA-OFF, VA-ALIGN) NOT = 0
         COMPUTE VA-OFF = VA-OFF + VA-ALIGN - FUNCTION MOD(VA-OFF, VA-ALIGN)
     END-IF.
+
+*> asm "" — no instructions at all, the optimization barrier gcc's tests
+*> love (asm ("" : "+r" (x))). It does nothing, so: no output, nothing to
+*> emit; an output tied to input k ("=r,0"), the result is that input.
+*> An untied output would be undefined, and any real instruction is
+*> wasm, so those stay FATAL. Read from LN: the asm text and constraints
+*> are quoted, and the arguments follow in ( ). AS-OK "Y" when handled.
+DO-EMPTY-ASM.
+    MOVE "N" TO AS-OK
+    MOVE 0 TO AS-P AS-QN
+    PERFORM VARYING AS-I FROM 1 BY 1 UNTIL AS-I > LN-LEN - 5 OR AS-P > 0
+        IF LN(AS-I:5) = " asm "
+            COMPUTE AS-P = AS-I + 5
+        END-IF
+    END-PERFORM
+    IF AS-P = 0
+        EXIT PARAGRAPH
+    END-IF
+    *> the four quotes around the asm text and the constraint string
+    PERFORM VARYING AS-I FROM AS-P BY 1 UNTIL AS-I > LN-LEN OR AS-QN = 4
+        IF LN(AS-I:1) = '"'
+            ADD 1 TO AS-QN
+            MOVE AS-I TO AS-Q(AS-QN)
+        END-IF
+    END-PERFORM
+    IF AS-QN < 4 OR AS-Q(2) NOT = AS-Q(1) + 1
+        *> not empty: real assembly
+        EXIT PARAGRAPH
+    END-IF
+    MOVE SPACES TO AS-CON
+    IF AS-Q(4) > AS-Q(3) + 1
+        MOVE LN(AS-Q(3) + 1:AS-Q(4) - AS-Q(3) - 1) TO AS-CON
+    END-IF
+    *> the arguments: from the "(" after the constraints to its ")"
+    COMPUTE AS-P = AS-Q(4) + 1
+    IF LN(AS-P:1) NOT = "("
+        EXIT PARAGRAPH
+    END-IF
+    MOVE 0 TO AS-D
+    PERFORM VARYING AS-I FROM AS-P BY 1 UNTIL AS-I > LN-LEN
+        IF LN(AS-I:1) = "(" ADD 1 TO AS-D END-IF
+        IF LN(AS-I:1) = ")"
+            SUBTRACT 1 FROM AS-D
+            IF AS-D = 0
+                EXIT PERFORM
+            END-IF
+        END-IF
+    END-PERFORM
+    COMPUTE PARGS-LEN = AS-I - AS-P - 1
+    MOVE SPACES TO PARGS
+    IF PARGS-LEN > 0
+        MOVE LN(AS-P + 1:PARGS-LEN) TO PARGS
+    END-IF
+    PERFORM SPLIT-ARGS
+    *> constraints: "~{...}" clobbers take no argument; "=r" is a direct
+    *> output (the call's result); everything else ("r", "imr", "0",
+    *> "=*m": an output through a pointer) takes the next argument
+    MOVE SPACES TO AS-C(1)
+    MOVE 0 TO AS-NC
+    UNSTRING AS-CON DELIMITED BY "," INTO AS-C(1) AS-C(2) AS-C(3) AS-C(4) AS-C(5) AS-C(6)
+        AS-C(7) AS-C(8) AS-C(9) AS-C(10) AS-C(11) AS-C(12) AS-C(13) AS-C(14) AS-C(15) AS-C(16)
+        TALLYING IN AS-NC
+    MOVE 0 TO AS-OUTS AS-ARGI AS-TIE
+    PERFORM VARYING AS-I FROM 1 BY 1 UNTIL AS-I > AS-NC
+        EVALUATE TRUE
+            WHEN AS-C(AS-I) = SPACES OR AS-C(AS-I)(1:1) = "~"
+                CONTINUE
+            WHEN AS-C(AS-I)(1:1) = "=" AND AS-C(AS-I)(2:1) NOT = "*"
+                ADD 1 TO AS-OUTS
+            WHEN OTHER
+                ADD 1 TO AS-ARGI
+                IF AS-C(AS-I) = "0"
+                    MOVE AS-ARGI TO AS-TIE
+                END-IF
+        END-EVALUATE
+    END-PERFORM
+    IF AS-OUTS = 0
+        MOVE "Y" TO AS-OK
+        EXIT PARAGRAPH
+    END-IF
+    IF AS-OUTS > 1 OR AS-TIE = 0 OR DST = SPACES OR AS-TIE > SPLIT-N
+        MOVE "cobolc: an empty asm whose output is not tied to an input (its value would be undefined)"
+            TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    MOVE SPLIT-TY(AS-TIE) TO HG-TY
+    PERFORM HUGE-OF
+    IF HG-W > 0
+        MOVE "cobolc: an empty asm on a value wider than 120 bits (ROADMAP 24)" TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    MOVE SPLIT-TY(AS-TIE) TO FCTX
+    MOVE SPLIT-VAL(AS-TIE) TO OPND
+    PERFORM RESOLVE-OPERAND
+    MOVE OPX TO M1
+    PERFORM EMIT-MOVE-M1-DX
+    MOVE "Y" TO AS-OK.
 
 *> save CC-SP (once per call) so EMIT-BYVAL-RESTORE can pop everything
 SAVE-SP-ONCE.
@@ -5719,6 +5844,12 @@ EMIT-RET-MOVE.
     END-IF.
 
 DO-INTRINSIC.
+    IF CALLEE(1:9) = "llvm.sin." OR CALLEE(1:9) = "llvm.cos." OR CALLEE(1:9) = "llvm.exp."
+       OR CALLEE(1:10) = "llvm.exp2." OR CALLEE(1:9) = "llvm.log." OR CALLEE(1:10) = "llvm.log2."
+       OR CALLEE(1:11) = "llvm.log10." OR CALLEE(1:9) = "llvm.pow."
+        PERFORM DO-LIBM-INTRINSIC
+        EXIT PARAGRAPH
+    END-IF
     IF CALLEE = "llvm.fabs.f128" OR CALLEE = "llvm.copysign.f128"
        OR CALLEE = "llvm.fmuladd.f128" OR CALLEE = "llvm.fma.f128"
         PERFORM TF-INTRINSIC
@@ -5839,12 +5970,13 @@ DO-INTRINSIC.
             MOVE PN1 TO M1
             PERFORM EMIT-MOVE-M1-DX
         WHEN CALLEE(1:10) = "llvm.ctlz." OR CALLEE(1:10) = "llvm.cttz."
-          OR CALLEE(1:11) = "llvm.ctpop."
+          OR CALLEE(1:11) = "llvm.ctpop." OR CALLEE(1:16) = "llvm.bitreverse."
             MOVE SPLIT-TY(1) TO TY
             PERFORM TYPE-WIDTH
             EVALUATE CALLEE(6:4)
                 WHEN "ctlz" MOVE '    MOVE "L" TO BOP-OP.' TO E-LINE
                 WHEN "cttz" MOVE '    MOVE "T" TO BOP-OP.' TO E-LINE
+                WHEN "bitr" MOVE '    MOVE "R" TO BOP-OP.' TO E-LINE
                 WHEN OTHER  MOVE '    MOVE "P" TO BOP-OP.' TO E-LINE
             END-EVALUATE
             PERFORM EMIT
@@ -7069,6 +7201,55 @@ HUGE-MINMAX.
            " END-IF." DELIMITED BY SIZE INTO E-LINE
     PERFORM EMIT.
 
+*> llvm.sin/cos/exp/exp2/log/log2/log10/pow: clang makes them from sin(),
+*> pow()..., since errno never matters on wasm32. They are libm's, so they
+*> become calls to it: sin, sinf or sinl by the type. Only --wasi has a
+*> libm (c2cob keeps these from being internalized away); with the
+*> stand-in libc the link fails loudly on c_sin. (gcc torture 20030125-1)
+DO-LIBM-INTRINSIC.
+    MOVE SPACES TO TF-NAME
+    UNSTRING CALLEE(6:) DELIMITED BY "." INTO TF-NAME
+    EVALUATE SPLIT-TY(1)
+        WHEN "double" CONTINUE
+        WHEN "float"
+            STRING TF-NAME DELIMITED BY SPACE "f" DELIMITED BY SIZE INTO TF-COND
+            MOVE TF-COND TO TF-NAME
+        WHEN "fp128"
+            STRING TF-NAME DELIMITED BY SPACE "l" DELIMITED BY SIZE INTO TF-COND
+            MOVE TF-COND TO TF-NAME
+        WHEN OTHER
+            MOVE SPACES TO FATAL-MSG
+            STRING "cobolc: unsupported intrinsic: " DELIMITED BY SIZE CALLEE DELIMITED BY SPACE
+                   " (vectors: ROADMAP 27)" DELIMITED BY SIZE INTO FATAL-MSG
+            PERFORM FATAL
+    END-EVALUATE
+    MOVE SPACES TO TF-COND
+    PERFORM VARYING TF-ARGS FROM 1 BY 1 UNTIL TF-ARGS > SPLIT-N
+        IF SPLIT-TY(1) = "fp128"
+            MOVE SPLIT-VAL(TF-ARGS) TO OPND
+            PERFORM EMIT-TF-HARG
+        ELSE
+            MOVE SPLIT-TY(TF-ARGS) TO FCTX
+            MOVE SPLIT-VAL(TF-ARGS) TO OPND
+            PERFORM RESOLVE-OPERAND
+            MOVE TF-ARGS TO NUM-VAL
+            PERFORM ED-NUM
+            MOVE SPACES TO E-LINE
+            STRING "    MOVE " DELIMITED BY SIZE OPX DELIMITED BY SPACE
+                   " TO CC-ARG(" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                   ")." DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
+        END-IF
+    END-PERFORM
+    PERFORM EMIT-TF-CALL
+    IF SPLIT-TY(1) = "fp128"
+        MOVE "Y" TO FN-HUGE
+        PERFORM EMIT-TF-RESULT
+    ELSE
+        MOVE "CC-RET" TO M1
+        PERFORM EMIT-MOVE-M1-DX
+    END-IF.
+
 *> ------------------------------------------------- long double (fp128)
 *> wasm32's long double is IEEE binary128. Its bits ride in VH slots like
 *> an i128; the arithmetic is compiler-rt's soft-float (__addtf3 and
@@ -7338,6 +7519,10 @@ TF-CAST.
         PERFORM EMIT
         EXIT PARAGRAPH
     END-IF
+    IF A(1) NOT = "fp128" AND A(4) NOT = "fp128"
+        PERFORM TF-CAST-I128
+        EXIT PARAGRAPH
+    END-IF
     IF A(1) = "fp128"
         *> from long double: fptrunc, fptosi, fptoui
         MOVE A(2) TO OPND
@@ -7450,6 +7635,63 @@ TF-CAST.
     END-IF
     PERFORM EMIT-TF-CALL
     PERFORM EMIT-TF-RESULT.
+
+*> float/double to and from i128 (no fp128 on either side): compiler-rt's
+*> __fixsfti, __floattidf and friends, in the same bitcode as the
+*> long double routines (gcc torture pr49218)
+TF-CAST-I128.
+    MOVE A(4) TO HG-TY
+    PERFORM HUGE-OF
+    IF HG-W NOT = 128
+        MOVE A(1) TO HG-TY
+        PERFORM HUGE-OF
+    END-IF
+    IF HG-W NOT = 128 OR
+       (A(1) NOT = "float" AND A(1) NOT = "double" AND A(4) NOT = "float" AND A(4) NOT = "double")
+        MOVE SPACES TO FATAL-MSG
+        STRING "cobolc: " DELIMITED BY SIZE OP DELIMITED BY SPACE
+               " between " DELIMITED BY SIZE A(1) DELIMITED BY SPACE " and " DELIMITED BY SIZE
+               A(4) DELIMITED BY SPACE " (ROADMAP 19b)" DELIMITED BY SIZE INTO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    MOVE SPACES TO TF-NAME
+    EVALUATE TRUE
+        WHEN OP = "fptosi" AND A(1) = "float"  MOVE "__fixsfti" TO TF-NAME
+        WHEN OP = "fptosi" AND A(1) = "double" MOVE "__fixdfti" TO TF-NAME
+        WHEN OP = "fptoui" AND A(1) = "float"  MOVE "__fixunssfti" TO TF-NAME
+        WHEN OP = "fptoui" AND A(1) = "double" MOVE "__fixunsdfti" TO TF-NAME
+        WHEN OP = "sitofp" AND A(4) = "float"  MOVE "__floattisf" TO TF-NAME
+        WHEN OP = "sitofp" AND A(4) = "double" MOVE "__floattidf" TO TF-NAME
+        WHEN OP = "uitofp" AND A(4) = "float"  MOVE "__floatuntisf" TO TF-NAME
+        WHEN OP = "uitofp" AND A(4) = "double" MOVE "__floatuntidf" TO TF-NAME
+    END-EVALUATE
+    IF TF-NAME = SPACES
+        MOVE SPACES TO FATAL-MSG
+        STRING "cobolc: " DELIMITED BY SIZE OP DELIMITED BY SPACE
+               " from " DELIMITED BY SIZE A(1) DELIMITED BY SPACE " to " DELIMITED BY SIZE
+               A(4) DELIMITED BY SPACE " (ROADMAP 19b)" DELIMITED BY SIZE INTO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    IF OP = "fptosi" OR OP = "fptoui"
+        MOVE A(1) TO FCTX
+        MOVE A(2) TO OPND
+        PERFORM RESOLVE-OPERAND
+        MOVE SPACES TO E-LINE
+        STRING "    MOVE " DELIMITED BY SIZE OPX DELIMITED BY SPACE
+               " TO CC-ARG(1)." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+        PERFORM EMIT-TF-CALL
+        PERFORM EMIT-TF-RESULT
+    ELSE
+        MOVE A(2) TO OPND
+        MOVE 1 TO TF-ARGS
+        PERFORM EMIT-TF-HARG
+        PERFORM EMIT-TF-CALL
+        MOVE SPACES TO E-LINE
+        STRING "    MOVE CC-RET TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
+               "." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+    END-IF.
 
 *> zext/sext into a huge type, trunc out of one (or huge to huge)
 HUGE-CAST.

@@ -41,6 +41,7 @@ make ouroboros T=tests/03_fib.c   # show the C that cobc generates from our COBO
 make bench      # timings vs native (bench/*.c); make bench-lua adds Lua. History: docs/BENCH.md
 make libcob-bc test-ouroboros   # libcob+GMP as bitcode; COBOL -> cobc C -> cobolc -> COBOL (tests/ouroboros)
 make stage2     # cobolc compiles cobolc: stage 1 and stage 2 must translate tests/03_fib.c identically (~4 min)
+tools/get-torture.sh && tools/torture.sh   # gcc's 1,656 C torture execute tests vs native (~15 min, JOBS=2)
 make freedoom test-doom   # DOOM on COBOL: 60 frames of Freedoom's demo, framebuffer hash vs native
 tools/web/get-wasi-sdk.sh             # wasi-sdk 25 (clang, wasm-ld) for the browser builds, once
 tools/web/build-site.sh               # the GitHub Pages site -> build/site (SKIP_DOOM=1: skip DOOM)
@@ -70,7 +71,7 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
 | `web/content/content.json` | The site's hand-written facts: benchmark table and incident reports. Each must be true and cite a test. |
 | `tools/web/` | Browser builds: cobc's C -> wasi-sdk clang -> WebAssembly (`build-wasm.sh`), DOOM, the translator, checks. |
 | `docs/DESIGN.md` | How C semantics are mapped onto COBOL. Read it before changing lowering. |
-| `docs/ROADMAP.md` | Phase 2 milestones (11–23), in dependency order, with a plan and a measurable "done when" for each. |
+| `docs/ROADMAP.md` | Phase 2 milestones (11–23) and Phase 3 (24–), in dependency order, each with a measurable "done when". |
 | `docs/BENCH.md` | Benchmark history, and how to profile (callgrind, not gprof). |
 | `docs/HISTORY.md` | Phase 1 (milestones 1–10): how each was built and what it taught. |
 | `docs/LLVM-IR-PRIMER.md` | Just enough LLVM IR and C-toolchain background to work on this. |
@@ -271,6 +272,13 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
   to 8. That made every i129-i256 bitfield container 31 bytes, rounded to 32, and an array of such structs read every
   element after the first at the wrong offset, silently (Csmith seeds 4100, 5026; `50_wide_bitfield_arrays`). Divide in
   its own statement, or use `FUNCTION MOD`.
+- **`-m32` computes doubles in x87's 80 bits.** A float reference built with plain `gcc -m32` can differ from IEEE in
+  the last bit; build it `-m32 -msse2 -mfpmath=sse`. And libgcc's complex division isn't compiler-rt's: compare
+  against the routines cobolc runs (`51_torture_shapes` links compiler-rt's `divdc3.c` into the native build).
+- **wasm32's `va_arg` steps at least 4 bytes.** C's promotions hide it, but clang coerces a small struct through `...`
+  to an `i16`/`i8`, which still takes a 4-byte slot (`VA-STEP`; gcc torture 931004-4).
+- **Torture tests that lean on undefined behaviour** (`(int)2147483648.0f`) pass with gcc and fail with clang; the
+  harness builds each natively with both, and only what both pass counts.
 - **CC-SP is 16-byte aligned between any two instructions** (prologue allocas, dynamic allocas, byval copies and the
   varargs buffer all round to 16), so nothing re-aligns it at run time.
 

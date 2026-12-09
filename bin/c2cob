@@ -75,6 +75,11 @@ LD_OVERRIDE=()
 TF_NAMES="__addtf3,__subtf3,__multf3,__divtf3,__letf2,__getf2,__unordtf2,__extenddftf2,__extendsftf2"
 TF_NAMES+=",__trunctfdf2,__trunctfsf2,__fixtfsi,__fixtfdi,__fixtfti,__fixunstfsi,__fixunstfdi,__fixunstfti"
 TF_NAMES+=",__floatsitf,__floatditf,__floattitf,__floatunsitf,__floatunditf,__floatuntitf,__cobolc_fmodl"
+# and complex * and / (clang calls these for _Complex, C99 Annex G)
+TF_NAMES+=",__mulsc3,__divsc3,__muldc3,__divdc3,__multc3,__divtc3"
+# and float/double to and from __int128
+TF_NAMES+=",__fixsfti,__fixdfti,__fixunssfti,__fixunsdfti,__floattisf,__floattidf,__floatuntisf,__floatuntidf"
+TF_USE='fp128|@__(mul|div)[sdt]c3\(|fpto[su]i (float|double) [^ ]+ to i128|[su]itofp i128 '   # IR that needs build/tf.bc
 WASI_DIR="${WASI_DIR:-$ROOT/build/wasi}"
 
 # GnuCOBOL's default C flags here (-ggdb3 -finline-functions, LTO at link)
@@ -128,10 +133,14 @@ if [[ $WASI == 1 ]]; then
     done
     # long double: compiler-rt's binary128 soft-float, and musl's long double printf
     TF_KEEP=""
-    if for b in "${BCS[@]}"; do llvm-dis -o - "$b"; done | grep -q fp128; then
+    if for b in "${BCS[@]}"; do llvm-dis -o - "$b"; done | grep -qE "$TF_USE"; then
         BCS+=("$ROOT/build/tf.bc")
         TF_KEEP=",$TF_NAMES"
         [[ -f "$WASI_DIR/printscan-ld.bc" ]] && LD_OVERRIDE=(--override "$WASI_DIR/printscan-ld.bc")
+    fi
+    # libm functions the translator calls for llvm.sin & co. (DO-LIBM-INTRINSIC)
+    if for b in "${BCS[@]}"; do llvm-dis -o - "$b"; done | grep -qE '@llvm\.(sin|cos|exp2?|log2?|log10|pow)\.f'; then
+        for m in sin cos exp exp2 log log2 log10 pow; do TF_KEEP+=",$m,${m}f,${m}l"; done
     fi
     # 2. link the whole libc, then keep only what main() can reach
     #    (__main_void is libc's start: it fetches argv, then calls __main_argc_argv)
@@ -157,8 +166,9 @@ else
         "$LLVM_LINK" -S "${BCS[@]}" "${EXTRA_LL[@]}" -o "$WORK/$base.raw.ll" 2> >(grep -v "overriding the module target\|^warning: Linking two modules" >&2)
     fi
     # long double: link compiler-rt's binary128 soft-float (the translator
-    # turns fadd fp128 into CALL "c___addtf3", and so on)
-    if grep -q fp128 "$WORK/$base.raw.ll"; then
+    # turns fadd fp128 into CALL "c___addtf3", and so on), and its complex
+    # multiply and divide
+    if grep -qE "$TF_USE" "$WORK/$base.raw.ll"; then
         "$LLVM_LINK" -S "$WORK/$base.raw.ll" "$ROOT/build/tf.bc" -o "$WORK/$base.tf.ll"
         mv "$WORK/$base.tf.ll" "$WORK/$base.raw.ll"
     fi

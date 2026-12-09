@@ -259,6 +259,18 @@ binary128's ±16,383 exponent. Under `--wasi`, `c2cob` links wasi-libc's long do
 (`llvm-link --override`), and musl formats and parses long doubles itself, with all of its binary128 arithmetic
 lowered as above.
 
+## 6i. Things gcc's torture suite asked for
+
+- **`asm("")`**, gcc's optimization barrier, has no instructions, so it can be translated exactly: nothing, and an output
+  tied to input k (`"=r,0"`) is that input (`DO-EMPTY-ASM`, reading the asm text, constraints and arguments from the
+  line). Any real instruction is wasm, and an untied output would be undefined: both stay FATAL.
+- **libm intrinsics**: clang turns `sin(x)`, `pow(x, y)`... into `llvm.sin.f64` and so on (errno never matters on
+  wasm32). They become calls to libm's `sin`/`sinf`/`sinl`; only `--wasi` has a libm, and `c2cob` keeps those functions
+  through internalize when the IR uses them.
+- **compiler-rt beyond long double**: complex `*` and `/` (`__mulsc3`...) and float/double to and from `__int128`
+  (`__fixsfti`...) are linked from the same `build/tf.bc`.
+- **Arguments**: `CC-ARG`, `CC-WARG` and `CC-HARG` have 64 slots (`multi-ix` calls with 41).
+
 ## 7. Output file shape
 
 ```

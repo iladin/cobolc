@@ -39,19 +39,19 @@
     05 CC-LJ-SP              USAGE BINARY-DOUBLE SIGNED.
     05 CC-LJ-VAL             USAGE BINARY-DOUBLE SIGNED.
     05 CC-FRAMES             USAGE BINARY-DOUBLE SIGNED.
-    05 CC-ARG-E              OCCURS 32.
+    05 CC-ARG-E              OCCURS 64.
        10 CC-ARG             USAGE BINARY-DOUBLE SIGNED.
        10 CC-ARGX REDEFINES CC-ARG PIC X(8).
  *> integers wider than 64 bits (i65..i120: clang's bitfield containers,
  *> _BitInt) don't fit the BINARY-DOUBLE registers, so they travel here.
  01 CC-WREGS EXTERNAL.
     05 CC-WRET               PIC S9(38) USAGE COMP-3.
-    05 CC-WARG               PIC S9(38) USAGE COMP-3 OCCURS 32.
+    05 CC-WARG               PIC S9(38) USAGE COMP-3 OCCURS 64.
  *> integers of 121 to 256 bits (i128: __int128) travel as 32 bytes,
  *> sign-extended, like their VH(n) slots
  01 CC-HREGS EXTERNAL.
     05 CC-HRET               PIC X(32).
-    05 CC-HARG               PIC X(32) OCCURS 32.
+    05 CC-HARG               PIC X(32) OCCURS 64.
 *> --- scratch "registers" for punning bytes <-> integers ---------
  01 T8                       USAGE BINARY-CHAR SIGNED.
  01 T8B  REDEFINES T8        PIC X(1).
