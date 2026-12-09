@@ -15,15 +15,20 @@
 #   MISMATCH  different output (a miscompile, or a test-harness difference)
 #   CFAIL     cobolc or cobc failed
 #   CRASH     the COBOL build exited non-zero
-#   TIMEOUT   the COBOL build ran past $COB_TIMEOUT s (native had < 1 s)
+#   TIMEOUT   the COBOL build ran past $COB_TIMEOUT s (native had < $NATIVE_TIMEOUT s)
+#
+# NATIVE_TIMEOUT (default 1 s) skips seeds whose native build runs longer:
+# COBOL is 30-100x slower. Retry those with NATIVE_TIMEOUT=10 COB_TIMEOUT=900.
+# Each run's log is build/fuzz/run-FIRST-LAST.log (and last-run.log).
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 COUNT="${1:-100}"; FIRST="${2:-1}"
 JOBS="${JOBS:-$(nproc)}"
 COB_TIMEOUT="${COB_TIMEOUT:-60}"
+NATIVE_TIMEOUT="${NATIVE_TIMEOUT:-1}"
 OUT="$ROOT/build/fuzz"; mkdir -p "$OUT"
 export CPP="-DCSMITH_MINIMAL -DNO_PRINTF -I $ROOT/tools/csmith -I /usr/include/csmith"
-export ROOT OUT COB_TIMEOUT CSMITH_FLAGS="${CSMITH_FLAGS:-}"
+export ROOT OUT COB_TIMEOUT NATIVE_TIMEOUT CSMITH_FLAGS="${CSMITH_FLAGS:-}"
 
 one() {
     local seed=$1 w; w="$(mktemp -d)"
@@ -32,7 +37,7 @@ one() {
     csmith --seed "$seed" $CSMITH_FLAGS > "$w/s.c" 2>/dev/null || { echo "SKIP $seed csmith"; return; }
     # shellcheck disable=SC2086
     gcc -m32 -malign-double -O0 -w $CPP "$w/s.c" -o "$w/n" 2>/dev/null || { echo "SKIP $seed native-build"; return; }
-    timeout 1 "$w/n" > "$w/n.out" 2>/dev/null || { echo "SKIP $seed native-run"; return; }
+    timeout "$NATIVE_TIMEOUT" "$w/n" > "$w/n.out" 2>/dev/null || { echo "SKIP $seed native-run"; return; }
     if ! COBOLC_CPPFLAGS="$CPP" "$ROOT/bin/c2cob" "$w/s.c" -o "$w/c" > /dev/null 2> "$w/err"; then
         cp "$w/s.c" "$OUT/$seed.c"; grep -v "warning:\|^ *[0-9]* |\|^ *|\|note:\|generated\.$\|^In file\|^ *from " "$w/err" | head -20 > "$OUT/$seed.why"
         echo "CFAIL $seed $(head -1 "$OUT/$seed.why")"; return
@@ -49,7 +54,7 @@ one() {
 export -f one
 
 make -s -C "$ROOT" all > /dev/null
-seq "$FIRST" $((FIRST + COUNT - 1)) | xargs -P "$JOBS" -I{} bash -c 'one {}' | tee "$OUT/last-run.log" |
+seq "$FIRST" $((FIRST + COUNT - 1)) | xargs -P "$JOBS" -I{} bash -c 'one {}' | tee "$OUT/run-$FIRST-$((FIRST + COUNT - 1)).log" "$OUT/last-run.log" |
     awk '{ n[$1]++; if ($1 != "OK" && $1 != "SKIP") print } END {
         printf "\n%d seeds: %d ok, %d skipped", NR, n["OK"], n["SKIP"]
         for (k in n) if (k != "OK" && k != "SKIP") printf ", %d %s", n[k], k

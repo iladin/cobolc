@@ -9159,8 +9159,11 @@ SIZE-ALIGN.
                 WHEN TW-N <= 16 MOVE 16 TO SA-SIZE
                 WHEN TW-N <= 32
                     *> huge (HUGE-*): wasm32's data layout aligns anything
-                    *> past i64 to 8
-                    COMPUTE SA-SIZE = (TW-N + 7) / 8 * 8
+                    *> past i64 to 8. (Not "(n + 7) / 8 * 8": COBOL keeps the
+                    *> quotient's fraction, so that was n + 7, and i192 was 31
+                    *> bytes, rounded to 32. Csmith seed 4100.)
+                    COMPUTE SA-SIZE = TW-N + 7
+                    COMPUTE SA-SIZE = SA-SIZE - FUNCTION MOD(SA-SIZE, 8)
                 WHEN OTHER
                     MOVE "integer type wider than 256 bits (ROADMAP 19b)" TO FATAL-MSG
                     PERFORM FATAL

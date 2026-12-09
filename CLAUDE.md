@@ -267,6 +267,10 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
 - **`__float128` references:** gcc's `__builtin_fabsl`/`copysignl` round a `__float128` through x87's 80 bits (use
   `__builtin_fabsq`), `quadmath_snprintf` takes one conversion and no other text, and libgcc's default NaN is
   negative where compiler-rt's is positive: never print NaN signs or bits in a long double test.
+- **`COMPUTE` keeps the fraction of a quotient** until the final store: `(n + 7) / 8 * 8` is `n + 7`, not n rounded up
+  to 8. That made every i129-i256 bitfield container 31 bytes, rounded to 32, and an array of such structs read every
+  element after the first at the wrong offset, silently (Csmith seeds 4100, 5026; `50_wide_bitfield_arrays`). Divide in
+  its own statement, or use `FUNCTION MOD`.
 - **CC-SP is 16-byte aligned between any two instructions** (prologue allocas, dynamic allocas, byval copies and the
   varargs buffer all round to 16), so nothing re-aligns it at run time.
 

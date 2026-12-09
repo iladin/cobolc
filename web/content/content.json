@@ -119,6 +119,14 @@
       "cause": "To find the callee, cobolc took the first word starting with <code>@</code> or <code>%</code>. A call through a pointer is <code>call i32 %fp(...)</code>, so <code>%</code> meant \"indirect\". A named struct type starts with <code>%</code> too, and it comes first: cobolc called through a pointer named <code>%struct.Pt</code>, which held zero.",
       "fix": "The callee is the first such word with its argument list attached, <code>(</code> and all. The same test found that an argument's type was its first word, which made <code>[3 x i32]</code> the type <code>[3</code>.",
       "test": "tests/48_aggregates.c"
+    },
+    {
+      "headline": "COBOL rounded 24 up to 32, by not rounding",
+      "severity": "Silent. Every array of structs held in an integer of 129 to 256 bits read its second element 8 bytes too far.",
+      "symptom": "Csmith seeds 4100 and 5026, two of 9,000 new random programs, printed a different checksum from gcc's. Seed 4100 reduced to an array of five packed bitfield structs: element 0 was right, element 1 was garbage.",
+      "cause": "clang stores that struct as one <code>i192</code>. On wasm32 an integer wider than 64 bits takes the next multiple of 8 bytes, so 24. cobolc computed it as <code>(n + 7) / 8 * 8</code>, which in C is 24. COBOL keeps the fraction of a quotient until the final store, so it is <code>n + 7</code>: 31 bytes, which the struct's alignment rounded to 32. The initializer laid the array out at 24-byte steps, and indexing walked it at 32.",
+      "fix": "<code>n + 7</code>, then minus <code>MOD(n + 7, 8)</code>. The test indexes arrays of 17-, 20- and 24-byte packed bitfield structs against <code>gcc -m32</code>.",
+      "test": "tests/50_wide_bitfield_arrays.c"
     }
   ]
 }
