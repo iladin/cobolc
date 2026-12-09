@@ -294,6 +294,14 @@ Those three were buffer sizes, not features: the constant-GEP buffers were 256 b
 wrong), and lines are now 1 MB. All three agree with gcc now, so seeds 1-1000 have **no** loud limits left
 [`42_long_lines`].
 
+**Seeds 1001-10000 (December 2026):** 7,823 agree, 1,174 skipped, and 3 findings. Two were one silent miscompile
+(4100, 5026): an `i192` bitfield container was sized 32 bytes instead of 24, because `COMPUTE` keeps a quotient's
+fraction, so arrays of such structs were indexed at the wrong stride. Fixed [`50_wide_bitfield_arrays`]; both agree now.
+The third (9400) was gcc killed for memory while two jobs compiled big programs at once; alone, it agrees. So seeds
+1-10000 have no known miscompile. The skips are almost all programs that run long natively: of 165 sampled, 163 were
+still running after 20 s (hours, in COBOL), and the 2 that finished (1373, 8568) agree with `NATIVE_TIMEOUT=10
+COB_TIMEOUT=1700`.
+
 ## 20. The Lua test suite
 
 `lua-5.4.7-tests` (the official one) exercises everything: the GC, string formatting, `goto`, coroutines,
