@@ -111,6 +111,14 @@
       "cause": "999999.5 is an exact tie at six digits; rounding to even carries it into a seventh, 1000000. The <code>#</code> flag keeps trailing zeros, so the answer is <code>1.00000e+06</code>. glibc drops them on that carry, yet prints <code>1.00000e+07</code> for 9999995.0. Python agrees with cobolc, and so does musl's printf, compiled to COBOL through cobolc.",
       "fix": "None needed here. The expected output is musl's, and the test says why. The printf is an exact decimal bignum in COBOL, so every digit of every double, <code>DBL_MAX</code> to the smallest denormal, is rounded on the exact binary value.",
       "test": "tests/44_printf_float.c"
+    },
+    {
+      "headline": "A struct came back from a function, and cobolc called it",
+      "severity": "Loud: \"call through a NULL function pointer\". Only hand-written IR could reach it; clang's C never returns a struct this way on wasm32.",
+      "symptom": "The first test of whole structs as values called <code>call %struct.Pt @agg_swap(%struct.Pt %v)</code> and stopped with a NULL function pointer.",
+      "cause": "To find the callee, cobolc took the first word starting with <code>@</code> or <code>%</code>. A call through a pointer is <code>call i32 %fp(...)</code>, so <code>%</code> meant \"indirect\". A named struct type starts with <code>%</code> too, and it comes first: cobolc called through a pointer named <code>%struct.Pt</code>, which held zero.",
+      "fix": "The callee is the first such word with its argument list attached, <code>(</code> and all. The same test found that an argument's type was its first word, which made <code>[3 x i32]</code> the type <code>[3</code>.",
+      "test": "tests/48_aggregates.c"
     }
   ]
 }

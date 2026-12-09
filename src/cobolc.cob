@@ -113,7 +113,7 @@ WORKING-STORAGE SECTION.
 *> come first in COBOL) depends on how many SSA values it turned out
 *> to have. COBOL: declare everything up front, or else.
 01 BODY-BUF.
-   05 BODY-LINE          PIC X(256) OCCURS 150000.
+   05 BODY-LINE          PIC X(256) OCCURS 400000.
 01 BODY-N                BINARY-LONG VALUE 0.
 01 INIT-BUF.
    05 INIT-LINE          PIC X(256) OCCURS 200000.
@@ -275,6 +275,11 @@ WORKING-STORAGE SECTION.
 01 HG-OPC                PIC X.
 01 HG-OPS                PIC X(4).
 01 HG-NBT                PIC 999.
+01 TF-NAME               PIC X(16).
+01 TF-ARGS               BINARY-LONG.
+01 TF-W                  BINARY-LONG.
+01 TF-COND               PIC X(16).
+01 TF-COND2              PIC X(16).
 01 HG-T1                 PIC X(16).
 01 HG-T2                 PIC X(16).
 01 HG-T3                 PIC X(16).
@@ -583,6 +588,52 @@ WORKING-STORAGE SECTION.
 01 AG-VAL                PIC X(128).
 01 AG-SLOT               PIC X(64).
 01 AG-OFF-TXT            PIC X(32).
+*> aggregates as SSA values: the scalar leaves of a type, in order
+01 LF-TABLE.
+   05 LF-E OCCURS 512.
+      10 LF-TY              PIC X(32).
+      10 LF-OFF             BINARY-LONG.
+      10 LF-CLS             PIC X.
+01 LF-N                  BINARY-LONG.
+01 FL-IN                 PIC X(1024).
+01 FL-T                  PIC X(1024).
+01 FL-MODE               PIC X.
+01 FL-COUNT              BINARY-LONG.
+01 FL-D                  BINARY-LONG.
+01 FL-STACK.
+   05 FL-FR OCCURS 32.
+      10 FL-TY              PIC X(1024).
+      10 FL-ETY             PIC X(1024).
+      10 FL-BASE            BINARY-LONG.
+      10 FL-I               BINARY-LONG.
+      10 FL-N               BINARY-LONG.
+      10 FL-SIDX            BINARY-LONG.
+      10 FL-ESZ             BINARY-LONG.
+      10 FL-KIND            PIC X.
+01 LR-CUR                PIC X(1024).
+01 LR-ELEM               PIC X(1024).
+01 LR-START              BINARY-LONG.
+01 LR-CNT                BINARY-LONG.
+01 LR-S                  BINARY-LONG.
+01 LR-K                  BINARY-LONG.
+01 LR-K0                 BINARY-LONG.
+01 LR-J                  BINARY-LONG.
+01 LR-IDX                BINARY-LONG.
+01 AG-SRC                PIC X(128).
+01 AG-SRC2               PIC X(128).
+01 AG-DST                PIC X(128).
+01 AG-SK                 BINARY-LONG.
+01 AG-SK2                BINARY-LONG.
+01 AG-DK                 BINARY-LONG.
+01 AG-LF                 BINARY-LONG.
+01 AG-NL                 BINARY-LONG.
+01 AG-SCALAR             PIC X.
+01 AG-DIR                PIC X.
+01 AG-COND               PIC X(128).
+01 AGM-S                 PIC X(128).
+01 AGM-S2                PIC X(128).
+01 AGM-D                 PIC X(128).
+01 AG-BIG                PIC X(64).
 01 MG-T                  PIC X(128).
 01 MG-OUT                PIC X(64).
 01 MG-L                  BINARY-LONG.
@@ -1414,6 +1465,20 @@ START-FUNCTION.
         ELSE
             MOVE SPLIT-VAL(SJ) TO OPND
         END-IF
+        IF SPLIT-TY(SJ)(1:1) = "{" OR SPLIT-TY(SJ)(1:1) = "%"
+           OR SPLIT-TY(SJ)(1:1) = "[" OR SPLIT-TY(SJ)(1:2) = "<{"
+            *> an aggregate by value: CC-ARG(n) is the address of a copy
+            MOVE SJ TO NUM-VAL
+            PERFORM ED-NUM
+            MOVE SPACES TO AG-ADDR
+            STRING "CC-ARG(" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                   ")" DELIMITED BY SIZE INTO AG-ADDR
+            MOVE OPND TO AG-VAL
+            MOVE SPLIT-TY(SJ) TO FL-IN
+            MOVE "L" TO AG-DIR
+            PERFORM AGG-MEM
+            EXIT PERFORM CYCLE
+        END-IF
         PERFORM RESOLVE-OPERAND
         MOVE SPLIT-TY(SJ) TO HG-TY
         PERFORM HUGE-OF
@@ -1682,7 +1747,11 @@ TRANSLATE-INSTR.
         WHEN "icmp"
             PERFORM DO-ICMP
         WHEN "select"
+          IF A(3)(1:1) = "{" OR A(3)(1:1) = "%" OR A(3)(1:1) = "[" OR A(3)(1:2) = "<{"
+            PERFORM DO-AGG-SELECT
+          ELSE
             PERFORM DO-SELECT
+          END-IF
         WHEN "zext" WHEN "sext" WHEN "trunc"
         WHEN "bitcast" WHEN "ptrtoint" WHEN "inttoptr" WHEN "addrspacecast"
             PERFORM DO-CAST
@@ -1690,14 +1759,20 @@ TRANSLATE-INSTR.
             PERFORM DO-CMPXCHG
         WHEN "extractvalue"
             PERFORM DO-EXTRACTVALUE
+        WHEN "insertvalue"
+            PERFORM DO-INSERTVALUE
         WHEN "fence"
             *> one thread, one CPU, one COBOL runtime: nothing to order
             CONTINUE
         WHEN "freeze"
+          IF A(1)(1:1) = "{" OR A(1)(1:1) = "%" OR A(1)(1:1) = "[" OR A(1)(1:2) = "<{"
+            PERFORM DO-AGG-FREEZE
+          ELSE
             MOVE A(2) TO OPND
             PERFORM RESOLVE-OPERAND
             MOVE OPX TO M1
             PERFORM EMIT-MOVE-M1-DX
+          END-IF
         WHEN "alloca"
             PERFORM DO-ALLOCA
         WHEN "load"
@@ -3821,19 +3896,6 @@ COMPANION-SLOT.
     STRING "V(" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
            ")" DELIMITED BY SIZE INTO X3.
 
-*> extractvalue {T, i1} %agg, k
-DO-EXTRACTVALUE.
-    IF A(3) = "0"
-        MOVE A(2) TO OPND
-    ELSE
-        MOVE SPACES TO OPND
-        STRING A(2) DELIMITED BY SPACE "#" DELIMITED BY SIZE
-               A(3) DELIMITED BY SPACE INTO OPND
-    END-IF
-    PERFORM RESOLVE-OPERAND
-    MOVE OPX TO M1
-    PERFORM EMIT-MOVE-M1-DX.
-
 *> cmpxchg ptr p, T cmp, T new ...: single-threaded, so just do it.
 DO-CMPXCHG.
     MOVE A(3) TO TS-TY
@@ -3885,6 +3947,12 @@ DO-CMPXCHG.
 
 *> llvm.{s,u}{add,sub,mul}.with.overflow.iN -> result and overflow bit
 DO-OVERFLOW.
+    MOVE SPLIT-TY(1) TO HG-TY
+    PERFORM HUGE-OF
+    IF HG-W > 0
+        PERFORM HUGE-OVERFLOW
+        EXIT PARAGRAPH
+    END-IF
     MOVE SPLIT-TY(1) TO TY
     PERFORM TYPE-WIDTH
     PERFORM COMPANION-SLOT
@@ -4227,7 +4295,7 @@ END-ALLOCA-PROLOGUE.
 *> load T, ptr p
 DO-LOAD.
     MOVE A(1) TO TY
-    IF TY(1:1) = "{" OR TY(1:1) = "%"
+    IF TY(1:1) = "{" OR TY(1:1) = "%" OR TY(1:1) = "[" OR TY(1:2) = "<{"
         PERFORM DO-AGG-LOAD
         EXIT PARAGRAPH
     END-IF
@@ -4311,7 +4379,7 @@ DO-LOAD.
 *> store T v, ptr p
 DO-STORE.
     MOVE A(1) TO TY
-    IF TY(1:1) = "{" OR TY(1:1) = "%"
+    IF TY(1:1) = "{" OR TY(1:1) = "%" OR TY(1:1) = "[" OR TY(1:2) = "<{"
         PERFORM DO-AGG-STORE
         EXIT PARAGRAPH
     END-IF
@@ -4486,110 +4554,448 @@ ODD-WIDTH.
     PERFORM ED-NUM
     MOVE NUM-TXT TO OW-SB-TXT.
 
-*> A struct-typed SSA value (e.g. the {i32, i1} of an overflow
-*> intrinsic, which reg2mem spills to memory) lives in companion slots:
-*> field 0 in %v, field k in %v#k. Fields must be scalars.
-AG-SETUP.
-    MOVE A(1) TO TS-TY
-    PERFORM TYPE-SIZE
-    MOVE A(1) TO FS-NAME
-    PERFORM FIND-STRUCT
-    MOVE FS-IDX TO AG-S
-    MOVE ST-NF(AG-S) TO AG-NF.
+*> ------------------------------------------- aggregates as SSA values
+*> A struct or array value lives in one slot per scalar LEAF, in layout
+*> order, nested structs and arrays flattened: leaf 0 in %v itself, leaf k
+*> in "%v#k" (so an overflow intrinsic's {T, i1} is just a two-leaf
+*> aggregate). An i128 leaf has a VH slot, like any huge value.
+*> extractvalue/insertvalue pick ranges of leaves; load/store move each
+*> leaf to or from its offset; a by-value aggregate argument or result
+*> travels through memory (a copy on the stack, its address in a register).
 
-*> AG-F -> field type sized and punned (M1/M2/SZ-TXT), AG-OFF-TXT
-AG-FIELD.
-    MOVE ST-FTY(AG-S, AG-F) TO TY
-    IF TY(1:1) = "{" OR TY(1:1) = "%" OR TY(1:1) = "[" OR TY(1:1) = "<"
-        MOVE "nested aggregate inside a first-class struct value" TO FATAL-MSG
-        PERFORM FATAL
-    END-IF
-    MOVE TY TO TS-TY
-    PERFORM TYPE-SIZE
-    PERFORM SET-PUN-REGS
-    IF M1 = "WIDE"
-        MOVE "wide integer inside a first-class struct value" TO FATAL-MSG
-        PERFORM FATAL
-    END-IF
-    MOVE ST-FOFF(AG-S, AG-F) TO NUM-VAL
-    PERFORM ED-NUM
-    MOVE NUM-TXT TO AG-OFF-TXT.
+*> FL-IN (a type) -> FL-COUNT leaves; FL-MODE "S" also fills LF-*.
+*> Iterative (paragraphs can't recurse): a stack of open structs/arrays.
+FLATTEN.
+    MOVE 0 TO FL-COUNT
+    MOVE 1 TO FL-D
+    MOVE FL-IN TO FL-TY(1)
+    MOVE 0 TO FL-BASE(1)
+    MOVE SPACE TO FL-KIND(1)
+    PERFORM UNTIL FL-D = 0
+        IF FL-KIND(FL-D) = SPACE
+            PERFORM FL-OPEN
+        ELSE
+            IF FL-I(FL-D) < FL-N(FL-D)
+                ADD 1 TO FL-I(FL-D)
+                IF FL-D >= 32
+                    MOVE "cobolc: an aggregate nested over 32 deep" TO FATAL-MSG
+                    PERFORM FATAL
+                END-IF
+                IF FL-KIND(FL-D) = "S"
+                    MOVE ST-FTY(FL-SIDX(FL-D), FL-I(FL-D)) TO FL-TY(FL-D + 1)
+                    COMPUTE FL-BASE(FL-D + 1) = FL-BASE(FL-D)
+                        + ST-FOFF(FL-SIDX(FL-D), FL-I(FL-D))
+                ELSE
+                    MOVE FL-ETY(FL-D) TO FL-TY(FL-D + 1)
+                    COMPUTE FL-BASE(FL-D + 1) = FL-BASE(FL-D)
+                        + (FL-I(FL-D) - 1) * FL-ESZ(FL-D)
+                END-IF
+                ADD 1 TO FL-D
+                MOVE SPACE TO FL-KIND(FL-D)
+            ELSE
+                SUBTRACT 1 FROM FL-D
+            END-IF
+        END-IF
+    END-PERFORM
+    IF FL-MODE = "S"
+        MOVE FL-COUNT TO LF-N
+    END-IF.
 
-*> slot name for field AG-F of value AG-VAL -> OPND
-AG-SLOT-NAME.
+FL-OPEN.
+    MOVE FL-TY(FL-D) TO FL-T
+    EVALUATE TRUE
+        WHEN FL-T(1:1) = "{" OR FL-T(1:1) = "%" OR FL-T(1:2) = "<{"
+            MOVE FL-T TO TS-TY
+            PERFORM TYPE-SIZE
+            MOVE FL-T TO FS-NAME
+            PERFORM FIND-STRUCT
+            IF FS-IDX = 0
+                MOVE "cobolc: an aggregate value of an unknown struct type" TO FATAL-MSG
+                PERFORM FATAL
+            END-IF
+            MOVE "S" TO FL-KIND(FL-D)
+            MOVE FS-IDX TO FL-SIDX(FL-D)
+            MOVE ST-NF(FS-IDX) TO FL-N(FL-D)
+            MOVE 0 TO FL-I(FL-D)
+        WHEN FL-T(1:1) = "["
+            MOVE FL-T TO TS-TY
+            PERFORM ARRAY-ELEM
+            MOVE "A" TO FL-KIND(FL-D)
+            MOVE TS-N TO FL-N(FL-D)
+            MOVE TS-ELEM TO FL-ETY(FL-D)
+            MOVE TS-ELEM TO TS-TY
+            PERFORM TYPE-SIZE
+            MOVE TS-SIZE TO FL-ESZ(FL-D)
+            MOVE 0 TO FL-I(FL-D)
+        WHEN FL-T(1:1) = "<"
+            MOVE "cobolc: a vector inside an aggregate value (ROADMAP: vectors)" TO FATAL-MSG
+            PERFORM FATAL
+        WHEN OTHER
+            ADD 1 TO FL-COUNT
+            IF FL-COUNT > 512
+                MOVE "cobolc: an aggregate value with over 512 scalar leaves" TO FATAL-MSG
+                PERFORM FATAL
+            END-IF
+            IF FL-MODE = "S"
+                MOVE FL-T TO LF-TY(FL-COUNT)
+                MOVE FL-BASE(FL-D) TO LF-OFF(FL-COUNT)
+                MOVE FL-T TO HG-TY
+                PERFORM HUGE-OF
+                IF HG-W > 0
+                    MOVE "H" TO LF-CLS(FL-COUNT)
+                ELSE
+                    MOVE FL-T TO IW-TY
+                    PERFORM IS-WIDE-TY
+                    IF IW = "Y"
+                        MOVE "W" TO LF-CLS(FL-COUNT)
+                    ELSE
+                        MOVE "N" TO LF-CLS(FL-COUNT)
+                    END-IF
+                END-IF
+            END-IF
+            SUBTRACT 1 FROM FL-D
+    END-EVALUATE.
+
+*> LR-CUR (an aggregate type) and the indices A(LR-K0 .. AN) -> the leaves
+*> they select: LR-START (0-based), LR-CNT, and LR-CUR := their type
+LEAF-RANGE.
+    MOVE 0 TO LR-START
+    PERFORM VARYING LR-K FROM LR-K0 BY 1 UNTIL LR-K > AN
+        COMPUTE LR-IDX = FUNCTION NUMVAL(A(LR-K))
+        IF LR-CUR(1:1) = "["
+            MOVE LR-CUR TO TS-TY
+            PERFORM ARRAY-ELEM
+            MOVE TS-ELEM TO LR-ELEM
+            MOVE LR-ELEM TO FL-IN
+            MOVE "C" TO FL-MODE
+            PERFORM FLATTEN
+            COMPUTE LR-START = LR-START + LR-IDX * FL-COUNT
+            MOVE LR-ELEM TO LR-CUR
+        ELSE
+            MOVE LR-CUR TO TS-TY
+            PERFORM TYPE-SIZE
+            MOVE LR-CUR TO FS-NAME
+            PERFORM FIND-STRUCT
+            IF FS-IDX = 0 OR LR-IDX >= ST-NF(FS-IDX)
+                MOVE "cobolc: extractvalue/insertvalue index out of range" TO FATAL-MSG
+                PERFORM FATAL
+            END-IF
+            MOVE FS-IDX TO LR-S
+            PERFORM VARYING LR-J FROM 1 BY 1 UNTIL LR-J > LR-IDX
+                MOVE ST-FTY(LR-S, LR-J) TO FL-IN
+                MOVE "C" TO FL-MODE
+                PERFORM FLATTEN
+                ADD FL-COUNT TO LR-START
+            END-PERFORM
+            MOVE ST-FTY(LR-S, LR-IDX + 1) TO LR-CUR
+        END-IF
+    END-PERFORM
+    MOVE LR-CUR TO FL-IN
+    MOVE "C" TO FL-MODE
+    PERFORM FLATTEN
+    MOVE FL-COUNT TO LR-CNT.
+
+*> name AG-SRC/AG-DST and leaf k -> OPND ("%v" or "%v#k")
+LEAF-NAME-SRC.
     MOVE SPACES TO OPND
-    IF AG-F = 1
-        MOVE AG-VAL TO OPND
+    IF AG-SK = 0
+        MOVE AG-SRC TO OPND
     ELSE
-        COMPUTE NUM-VAL = AG-F - 1
+        MOVE AG-SK TO NUM-VAL
         PERFORM ED-NUM
-        STRING AG-VAL DELIMITED BY SPACE "#" DELIMITED BY SIZE
+        STRING AG-SRC DELIMITED BY SPACE "#" DELIMITED BY SIZE
                NUM-TXT DELIMITED BY SPACE INTO OPND
     END-IF.
 
+LEAF-NAME-DST.
+    MOVE SPACES TO OPND
+    IF AG-DK = 0
+        MOVE AG-DST TO OPND
+    ELSE
+        MOVE AG-DK TO NUM-VAL
+        PERFORM ED-NUM
+        STRING AG-DST DELIMITED BY SPACE "#" DELIMITED BY SIZE
+               NUM-TXT DELIMITED BY SPACE INTO OPND
+    END-IF.
+
+*> Leaf AG-LF of LF-* (its class and type): AGM-D := slot of AG-DST's leaf
+*> AG-DK; AGM-S := AG-SRC's leaf AG-SK, or zeros for undef/poison/
+*> zeroinitializer, or (AG-SCALAR = "Y") AG-SRC itself as a scalar value.
+*> A literal i128 is emitted into CC-H1 first.
+AG-LEAF-TEXTS.
+    IF LF-CLS(AG-LF) = "H"
+        MOVE "Y" TO FN-HUGE
+    END-IF
+    PERFORM LEAF-NAME-DST
+    PERFORM RESOLVE-OPERAND
+    MOVE OPX TO AGM-D
+    IF LF-CLS(AG-LF) = "H"
+        MOVE OPX TO MS-SRC
+        PERFORM HUGE-OPERAND
+        MOVE HG-VS TO AGM-D
+    END-IF
+    EVALUATE TRUE
+        WHEN AG-SRC = "undef" OR AG-SRC = "poison" OR AG-SRC = "zeroinitializer"
+            IF LF-CLS(AG-LF) = "H"
+                MOVE "LOW-VALUES" TO AGM-S
+            ELSE
+                MOVE "ZERO" TO AGM-S
+            END-IF
+        WHEN AG-SRC(1:1) = "%" OR AG-SCALAR = "Y"
+            IF AG-SCALAR = "Y"
+                MOVE AG-SRC TO OPND
+            ELSE
+                PERFORM LEAF-NAME-SRC
+            END-IF
+            IF LF-CLS(AG-LF) = "H"
+                PERFORM HUGE-RESOLVE
+                MOVE OPX TO MS-SRC
+                PERFORM HUGE-OPERAND
+                MOVE HG-VS TO AGM-S
+            ELSE
+                MOVE LF-TY(AG-LF) TO FCTX
+                PERFORM RESOLVE-OPERAND
+                MOVE OPX TO AGM-S
+            END-IF
+        WHEN OTHER
+            MOVE SPACES TO FATAL-MSG
+            STRING "cobolc: an aggregate constant (" DELIMITED BY SIZE
+                   AG-SRC DELIMITED BY SPACE
+                   ") as a value; only undef, poison and zeroinitializer (ROADMAP: aggregates)"
+                   DELIMITED BY SIZE INTO FATAL-MSG
+            PERFORM FATAL
+    END-EVALUATE.
+
+AG-MOVE-LEAF.
+    PERFORM AG-LEAF-TEXTS
+    MOVE SPACES TO E-LINE
+    STRING "    MOVE " DELIMITED BY SIZE AGM-S DELIMITED BY SPACE
+           " TO " DELIMITED BY SIZE AGM-D DELIMITED BY SPACE
+           "." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT.
+
+*> extractvalue AGG %v, i, j...: leaves [LR-START, +LR-CNT) of %v are the
+*> result's leaves 0.. (one leaf: a scalar in DST's own slot)
+DO-EXTRACTVALUE.
+    MOVE A(1) TO FL-IN
+    MOVE "S" TO FL-MODE
+    PERFORM FLATTEN
+    MOVE A(1) TO LR-CUR
+    MOVE 3 TO LR-K0
+    PERFORM LEAF-RANGE
+    MOVE A(2) TO AG-SRC
+    MOVE DST TO AG-DST
+    MOVE "N" TO AG-SCALAR
+    PERFORM VARYING AG-DK FROM 0 BY 1 UNTIL AG-DK >= LR-CNT
+        COMPUTE AG-SK = LR-START + AG-DK
+        COMPUTE AG-LF = AG-SK + 1
+        PERFORM AG-MOVE-LEAF
+    END-PERFORM.
+
+*> insertvalue AGG %base, T %elt, i, j...: every leaf of %base, except the
+*> range the indices pick, which comes from %elt
+DO-INSERTVALUE.
+    MOVE A(1) TO FL-IN
+    MOVE "S" TO FL-MODE
+    PERFORM FLATTEN
+    MOVE LF-N TO AG-NL
+    MOVE A(1) TO LR-CUR
+    MOVE 5 TO LR-K0
+    PERFORM LEAF-RANGE
+    MOVE DST TO AG-DST
+    PERFORM VARYING AG-DK FROM 0 BY 1 UNTIL AG-DK >= AG-NL
+        COMPUTE AG-LF = AG-DK + 1
+        IF AG-DK >= LR-START AND AG-DK < LR-START + LR-CNT
+            MOVE A(4) TO AG-SRC
+            COMPUTE AG-SK = AG-DK - LR-START
+            MOVE "N" TO AG-SCALAR
+            IF A(3)(1:1) NOT = "{" AND A(3)(1:1) NOT = "%" AND A(3)(1:1) NOT = "["
+               AND A(3)(1:1) NOT = "<"
+                MOVE "Y" TO AG-SCALAR
+            END-IF
+            IF A(4) = "undef" OR A(4) = "poison" OR A(4) = "zeroinitializer"
+                MOVE "N" TO AG-SCALAR
+            END-IF
+        ELSE
+            MOVE A(2) TO AG-SRC
+            MOVE AG-DK TO AG-SK
+            MOVE "N" TO AG-SCALAR
+        END-IF
+        PERFORM AG-MOVE-LEAF
+    END-PERFORM.
+
+*> select i1 %c, AGG %a, AGG %b (or freeze AGG %a: AG-SRC2 spaces)
+DO-AGG-SELECT.
+    MOVE A(3) TO FL-IN
+    MOVE "S" TO FL-MODE
+    PERFORM FLATTEN
+    MOVE A(2) TO OPND
+    PERFORM RESOLVE-OPERAND
+    MOVE OPE TO AG-COND
+    MOVE DST TO AG-DST
+    MOVE "N" TO AG-SCALAR
+    PERFORM VARYING AG-DK FROM 0 BY 1 UNTIL AG-DK >= LF-N
+        COMPUTE AG-LF = AG-DK + 1
+        MOVE AG-DK TO AG-SK
+        MOVE A(6) TO AG-SRC
+        PERFORM AG-LEAF-TEXTS
+        MOVE AGM-S TO AGM-S2
+        MOVE A(4) TO AG-SRC
+        PERFORM AG-LEAF-TEXTS
+        MOVE SPACES TO E-LINE
+        STRING "    IF " DELIMITED BY SIZE AG-COND DELIMITED BY "  "
+               " NOT = 0 MOVE " DELIMITED BY SIZE AGM-S DELIMITED BY SPACE
+               " TO " DELIMITED BY SIZE AGM-D DELIMITED BY SPACE
+               " ELSE MOVE " DELIMITED BY SIZE AGM-S2 DELIMITED BY SPACE
+               " TO " DELIMITED BY SIZE AGM-D DELIMITED BY SPACE
+               " END-IF." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+    END-PERFORM.
+
+DO-AGG-FREEZE.
+    MOVE A(1) TO FL-IN
+    MOVE "S" TO FL-MODE
+    PERFORM FLATTEN
+    MOVE A(2) TO AG-SRC
+    MOVE DST TO AG-DST
+    MOVE "N" TO AG-SCALAR
+    PERFORM VARYING AG-DK FROM 0 BY 1 UNTIL AG-DK >= LF-N
+        COMPUTE AG-LF = AG-DK + 1
+        MOVE AG-DK TO AG-SK
+        PERFORM AG-MOVE-LEAF
+    END-PERFORM.
+
+*> Move every leaf of value AG-VAL (type FL-IN) between its slots and
+*> memory at AG-ADDR (an address expression): AG-DIR "L" loads, "S" stores.
+AGG-MEM.
+    MOVE "S" TO FL-MODE
+    PERFORM FLATTEN
+    IF AG-DIR = "S" AND AG-VAL(1:1) NOT = "%" AND AG-VAL NOT = "undef"
+       AND AG-VAL NOT = "poison" AND AG-VAL NOT = "zeroinitializer"
+        MOVE "cobolc: storing an aggregate constant literal (ROADMAP: aggregates)" TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    MOVE AG-VAL TO AG-SRC AG-DST
+    MOVE "N" TO AG-SCALAR
+    PERFORM VARYING AG-LF FROM 1 BY 1 UNTIL AG-LF > LF-N
+        COMPUTE AG-SK = AG-LF - 1
+        MOVE AG-SK TO AG-DK
+        IF LF-CLS(AG-LF) = "W"
+            MOVE SPACES TO FATAL-MSG
+            STRING "cobolc: a " DELIMITED BY SIZE LF-TY(AG-LF) DELIMITED BY SPACE
+                   " (65-120 bits) inside an aggregate in memory (ROADMAP 19b)"
+                   DELIMITED BY SIZE INTO FATAL-MSG
+            PERFORM FATAL
+        END-IF
+        IF AG-DIR = "S" AND AG-VAL(1:1) NOT = "%"
+            IF LF-CLS(AG-LF) = "H"
+                MOVE "LOW-VALUES" TO AGM-S
+            ELSE
+                MOVE "ZERO" TO AGM-S
+            END-IF
+            IF LF-CLS(AG-LF) = "H"
+                MOVE "Y" TO FN-HUGE
+            END-IF
+        ELSE
+            PERFORM AG-LEAF-TEXTS
+        END-IF
+        *> AGM-D is the leaf's slot (AG-DST = AG-VAL)
+        MOVE LF-OFF(AG-LF) TO NUM-VAL
+        PERFORM ED-NUM
+        MOVE NUM-TXT TO AG-OFF-TXT
+        IF LF-CLS(AG-LF) = "H"
+            MOVE LF-TY(AG-LF) TO HG-TY
+            PERFORM HUGE-OF
+            COMPUTE NUM-VAL = HG-W / 8
+            PERFORM ED-NUM
+            MOVE SPACES TO E-LINE
+            IF AG-DIR = "L"
+                STRING "    MOVE CC-MEM(" DELIMITED BY SIZE AG-ADDR DELIMITED BY "  "
+                       " + " DELIMITED BY SIZE AG-OFF-TXT DELIMITED BY SPACE
+                       " + 1:" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                       ") TO " DELIMITED BY SIZE AGM-D DELIMITED BY SPACE
+                       "(1:" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                       ")." DELIMITED BY SIZE INTO E-LINE
+                PERFORM EMIT
+                MOVE AGM-D TO HG-VD
+                COMPUTE HG-MB = HG-W / 8
+                PERFORM EMIT-HUGE-FILL
+            ELSE
+                IF AGM-S = "LOW-VALUES"
+                    STRING "    MOVE LOW-VALUES TO CC-MEM(" DELIMITED BY SIZE
+                           AG-ADDR DELIMITED BY "  "
+                           " + " DELIMITED BY SIZE AG-OFF-TXT DELIMITED BY SPACE
+                           " + 1:" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                           ")." DELIMITED BY SIZE INTO E-LINE
+                ELSE
+                    STRING "    MOVE " DELIMITED BY SIZE AGM-D DELIMITED BY SPACE
+                           "(1:" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                           ") TO CC-MEM(" DELIMITED BY SIZE AG-ADDR DELIMITED BY "  "
+                           " + " DELIMITED BY SIZE AG-OFF-TXT DELIMITED BY SPACE
+                           " + 1:" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                           ")." DELIMITED BY SIZE INTO E-LINE
+                END-IF
+                PERFORM EMIT
+            END-IF
+        ELSE
+            MOVE LF-TY(AG-LF) TO TS-TY
+            PERFORM TYPE-SIZE
+            PERFORM SET-PUN-REGS
+            MOVE SPACES TO E-LINE
+            IF AG-DIR = "L"
+                STRING "    MOVE CC-MEM(" DELIMITED BY SIZE AG-ADDR DELIMITED BY "  "
+                       " + " DELIMITED BY SIZE AG-OFF-TXT DELIMITED BY SPACE
+                       " + 1:" DELIMITED BY SIZE SZ-TXT DELIMITED BY SPACE
+                       ") TO " DELIMITED BY SIZE M2 DELIMITED BY SPACE
+                       "." DELIMITED BY SIZE INTO E-LINE
+                PERFORM EMIT
+                MOVE SPACES TO E-LINE
+                STRING "    MOVE " DELIMITED BY SIZE M1 DELIMITED BY SPACE
+                       " TO " DELIMITED BY SIZE AGM-D DELIMITED BY SPACE
+                       "." DELIMITED BY SIZE INTO E-LINE
+                PERFORM EMIT
+            ELSE
+                IF AG-VAL(1:1) = "%"
+                    MOVE AGM-D TO AGM-S
+                END-IF
+                STRING "    MOVE " DELIMITED BY SIZE AGM-S DELIMITED BY SPACE
+                       " TO " DELIMITED BY SIZE M1 DELIMITED BY SPACE
+                       "." DELIMITED BY SIZE INTO E-LINE
+                PERFORM EMIT
+                MOVE SPACES TO E-LINE
+                STRING "    MOVE " DELIMITED BY SIZE M2 DELIMITED BY SPACE
+                       " TO CC-MEM(" DELIMITED BY SIZE AG-ADDR DELIMITED BY "  "
+                       " + " DELIMITED BY SIZE AG-OFF-TXT DELIMITED BY SPACE
+                       " + 1:" DELIMITED BY SIZE SZ-TXT DELIMITED BY SPACE
+                       ")." DELIMITED BY SIZE INTO E-LINE
+                PERFORM EMIT
+            END-IF
+        END-IF
+    END-PERFORM.
+
 DO-AGG-LOAD.
-    PERFORM AG-SETUP
     MOVE A(3) TO OPND
     PERFORM RESOLVE-OPERAND
     MOVE OPE TO AG-ADDR
     MOVE DST TO AG-VAL
-    PERFORM VARYING AG-F FROM 1 BY 1 UNTIL AG-F > AG-NF
-        PERFORM AG-FIELD
-        PERFORM AG-SLOT-NAME
-        PERFORM RESOLVE-OPERAND
-        MOVE OPX TO AG-SLOT
-        MOVE SPACES TO E-LINE
-        STRING "    MOVE CC-MEM(" DELIMITED BY SIZE AG-ADDR DELIMITED BY SPACE
-               " + " DELIMITED BY SIZE AG-OFF-TXT DELIMITED BY SPACE
-               " + 1:" DELIMITED BY SIZE SZ-TXT DELIMITED BY SPACE
-               ") TO " DELIMITED BY SIZE M2 DELIMITED BY SPACE
-               "." DELIMITED BY SIZE INTO E-LINE
-        PERFORM EMIT
-        MOVE SPACES TO E-LINE
-        STRING "    MOVE " DELIMITED BY SIZE M1 DELIMITED BY SPACE
-               " TO " DELIMITED BY SIZE AG-SLOT DELIMITED BY SPACE
-               "." DELIMITED BY SIZE INTO E-LINE
-        PERFORM EMIT
-    END-PERFORM.
+    MOVE A(1) TO FL-IN
+    MOVE "L" TO AG-DIR
+    PERFORM AGG-MEM.
 
 DO-AGG-STORE.
-    PERFORM AG-SETUP
     MOVE A(4) TO OPND
     PERFORM RESOLVE-OPERAND
     MOVE OPE TO AG-ADDR
     MOVE A(2) TO AG-VAL
-    IF AG-VAL(1:1) NOT = "%" AND AG-VAL NOT = "undef" AND AG-VAL NOT = "poison"
-       AND AG-VAL NOT = "zeroinitializer"
-        MOVE "storing a struct constant literal (not supported)" TO FATAL-MSG
-        PERFORM FATAL
-    END-IF
-    PERFORM VARYING AG-F FROM 1 BY 1 UNTIL AG-F > AG-NF
-        PERFORM AG-FIELD
-        IF AG-VAL(1:1) = "%"
-            PERFORM AG-SLOT-NAME
-            PERFORM RESOLVE-OPERAND
-        ELSE
-            MOVE "0" TO OPX
-        END-IF
-        MOVE SPACES TO E-LINE
-        STRING "    MOVE " DELIMITED BY SIZE OPX DELIMITED BY SPACE
-               " TO " DELIMITED BY SIZE M1 DELIMITED BY SPACE
-               "." DELIMITED BY SIZE INTO E-LINE
-        PERFORM EMIT
-        MOVE SPACES TO E-LINE
-        STRING "    MOVE " DELIMITED BY SIZE M2 DELIMITED BY SPACE
-               " TO CC-MEM(" DELIMITED BY SIZE AG-ADDR DELIMITED BY SPACE
-               " + " DELIMITED BY SIZE AG-OFF-TXT DELIMITED BY SPACE
-               " + 1:" DELIMITED BY SIZE SZ-TXT DELIMITED BY SPACE
-               ")." DELIMITED BY SIZE INTO E-LINE
-        PERFORM EMIT
-    END-PERFORM.
+    MOVE A(1) TO FL-IN
+    MOVE "S" TO AG-DIR
+    PERFORM AGG-MEM.
 
 *> A whole struct/array as one SSA value (clang -O1 mostly uses memcpy
 *> instead, but it can happen).
 REJECT-AGGREGATE.
     IF TY(1:1) = "%" OR TY(1:1) = "{" OR TY(1:1) = "<" OR TY(1:1) = "["
-        MOVE "load/store of a whole aggregate (ROADMAP: first-class aggregates)"
+        MOVE "cobolc: load/store of a vector (ROADMAP: vectors)"
             TO FATAL-MSG
         PERFORM FATAL
     END-IF.
@@ -4786,9 +5192,15 @@ DO-CALL.
         END-IF
     END-PERFORM
     MOVE 0 TO K2
+    *> the callee carries its arguments, "@f(...)": a result type such as
+    *> %struct.Pt starts with "%" too, but has no "("
     PERFORM VARYING K FROM 1 BY 1 UNTIL K > AN OR K2 > 0
         IF A(K)(1:1) = "@" OR A(K)(1:1) = "%"
-            MOVE K TO K2
+            MOVE 0 TO PP
+            INSPECT A(K) TALLYING PP FOR ALL "("
+            IF PP > 0
+                MOVE K TO K2
+            END-IF
         END-IF
     END-PERFORM
     IF K2 = 0
@@ -4999,6 +5411,11 @@ EMIT-ARG-MOVES.
             FOR CHARACTERS BEFORE INITIAL "byval("
         IF BV-POS < 8192
             PERFORM EMIT-BYVAL-COPY
+        ELSE
+            IF SPLIT-TY(SJ)(1:1) = "{" OR SPLIT-TY(SJ)(1:1) = "%"
+               OR SPLIT-TY(SJ)(1:1) = "[" OR SPLIT-TY(SJ)(1:2) = "<{"
+                PERFORM EMIT-AGG-ARG
+            END-IF
         END-IF
     END-PERFORM
     IF VA-MODE = "Y"
@@ -5215,6 +5632,47 @@ EMIT-BYVAL-COPY.
            "." DELIMITED BY SIZE INTO E-LINE
     PERFORM EMIT.
 
+*> An aggregate passed by value (IR from other front ends): its leaves go
+*> to a fresh stack slot, as for byval, and the callee gets the address.
+EMIT-AGG-ARG.
+    PERFORM SAVE-SP-ONCE
+    MOVE SPLIT-TY(SJ) TO TS-TY
+    PERFORM TYPE-SIZE
+    COMPUTE NUM-VAL = TS-SIZE + 15
+    COMPUTE NUM-VAL = NUM-VAL - FUNCTION MOD(NUM-VAL, 16)
+    IF NUM-VAL = 0
+        MOVE 16 TO NUM-VAL
+    END-IF
+    PERFORM ED-NUM
+    MOVE SPACES TO E-LINE
+    STRING "    SUBTRACT " DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+           " FROM CC-SP." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    MOVE "CC-SP" TO AG-ADDR
+    MOVE SPLIT-VAL(SJ) TO AG-VAL
+    MOVE SPLIT-TY(SJ) TO FL-IN
+    MOVE "S" TO AG-DIR
+    PERFORM AGG-MEM
+    MOVE LINE-NO TO NUM-VAL
+    PERFORM ED-NUM
+    MOVE SPACES TO BV-NAME
+    STRING "%__aggval.arg." DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+           "." DELIMITED BY SIZE INTO BV-NAME
+    MOVE SJ TO NUM-VAL
+    PERFORM ED-NUM
+    MOVE SPACES TO LK-NAME
+    STRING BV-NAME DELIMITED BY SPACE NUM-TXT DELIMITED BY SPACE
+           INTO LK-NAME
+    PERFORM FIND-LOCAL
+    MOVE LK-VAL TO NUM-VAL
+    PERFORM ED-NUM
+    STRING "V(" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+           ")" DELIMITED BY SIZE INTO BV-REF(SJ)
+    MOVE SPACES TO E-LINE
+    STRING "    MOVE CC-SP TO " DELIMITED BY SIZE BV-REF(SJ) DELIMITED BY SPACE
+           "." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT.
+
 EMIT-BYVAL-RESTORE.
     IF BV-ANY = "Y"
         MOVE SPACES TO E-LINE
@@ -5224,6 +5682,16 @@ EMIT-BYVAL-RESTORE.
     END-IF.
 
 EMIT-RET-MOVE.
+    IF DST NOT = SPACES AND (CALL-RTY(1:1) = "{" OR CALL-RTY(1:1) = "%"
+                             OR CALL-RTY(1:1) = "[" OR CALL-RTY(1:2) = "<{")
+        *> an aggregate result: the callee left it in memory at CC-RET
+        MOVE "CC-RET" TO AG-ADDR
+        MOVE DST TO AG-VAL
+        MOVE CALL-RTY TO FL-IN
+        MOVE "L" TO AG-DIR
+        PERFORM AGG-MEM
+        EXIT PARAGRAPH
+    END-IF
     IF DST NOT = SPACES
         MOVE CALL-RTY TO HG-TY
         PERFORM HUGE-OF
@@ -5251,6 +5719,19 @@ EMIT-RET-MOVE.
     END-IF.
 
 DO-INTRINSIC.
+    IF CALLEE = "llvm.fabs.f128" OR CALLEE = "llvm.copysign.f128"
+       OR CALLEE = "llvm.fmuladd.f128" OR CALLEE = "llvm.fma.f128"
+        PERFORM TF-INTRINSIC
+        EXIT PARAGRAPH
+    END-IF
+    IF CALLEE(1:10) = "llvm.fshl." OR CALLEE(1:10) = "llvm.fshr."
+        MOVE SPLIT-TY(1) TO HG-TY
+        PERFORM HUGE-OF
+        IF HG-W > 0
+            PERFORM HUGE-FUNNEL
+            EXIT PARAGRAPH
+        END-IF
+    END-IF
     IF CALLEE(1:10) = "llvm.smax." OR CALLEE(1:10) = "llvm.smin."
        OR CALLEE(1:10) = "llvm.umax." OR CALLEE(1:10) = "llvm.umin."
        OR CALLEE(1:9) = "llvm.abs."
@@ -5551,6 +6032,23 @@ DO-INTRINSIC.
             MOVE FW TO FO-W
             MOVE 0 TO FO-W2
             PERFORM EMIT-FOP
+        WHEN CALLEE(1:11) = "llvm.frexp."
+            *> { mantissa in [0.5, 1), exponent }: a two-leaf aggregate
+            MOVE SPLIT-TY(1) TO TY FCTX
+            PERFORM FTYPE-WIDTH
+            MOVE SPLIT-VAL(1) TO OPND
+            PERFORM RESOLVE-OPERAND
+            MOVE OPX TO FO-A
+            MOVE SPACES TO FO-B FO-PRED
+            MOVE "FRX" TO FO-OP
+            MOVE FW TO FO-W
+            MOVE 0 TO FO-W2
+            PERFORM EMIT-FOP
+            PERFORM COMPANION-SLOT
+            MOVE SPACES TO E-LINE
+            STRING "    MOVE FOP-W2 TO " DELIMITED BY SIZE X3 DELIMITED BY SPACE
+                   "." DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
         WHEN CALLEE(1:10) = "llvm.sqrt."
             MOVE SPLIT-TY(1) TO TY FCTX
             PERFORM FTYPE-WIDTH
@@ -5784,6 +6282,23 @@ HUGE-DISPATCH.
         WHEN "icmp"
             MOVE A(2) TO HG-TY
             PERFORM HUGE-OF
+        WHEN "fadd" WHEN "fsub" WHEN "fmul" WHEN "fdiv" WHEN "frem" WHEN "fneg"
+            MOVE A(1) TO HG-TY
+            PERFORM HUGE-OF
+        WHEN "fcmp"
+            MOVE A(2) TO HG-TY
+            PERFORM HUGE-OF
+        WHEN "fpext" WHEN "fptrunc" WHEN "fptosi" WHEN "fptoui" WHEN "sitofp"
+        WHEN "uitofp" WHEN "bitcast"
+            *> fp128 on either side (or i128 to i128)
+            MOVE A(4) TO HG-TY
+            PERFORM HUGE-OF
+            MOVE HG-W TO HG-W2
+            MOVE A(1) TO HG-TY
+            PERFORM HUGE-OF
+            IF HG-W2 > 0 AND HG-W = 0
+                MOVE HG-W2 TO HG-W
+            END-IF
         WHEN "zext" WHEN "sext" WHEN "trunc"
             MOVE A(4) TO HG-TY
             PERFORM HUGE-OF
@@ -5811,6 +6326,11 @@ HUGE-DISPATCH.
         WHEN "select" PERFORM HUGE-SELECT
         WHEN "icmp"  PERFORM HUGE-ICMP
         WHEN "zext" WHEN "sext" WHEN "trunc" PERFORM HUGE-CAST
+        WHEN "fadd" WHEN "fsub" WHEN "fmul" WHEN "fdiv" WHEN "frem" PERFORM TF-BINOP
+        WHEN "fneg"  PERFORM TF-FNEG
+        WHEN "fcmp"  PERFORM TF-FCMP
+        WHEN "fpext" WHEN "fptrunc" WHEN "fptosi" WHEN "fptoui" WHEN "sitofp"
+        WHEN "uitofp" WHEN "bitcast" PERFORM TF-CAST
         WHEN "freeze"
             MOVE A(2) TO OPND
             PERFORM HUGE-RESOLVE
@@ -5835,6 +6355,11 @@ HUGE-DISPATCH.
 *> (A cheap test first: i121 and up have three digits.)
 HUGE-OF.
     MOVE 0 TO HG-W
+    IF HG-TY = "fp128"
+        *> long double on wasm32: IEEE binary128, raw bits in a VH slot
+        MOVE 128 TO HG-W
+        EXIT PARAGRAPH
+    END-IF
     IF HG-TY(1:1) NOT = "i" OR HG-TY(4:1) IS NOT NUMERIC
         EXIT PARAGRAPH
     END-IF
@@ -5858,6 +6383,7 @@ HUGE-OF.
 *> (RESOLVE-OPERAND refuses one past 64 bits)
 HUGE-RESOLVE.
     IF (OPND(1:1) IS NUMERIC) OR (OPND(1:1) = "-" AND OPND(2:1) IS NUMERIC)
+       OR OPND(1:3) = "0xL"
         MOVE OPND TO OPX OPE
     ELSE
         PERFORM RESOLVE-OPERAND
@@ -5874,6 +6400,7 @@ HUGE-OPERAND.
     ELSE
         *> (not IS-LITERAL: TEST-NUMVAL gives up on 40-digit numbers)
         IF (MS-SRC(1:1) IS NUMERIC) OR (MS-SRC(1:1) = "-" AND MS-SRC(2:1) IS NUMERIC)
+           OR MS-SRC(1:3) = "0xL"
             MOVE "Y" TO MS-LIT
         ELSE
             MOVE "N" TO MS-LIT
@@ -5903,6 +6430,21 @@ HUGE-DEST.
 *> HL-SRC (a decimal integer of any length) -> HL-HEX, 32 bytes of two's
 *> complement, little-endian, in hex: long division by 256, digit by digit
 HUGE-LIT.
+    IF HL-SRC(1:3) = "0xL"
+        *> fp128: LLVM writes the low 64 bits, then the high 64, each in
+        *> hex; memory wants bytes low to high, then the sign repeated
+        MOVE SPACES TO HL-HEX
+        PERFORM VARYING HL-I FROM 1 BY 1 UNTIL HL-I > 8
+            MOVE HL-SRC(4 + 16 - 2 * HL-I:2) TO HL-HEX(2 * HL-I - 1:2)
+            MOVE HL-SRC(20 + 16 - 2 * HL-I:2) TO HL-HEX(2 * HL-I + 15:2)
+        END-PERFORM
+        IF HL-SRC(20:1) >= "8" AND HL-SRC(20:1) NOT = SPACE
+            MOVE ALL "F" TO HL-HEX(33:32)
+        ELSE
+            MOVE ALL "0" TO HL-HEX(33:32)
+        END-IF
+        EXIT PARAGRAPH
+    END-IF
     MOVE "N" TO HL-NEG
     MOVE 0 TO HL-LEN
     PERFORM VARYING HL-I FROM 1 BY 1 UNTIL HL-I > 128
@@ -6300,7 +6842,7 @@ EMIT-HUGE-HOP.
            '" ' DELIMITED BY SIZE HG-T3 DELIMITED BY SPACE
            " " DELIMITED BY SIZE HG-VS DELIMITED BY SPACE
            " " DELIMITED BY SIZE HG-T1 DELIMITED BY SPACE
-           " END-CALL." DELIMITED BY SIZE INTO E-LINE
+           " CC-H3 END-CALL." DELIMITED BY SIZE INTO E-LINE
     PERFORM EMIT.
 
 *> icmp ult/ule/ugt/uge/slt/sle/sgt/sge: the runtime writes "<", "=" or
@@ -6373,6 +6915,100 @@ EMIT-HUGE-PICK.
            " END-IF." DELIMITED BY SIZE INTO E-LINE
     PERFORM EMIT.
 
+*> llvm.{s,u}{add,sub,mul}.with.overflow on a huge type (HG-W set): the
+*> result in the aggregate's VH slot, the flag in its companion "%r#1"
+HUGE-OVERFLOW.
+    IF HG-W > 128
+        MOVE "cobolc: with.overflow on an integer wider than 128 bits (ROADMAP 19b)" TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    MOVE "Y" TO FN-HUGE
+    EVALUATE CALLEE(6:4)
+        WHEN "sadd" MOVE "A" TO HG-OPC
+        WHEN "uadd" MOVE "B" TO HG-OPC
+        WHEN "ssub" MOVE "D" TO HG-OPC
+        WHEN "usub" MOVE "E" TO HG-OPC
+        WHEN "smul" MOVE "M" TO HG-OPC
+        WHEN "umul" MOVE "N" TO HG-OPC
+    END-EVALUATE
+    MOVE SPLIT-VAL(1) TO HG-A
+    MOVE SPLIT-VAL(2) TO HG-B
+    MOVE HG-A TO OPND
+    PERFORM HUGE-RESOLVE
+    MOVE OPX TO HG-A
+    MOVE HG-B TO OPND
+    PERFORM HUGE-RESOLVE
+    MOVE OPX TO HG-B
+    PERFORM COMPANION-SLOT
+    PERFORM HUGE-DEST
+    MOVE HG-VD TO HG-T1
+    PERFORM EMIT-HUGE-HOP
+    MOVE SPACES TO E-LINE
+    STRING '    IF CC-H3(1:1) = "1" MOVE CC-ONE TO ' DELIMITED BY SIZE X3 DELIMITED BY SPACE
+           " ELSE MOVE ZERO TO " DELIMITED BY SIZE X3 DELIMITED BY SPACE
+           " END-IF." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT.
+
+*> llvm.fshl/fshr on a huge type by a constant c (compiler-rt's long
+*> double code shifts an i128 pair by 1): fshl = (a << c) | (b >> (N - c)),
+*> fshr = (a << (N - c)) | (b >> c), two runtime shifts and a CBL_OR
+HUGE-FUNNEL.
+    MOVE "Y" TO FN-HUGE
+    MOVE SPLIT-VAL(3) TO MS-SRC
+    PERFORM IS-LITERAL
+    IF MS-LIT = "N"
+        MOVE "cobolc: a funnel shift of an integer wider than 120 bits by a variable amount (ROADMAP 19b)"
+            TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    COMPUTE HG-K = FUNCTION MOD(FUNCTION NUMVAL(SPLIT-VAL(3)), HG-W)
+    PERFORM HUGE-DEST
+    IF HG-K = 0
+        *> fshl by 0 is a, fshr by 0 is b
+        IF CALLEE(9:1) = "l"
+            MOVE SPLIT-VAL(1) TO OPND
+        ELSE
+            MOVE SPLIT-VAL(2) TO OPND
+        END-IF
+        PERFORM HUGE-RESOLVE
+        MOVE OPX TO MS-SRC
+        MOVE "CC-H1" TO HG-LREG
+        PERFORM HUGE-OPERAND
+        MOVE SPACES TO E-LINE
+        STRING "    MOVE " DELIMITED BY SIZE HG-VS DELIMITED BY SPACE
+               " TO " DELIMITED BY SIZE HG-VD DELIMITED BY SPACE "." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+        EXIT PARAGRAPH
+    END-IF
+    IF CALLEE(9:1) = "r"
+        COMPUTE HG-K = HG-W - HG-K
+    END-IF
+    *> a << k into the destination
+    MOVE SPLIT-VAL(1) TO OPND
+    PERFORM HUGE-RESOLVE
+    MOVE OPX TO HG-A
+    MOVE HG-K TO NUM-VAL
+    PERFORM ED-NUM
+    MOVE NUM-TXT TO HG-B
+    MOVE "<" TO HG-OPC
+    MOVE HG-VD TO HG-T1
+    PERFORM EMIT-HUGE-HOP
+    *> b >> (N - k) into CC-H3, then OR it in
+    MOVE SPLIT-VAL(2) TO OPND
+    PERFORM HUGE-RESOLVE
+    MOVE OPX TO HG-A
+    COMPUTE NUM-VAL = HG-W - HG-K
+    PERFORM ED-NUM
+    MOVE NUM-TXT TO HG-B
+    MOVE "r" TO HG-OPC
+    MOVE "CC-H3" TO HG-T1
+    PERFORM EMIT-HUGE-HOP
+    PERFORM HUGE-DEST
+    MOVE SPACES TO E-LINE
+    STRING '    CALL "CBL_OR" USING CC-H3 ' DELIMITED BY SIZE HG-VD DELIMITED BY SPACE
+           " BY VALUE 32 END-CALL." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT.
+
 *> llvm.smax/smin/umax/umin/abs on a huge type (HG-W set): a compare
 *> through the runtime, then a pick; abs subtracts from zero
 HUGE-MINMAX.
@@ -6397,7 +7033,7 @@ HUGE-MINMAX.
         STRING '        CALL "cobolc_hop" USING "-' DELIMITED BY SIZE
                HG-NBT DELIMITED BY SIZE '" CC-H2 ' DELIMITED BY SIZE
                HG-T3 DELIMITED BY SPACE " " DELIMITED BY SIZE
-               HG-VD DELIMITED BY SPACE " END-CALL" DELIMITED BY SIZE INTO E-LINE
+               HG-VD DELIMITED BY SPACE " CC-H3 END-CALL" DELIMITED BY SIZE INTO E-LINE
         PERFORM EMIT
         MOVE SPACES TO E-LINE
         STRING "        ELSE MOVE " DELIMITED BY SIZE HG-T3 DELIMITED BY SPACE
@@ -6432,6 +7068,388 @@ HUGE-MINMAX.
            " TO " DELIMITED BY SIZE HG-VD DELIMITED BY SPACE
            " END-IF." DELIMITED BY SIZE INTO E-LINE
     PERFORM EMIT.
+
+*> ------------------------------------------------- long double (fp128)
+*> wasm32's long double is IEEE binary128. Its bits ride in VH slots like
+*> an i128; the arithmetic is compiler-rt's soft-float (__addtf3 and
+*> friends, C written with __int128), compiled from C to COBOL by cobolc
+*> itself: third_party/compiler-rt-tf, linked in by c2cob when a program
+*> mentions fp128. Here, each operation becomes a CALL: fp128 arguments
+*> in CC-HARG, other ones in CC-ARG, results in CC-HRET or CC-RET.
+
+*> CALL TF-NAME (MANGLEd: "c___addtf3"), no setjmp probe (it never jumps)
+EMIT-TF-CALL.
+    MOVE TF-NAME TO MG-IN
+    PERFORM MANGLE
+    MOVE SPACES TO E-LINE
+    STRING '    CALL "' DELIMITED BY SIZE MG-OUT DELIMITED BY SPACE
+           '".' DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT.
+
+*> operand text OPND (fp128) -> "MOVE x TO CC-HARG(TF-ARGS)"
+EMIT-TF-HARG.
+    PERFORM HUGE-RESOLVE
+    MOVE OPX TO MS-SRC
+    MOVE "CC-H1" TO HG-LREG
+    PERFORM HUGE-OPERAND
+    MOVE TF-ARGS TO NUM-VAL
+    PERFORM ED-NUM
+    MOVE SPACES TO E-LINE
+    STRING "    MOVE " DELIMITED BY SIZE HG-VS DELIMITED BY SPACE
+           " TO CC-HARG(" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+           ")." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT.
+
+EMIT-TF-RESULT.
+    PERFORM HUGE-DEST
+    MOVE SPACES TO E-LINE
+    STRING "    MOVE CC-HRET TO " DELIMITED BY SIZE HG-VD DELIMITED BY SPACE
+           "." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT.
+
+TF-BINOP.
+    EVALUATE OP
+        WHEN "fadd" MOVE "__addtf3" TO TF-NAME
+        WHEN "fsub" MOVE "__subtf3" TO TF-NAME
+        WHEN "fmul" MOVE "__multf3" TO TF-NAME
+        WHEN "fdiv" MOVE "__divtf3" TO TF-NAME
+        WHEN OTHER
+            *> fmodl: musl's, beside compiler-rt in third_party/compiler-rt-tf
+            MOVE "__cobolc_fmodl" TO TF-NAME
+    END-EVALUATE
+    MOVE A(2) TO OPND
+    MOVE 1 TO TF-ARGS
+    PERFORM EMIT-TF-HARG
+    MOVE A(3) TO OPND
+    MOVE 2 TO TF-ARGS
+    PERFORM EMIT-TF-HARG
+    PERFORM EMIT-TF-CALL
+    PERFORM EMIT-TF-RESULT.
+
+*> sign bit = byte 16's top bit; then bytes 17-32 repeat it, as for an i128
+*> TF-COND: "FLIP", "CLEAR" or "SET"
+EMIT-TF-SIGN.
+    MOVE HG-D TO HG-S
+    MOVE SPACES TO E-LINE
+    EVALUATE TF-COND
+        WHEN "FLIP"
+            STRING "    IF VHN(" DELIMITED BY SIZE HG-D DELIMITED BY SPACE
+                   ", 16) >= 128 SUBTRACT 128 FROM VHN(" DELIMITED BY SIZE
+                   HG-D DELIMITED BY SPACE ", 16) ELSE ADD 128 TO VHN(" DELIMITED BY SIZE
+                   HG-D DELIMITED BY SPACE ", 16) END-IF." DELIMITED BY SIZE INTO E-LINE
+        WHEN "CLEAR"
+            STRING "    IF VHN(" DELIMITED BY SIZE HG-D DELIMITED BY SPACE
+                   ", 16) >= 128 SUBTRACT 128 FROM VHN(" DELIMITED BY SIZE
+                   HG-D DELIMITED BY SPACE ", 16) END-IF." DELIMITED BY SIZE INTO E-LINE
+        WHEN OTHER
+            STRING "    IF VHN(" DELIMITED BY SIZE HG-D DELIMITED BY SPACE
+                   ", 16) < 128 ADD 128 TO VHN(" DELIMITED BY SIZE
+                   HG-D DELIMITED BY SPACE ", 16) END-IF." DELIMITED BY SIZE INTO E-LINE
+    END-EVALUATE
+    PERFORM EMIT
+    MOVE 16 TO HG-MB
+    PERFORM EMIT-HUGE-FILL.
+
+*> fneg fp128 %a: copy, flip the sign
+TF-FNEG.
+    MOVE A(2) TO OPND
+    PERFORM HUGE-RESOLVE
+    MOVE OPX TO MS-SRC
+    MOVE "CC-H1" TO HG-LREG
+    PERFORM HUGE-OPERAND
+    PERFORM HUGE-DEST
+    MOVE SPACES TO E-LINE
+    STRING "    MOVE " DELIMITED BY SIZE HG-VS DELIMITED BY SPACE
+           " TO " DELIMITED BY SIZE HG-VD DELIMITED BY SPACE
+           "." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    MOVE "FLIP" TO TF-COND
+    PERFORM EMIT-TF-SIGN.
+
+*> llvm.fabs/copysign/fmuladd/fma.f128
+TF-INTRINSIC.
+    MOVE "Y" TO FN-HUGE
+    EVALUATE CALLEE
+        WHEN "llvm.fabs.f128"
+            MOVE SPLIT-VAL(1) TO OPND
+            PERFORM HUGE-RESOLVE
+            MOVE OPX TO MS-SRC
+            MOVE "CC-H1" TO HG-LREG
+            PERFORM HUGE-OPERAND
+            PERFORM HUGE-DEST
+            MOVE SPACES TO E-LINE
+            STRING "    MOVE " DELIMITED BY SIZE HG-VS DELIMITED BY SPACE
+                   " TO " DELIMITED BY SIZE HG-VD DELIMITED BY SPACE
+                   "." DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
+            MOVE "CLEAR" TO TF-COND
+            PERFORM EMIT-TF-SIGN
+        WHEN "llvm.copysign.f128"
+            *> |a| with b's sign: b's sign byte is read before d is written
+            MOVE SPLIT-VAL(2) TO OPND
+            PERFORM HUGE-RESOLVE
+            MOVE OPX TO MS-SRC
+            MOVE "CC-H2" TO HG-LREG
+            PERFORM HUGE-OPERAND
+            MOVE SPACES TO E-LINE
+            STRING "    MOVE " DELIMITED BY SIZE HG-VS DELIMITED BY SPACE
+                   " TO CC-H3." DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
+            MOVE SPLIT-VAL(1) TO OPND
+            PERFORM HUGE-RESOLVE
+            MOVE OPX TO MS-SRC
+            MOVE "CC-H1" TO HG-LREG
+            PERFORM HUGE-OPERAND
+            PERFORM HUGE-DEST
+            MOVE SPACES TO E-LINE
+            STRING "    MOVE " DELIMITED BY SIZE HG-VS DELIMITED BY SPACE
+                   " TO " DELIMITED BY SIZE HG-VD DELIMITED BY SPACE
+                   "." DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
+            MOVE "CLEAR" TO TF-COND
+            PERFORM EMIT-TF-SIGN
+            MOVE SPACES TO E-LINE
+            STRING '    IF CC-H3(16:1) >= X"80"' DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
+            MOVE SPACES TO E-LINE
+            STRING "        ADD 128 TO VHN(" DELIMITED BY SIZE HG-D DELIMITED BY SPACE
+                   ", 16)" DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
+            MOVE SPACES TO E-LINE
+            STRING '        MOVE ALL X"FF" TO ' DELIMITED BY SIZE HG-VD DELIMITED BY SPACE
+                   "(17:16) END-IF." DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
+        WHEN OTHER
+            *> fmuladd may fuse or not; fma must fuse. Unfused is only right
+            *> for fmuladd, so fma is refused.
+            IF CALLEE = "llvm.fma.f128"
+                MOVE "cobolc: fmal (a fused multiply-add on long double) is not supported (ROADMAP: long double)"
+                    TO FATAL-MSG
+                PERFORM FATAL
+            END-IF
+            MOVE SPLIT-VAL(1) TO OPND
+            MOVE 1 TO TF-ARGS
+            PERFORM EMIT-TF-HARG
+            MOVE SPLIT-VAL(2) TO OPND
+            MOVE 2 TO TF-ARGS
+            PERFORM EMIT-TF-HARG
+            MOVE "__multf3" TO TF-NAME
+            PERFORM EMIT-TF-CALL
+            MOVE "    MOVE CC-HRET TO CC-HARG(1)." TO E-LINE
+            PERFORM EMIT
+            MOVE SPLIT-VAL(3) TO OPND
+            MOVE 2 TO TF-ARGS
+            PERFORM EMIT-TF-HARG
+            MOVE "__addtf3" TO TF-NAME
+            PERFORM EMIT-TF-CALL
+            PERFORM EMIT-TF-RESULT
+    END-EVALUATE.
+
+*> fcmp PRED fp128 a, b: compiler-rt's __letf2 is -1/0/1 and 1 when
+*> unordered, __getf2 the same but -1 when unordered, __unordtf2 0 or 1.
+*> Each predicate is one of them against zero; one/ueq need two calls.
+TF-FCMP.
+    MOVE SPACES TO TF-COND2
+    EVALUATE A(1)
+        WHEN "oeq" MOVE "__letf2" TO TF-NAME MOVE "= 0" TO TF-COND
+        WHEN "une" MOVE "__letf2" TO TF-NAME MOVE "NOT = 0" TO TF-COND
+        WHEN "olt" MOVE "__letf2" TO TF-NAME MOVE "< 0" TO TF-COND
+        WHEN "ole" MOVE "__letf2" TO TF-NAME MOVE "<= 0" TO TF-COND
+        WHEN "ugt" MOVE "__letf2" TO TF-NAME MOVE "> 0" TO TF-COND
+        WHEN "uge" MOVE "__letf2" TO TF-NAME MOVE ">= 0" TO TF-COND
+        WHEN "ogt" MOVE "__getf2" TO TF-NAME MOVE "> 0" TO TF-COND
+        WHEN "oge" MOVE "__getf2" TO TF-NAME MOVE ">= 0" TO TF-COND
+        WHEN "ult" MOVE "__getf2" TO TF-NAME MOVE "< 0" TO TF-COND
+        WHEN "ule" MOVE "__getf2" TO TF-NAME MOVE "<= 0" TO TF-COND
+        WHEN "ord" MOVE "__unordtf2" TO TF-NAME MOVE "= 0" TO TF-COND
+        WHEN "uno" MOVE "__unordtf2" TO TF-NAME MOVE "NOT = 0" TO TF-COND
+        WHEN "one" MOVE "__letf2" TO TF-NAME MOVE "NOT = 0" TO TF-COND
+                   MOVE "= 0" TO TF-COND2
+        WHEN "ueq" MOVE "__letf2" TO TF-NAME MOVE "= 0" TO TF-COND
+                   MOVE "NOT = 0" TO TF-COND2
+        WHEN "true" WHEN "false"
+            MOVE SPACES TO E-LINE
+            IF A(1) = "true"
+                STRING "    MOVE CC-ONE TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
+                       "." DELIMITED BY SIZE INTO E-LINE
+            ELSE
+                STRING "    MOVE ZERO TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
+                       "." DELIMITED BY SIZE INTO E-LINE
+            END-IF
+            PERFORM EMIT
+            EXIT PARAGRAPH
+    END-EVALUATE
+    MOVE A(3) TO OPND
+    MOVE 1 TO TF-ARGS
+    PERFORM EMIT-TF-HARG
+    MOVE A(4) TO OPND
+    MOVE 2 TO TF-ARGS
+    PERFORM EMIT-TF-HARG
+    IF TF-COND2 NOT = SPACES
+        *> one: ordered and not equal; ueq: unordered or equal
+        MOVE TF-NAME TO HG-T3
+        MOVE "__unordtf2" TO TF-NAME
+        PERFORM EMIT-TF-CALL
+        MOVE "    MOVE CC-RET TO T64." TO E-LINE
+        PERFORM EMIT
+        MOVE HG-T3 TO TF-NAME
+    END-IF
+    PERFORM EMIT-TF-CALL
+    MOVE SPACES TO E-LINE
+    EVALUATE TRUE
+        WHEN TF-COND2 = SPACES
+            STRING "    IF CC-RET " DELIMITED BY SIZE TF-COND DELIMITED BY "  "
+                   INTO E-LINE
+        WHEN A(1) = "one"
+            STRING "    IF T64 = 0 AND CC-RET NOT = 0" DELIMITED BY SIZE INTO E-LINE
+        WHEN OTHER
+            STRING "    IF T64 NOT = 0 OR CC-RET = 0" DELIMITED BY SIZE INTO E-LINE
+    END-EVALUATE
+    PERFORM EMIT
+    MOVE SPACES TO E-LINE
+    STRING "        MOVE CC-ONE TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
+           " ELSE MOVE ZERO TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
+           " END-IF." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT.
+
+*> casts with an fp128 side (or bitcast between 128-bit types)
+TF-CAST.
+    IF OP = "bitcast"
+        MOVE A(1) TO HG-TY
+        PERFORM HUGE-OF
+        MOVE HG-W TO HG-W2
+        MOVE A(4) TO HG-TY
+        PERFORM HUGE-OF
+        IF HG-W2 = 0 OR HG-W = 0 OR HG-W NOT = HG-W2
+            MOVE "cobolc: a bitcast between a 128-bit and a narrower type (ROADMAP: long double)"
+                TO FATAL-MSG
+            PERFORM FATAL
+        END-IF
+        MOVE A(2) TO OPND
+        PERFORM HUGE-RESOLVE
+        MOVE OPX TO MS-SRC
+        MOVE "CC-H1" TO HG-LREG
+        PERFORM HUGE-OPERAND
+        PERFORM HUGE-DEST
+        MOVE SPACES TO E-LINE
+        STRING "    MOVE " DELIMITED BY SIZE HG-VS DELIMITED BY SPACE
+               " TO " DELIMITED BY SIZE HG-VD DELIMITED BY SPACE
+               "." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+        EXIT PARAGRAPH
+    END-IF
+    IF A(1) = "fp128"
+        *> from long double: fptrunc, fptosi, fptoui
+        MOVE A(2) TO OPND
+        MOVE 1 TO TF-ARGS
+        PERFORM EMIT-TF-HARG
+        MOVE 0 TO TF-W
+        IF A(4)(1:1) = "i"
+            MOVE A(4) TO HG-TY
+            PERFORM HUGE-OF
+            IF HG-W > 0
+                MOVE HG-W TO TF-W
+            ELSE
+                MOVE A(4) TO TY
+                PERFORM TYPE-WIDTH
+                MOVE TW TO TF-W
+            END-IF
+        END-IF
+        EVALUATE TRUE
+            WHEN OP = "fptrunc" AND A(4) = "double" MOVE "__trunctfdf2" TO TF-NAME
+            WHEN OP = "fptrunc" AND A(4) = "float"  MOVE "__trunctfsf2" TO TF-NAME
+            WHEN OP = "fptosi" AND TF-W <= 32 AND TF-W > 1 MOVE "__fixtfsi" TO TF-NAME
+            WHEN OP = "fptoui" AND TF-W <= 32 AND TF-W > 1 MOVE "__fixunstfsi" TO TF-NAME
+            WHEN OP = "fptosi" AND TF-W = 64 MOVE "__fixtfdi" TO TF-NAME
+            WHEN OP = "fptoui" AND TF-W = 64 MOVE "__fixunstfdi" TO TF-NAME
+            WHEN OP = "fptosi" AND TF-W = 128 MOVE "__fixtfti" TO TF-NAME
+            WHEN OP = "fptoui" AND TF-W = 128 MOVE "__fixunstfti" TO TF-NAME
+            WHEN OTHER
+                MOVE SPACES TO FATAL-MSG
+                STRING "cobolc: " DELIMITED BY SIZE OP DELIMITED BY SPACE
+                       " from long double to " DELIMITED BY SIZE A(4) DELIMITED BY SPACE
+                       " (ROADMAP: long double)" DELIMITED BY SIZE INTO FATAL-MSG
+                PERFORM FATAL
+        END-EVALUATE
+        PERFORM EMIT-TF-CALL
+        IF TF-W = 128
+            PERFORM EMIT-TF-RESULT
+        ELSE
+            MOVE SPACES TO E-LINE
+            IF TF-W > 1 AND TF-W < 32
+                *> the 32-bit result, wrapped to canonical TF-W bits
+                COMPUTE NUM-VAL = 2 ** (TF-W - 1)
+                PERFORM ED-NUM
+                MOVE NUM-TXT TO HG-T1
+                COMPUTE NUM-VAL = 2 ** TF-W
+                PERFORM ED-NUM
+                STRING "    COMPUTE " DELIMITED BY SIZE DX DELIMITED BY SPACE
+                       " = FUNCTION MOD(CC-RET + " DELIMITED BY SIZE HG-T1 DELIMITED BY SPACE
+                       ", " DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                       ") - " DELIMITED BY SIZE HG-T1 DELIMITED BY SPACE
+                       "." DELIMITED BY SIZE INTO E-LINE
+            ELSE
+                STRING "    MOVE CC-RET TO " DELIMITED BY SIZE DX DELIMITED BY SPACE
+                       "." DELIMITED BY SIZE INTO E-LINE
+            END-IF
+            PERFORM EMIT
+        END-IF
+        EXIT PARAGRAPH
+    END-IF
+    *> to long double: fpext, sitofp, uitofp
+    MOVE 0 TO TF-W
+    IF A(1)(1:1) = "i"
+        MOVE A(1) TO HG-TY
+        PERFORM HUGE-OF
+        IF HG-W > 0
+            MOVE HG-W TO TF-W
+        ELSE
+            MOVE A(1) TO TY
+            PERFORM TYPE-WIDTH
+            MOVE TW TO TF-W
+        END-IF
+    END-IF
+    EVALUATE TRUE
+        WHEN OP = "fpext" AND A(1) = "double" MOVE "__extenddftf2" TO TF-NAME
+        WHEN OP = "fpext" AND A(1) = "float"  MOVE "__extendsftf2" TO TF-NAME
+        WHEN OP = "sitofp" AND TF-W <= 32 MOVE "__floatsitf" TO TF-NAME
+        WHEN OP = "uitofp" AND TF-W <= 32 MOVE "__floatunsitf" TO TF-NAME
+        WHEN OP = "sitofp" AND TF-W <= 64 MOVE "__floatditf" TO TF-NAME
+        WHEN OP = "uitofp" AND TF-W < 64 MOVE "__floatditf" TO TF-NAME
+        WHEN OP = "uitofp" AND TF-W = 64 MOVE "__floatunditf" TO TF-NAME
+        WHEN OP = "sitofp" AND TF-W = 128 MOVE "__floattitf" TO TF-NAME
+        WHEN OP = "uitofp" AND TF-W = 128 MOVE "__floatuntitf" TO TF-NAME
+        WHEN OTHER
+            MOVE SPACES TO FATAL-MSG
+            STRING "cobolc: " DELIMITED BY SIZE OP DELIMITED BY SPACE
+                   " from " DELIMITED BY SIZE A(1) DELIMITED BY SPACE
+                   " to long double (ROADMAP: long double)" DELIMITED BY SIZE INTO FATAL-MSG
+            PERFORM FATAL
+    END-EVALUATE
+    IF TF-W = 128
+        MOVE A(2) TO OPND
+        MOVE 1 TO TF-ARGS
+        PERFORM EMIT-TF-HARG
+    ELSE
+        MOVE A(1) TO FCTX
+        MOVE A(2) TO OPND
+        PERFORM RESOLVE-OPERAND
+        MOVE SPACES TO E-LINE
+        IF OP = "uitofp" AND TF-W NOT = 32 AND TF-W NOT = 64
+            *> a narrow unsigned value is canonical signed in its slot
+            COMPUTE NUM-VAL = 2 ** TF-W
+            PERFORM ED-NUM
+            STRING "    COMPUTE CC-ARG(1) = FUNCTION MOD(" DELIMITED BY SIZE
+                   OPE DELIMITED BY SPACE ", " DELIMITED BY SIZE
+                   NUM-TXT DELIMITED BY SPACE ")." DELIMITED BY SIZE INTO E-LINE
+        ELSE
+            STRING "    MOVE " DELIMITED BY SIZE OPX DELIMITED BY SPACE
+                   " TO CC-ARG(1)." DELIMITED BY SIZE INTO E-LINE
+        END-IF
+        PERFORM EMIT
+    END-IF
+    PERFORM EMIT-TF-CALL
+    PERFORM EMIT-TF-RESULT.
 
 *> zext/sext into a huge type, trunc out of one (or huge to huge)
 HUGE-CAST.
@@ -6838,7 +7856,25 @@ CLOSE-SWITCH.
 DO-RET.
     MOVE A(1) TO HG-TY
     PERFORM HUGE-OF
-    IF HG-W > 0
+    IF A(1)(1:1) = "{" OR A(1)(1:1) = "%" OR A(1)(1:1) = "[" OR A(1)(1:2) = "<{"
+        *> an aggregate result: its leaves go just below this frame's top
+        *> (dead once we return, and the caller reads them right away), and
+        *> CC-RET points there
+        MOVE A(1) TO TS-TY
+        PERFORM TYPE-SIZE
+        COMPUTE NUM-VAL = TS-SIZE + 15
+        COMPUTE NUM-VAL = NUM-VAL - FUNCTION MOD(NUM-VAL, 16)
+        PERFORM ED-NUM
+        MOVE SPACES TO E-LINE
+        STRING "    MOVE FRAME-SP TO CC-RET. SUBTRACT " DELIMITED BY SIZE
+               NUM-TXT DELIMITED BY SPACE " FROM CC-RET." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+        MOVE "CC-RET" TO AG-ADDR
+        MOVE A(2) TO AG-VAL
+        MOVE A(1) TO FL-IN
+        MOVE "S" TO AG-DIR
+        PERFORM AGG-MEM
+    ELSE IF HG-W > 0
         MOVE "Y" TO FN-HUGE
         MOVE A(2) TO OPND
         PERFORM HUGE-RESOLVE
@@ -6865,7 +7901,7 @@ DO-RET.
             MOVE "CC-RETX" TO VXD
             PERFORM EMIT-MOVE-TO-REG
         END-IF
-    END-IF END-IF
+    END-IF END-IF END-IF
     MOVE "    MOVE FRAME-SP TO CC-SP." TO E-LINE
     PERFORM EMIT
     MOVE "    GOBACK." TO E-LINE
@@ -7299,7 +8335,21 @@ INIT-SCALAR.
     *> fix the width before RESOLVE-OPERAND (constant GEPs clobber TS-SIZE)
     PERFORM SET-PUN-REGS
     IF M1 = "WIDE"
-        MOVE "initializer for an integer wider than 64 bits" TO FATAL-MSG
+        *> an fp128 or i128 constant: its 16 bytes, from HUGE-LIT
+        IF (OPND(1:1) IS NUMERIC) OR (OPND(1:1) = "-" AND OPND(2:1) IS NUMERIC)
+           OR OPND(1:3) = "0xL"
+            MOVE OPND TO HL-SRC
+            PERFORM HUGE-LIT
+            COMPUTE NUM-VAL = G-OFF + 1
+            PERFORM ED-NUM
+            MOVE SPACES TO E-LINE
+            STRING '    MOVE X"' DELIMITED BY SIZE HL-HEX(1:32) DELIMITED BY SIZE
+                   '" TO CC-MEM(' DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                   ":16)." DELIMITED BY SIZE INTO E-LINE
+            PERFORM EMIT
+            EXIT PARAGRAPH
+        END-IF
+        MOVE "initializer for a 128-bit scalar that is not a constant" TO FATAL-MSG
         PERFORM FATAL
     END-IF
     PERFORM RESOLVE-OPERAND
@@ -7432,6 +8482,23 @@ PIECE-FLUSH.
         MOVE SPACES TO SPLIT-TY(SPLIT-N) SPLIT-VAL(SPLIT-N)
         MOVE PIECE TO SPLIT-FULL(SPLIT-N)
         UNSTRING PIECE DELIMITED BY SPACE INTO SPLIT-TY(SPLIT-N)
+        IF PIECE(1:1) = "[" OR PIECE(1:1) = "{" OR PIECE(1:1) = "<"
+            *> an array or literal struct type is one bracketed token
+            MOVE 0 TO PF-DEPTH
+            PERFORM VARYING PF-K FROM 1 BY 1 UNTIL PF-K > PIECE-LEN
+                EVALUATE PIECE(PF-K:1)
+                    WHEN "(" WHEN "[" WHEN "{" WHEN "<"
+                        ADD 1 TO PF-DEPTH
+                    WHEN ")" WHEN "]" WHEN "}" WHEN ">"
+                        SUBTRACT 1 FROM PF-DEPTH
+                        IF PF-DEPTH = 0
+                            EXIT PERFORM
+                        END-IF
+                END-EVALUATE
+            END-PERFORM
+            MOVE SPACES TO SPLIT-TY(SPLIT-N)
+            MOVE PIECE(1:PF-K) TO SPLIT-TY(SPLIT-N)
+        END-IF
         *> last word, but "getelementptr(i8, ptr @x, i32 4)" is one word
         MOVE 0 TO PF-DEPTH
         PERFORM VARYING PF-K FROM PIECE-LEN BY -1 UNTIL PF-K < 1
@@ -8079,6 +9146,8 @@ SIZE-ALIGN.
             MOVE 4 TO SA-SIZE SA-ALIGN
         WHEN SA-TY = "i64" OR SA-TY = "double"
             MOVE 8 TO SA-SIZE SA-ALIGN
+        WHEN SA-TY = "fp128"
+            MOVE 16 TO SA-SIZE SA-ALIGN
         WHEN SA-TY(1:1) = "i" AND FUNCTION TEST-NUMVAL(SA-TY(2:)) = 0
             *> odd widths: round the byte count up to 1/2/4/8/16
             COMPUTE TW-N = (FUNCTION NUMVAL(SA-TY(2:)) + 7) / 8
@@ -8413,7 +9482,7 @@ EMIT.
         ADD 1 TO INIT-N
         MOVE E-LINE TO INIT-LINE(INIT-N)
     ELSE
-        IF BODY-N >= 150000
+        IF BODY-N >= 400000
             MOVE "function too large for the body buffer" TO FATAL-MSG
             PERFORM FATAL
         END-IF

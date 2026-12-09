@@ -63,7 +63,7 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
 | `tools/build-wasi-libc.sh` | Builds wasi-libc (pinned) as LLVM bitcode → `build/wasi/`. |
 | `runtime/libcobolc.cob` | Stand-in libc in COBOL (non-`--wasi` builds): `printf`, `puts`, `putchar`, `getchar`, `malloc`, `mem*`, `str*`, `exit`. |
 | `bin/c2cob` | Driver script for the whole pipeline. Takes several `.c` files, and `.cob` files to link in. |
-| `third_party/` | Lua 5.4.7, doomgeneric (DOOM). `tools/get-freedoom.sh` fetches the game data. |
+| `third_party/` | Lua 5.4.7, doomgeneric (DOOM), compiler-rt's binary128 soft-float (`long double`). `tools/get-freedoom.sh` fetches the game data. |
 | `tests/`, `tests/pending/` | Passing tests, and future milestones. `tests/wasi` (real libc, nightly), `tests/doom`. |
 | `web/site/` | The GitHub Pages site (static; `tools/web/build-site.sh` adds `data/site.json` and the WebAssembly). |
 | `web/doom/` | DOOM's browser platform (`doom_web.c`, compiled to COBOL) and the JavaScript bridge, **in COBOL** (`bridge.cob`). |
@@ -108,6 +108,10 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
   Wider (whole bytes, ≤ i256: bitfield containers) live in `VH(n)`, 32 bytes, handled by `HUGE-*` before the normal
   dispatch (arithmetic: `CALL "cobolc_hop"`, 32-bit limbs in `runtime/core.cob`; arguments in `CC-HARG`/`CC-HRET`);
   `TYPE-WIDTH` FATALs on them everywhere else.
+- **Aggregate values** (DESIGN.md §6g) are one slot per scalar leaf, `%v`, `%v#1`, ... (`FLATTEN`, `LEAF-RANGE`); by value
+  through a call they go through memory (`CC-ARG`/`CC-RET` hold an address). `c2cob` and `tests/` take `.ll` files.
+- **long double** is `fp128` in VH slots; arithmetic is compiler-rt's soft-float, compiled to COBOL (`build/tf.bc`,
+  linked when the IR mentions `fp128`); `fadd fp128` → `CALL "c___addtf3"` (DESIGN.md §6h).
 - **Pass 2 folds constant expressions** (`FOLD-CONST-EXPRS`) by rewriting the line text, innermost `( )` first.
 - **Names:** a C function `foo` is COBOL program `c_foo`, the same name on both sides, via `MANGLE`.
 - **setjmp/longjmp:** longjmp raises `CC-LJ-ACTIVE`, every CALL is followed by a check → `LJ-CHECK` catches it
@@ -255,6 +259,14 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
 - **glibc is a reference, not an oracle.** glibc 2.39 prints `printf("%#g", 999999.5)` as `1.e+06` (the round-to-even
   carry drops `#`'s zeros) but `9999995.0` as `1.00000e+07`. For a disputed output, build the test `--wasi`: that is
   musl, run through cobolc, a second opinion for free (`44_printf_float`).
+- **`SPLIT-TY` was the first word**, so `[3 x i32] %a` had type `[3` (and `{ i32, i16 }` had `{`): now the first
+  bracket-balanced token. And a call's callee is the first `@`/`%` token **with a `(`**: `call %struct.Pt @f(...)`
+  once called through a "function pointer" named `%struct.Pt` (`48_aggregates`).
+- `c2cob -k tests/48_aggregates.c tests/48_aggregates.ll` would have written the linked IR over the hand-written `.ll`;
+  `-k` writes `NAME.linked.ll` when `NAME.ll` was an input.
+- **`__float128` references:** gcc's `__builtin_fabsl`/`copysignl` round a `__float128` through x87's 80 bits (use
+  `__builtin_fabsq`), `quadmath_snprintf` takes one conversion and no other text, and libgcc's default NaN is
+  negative where compiler-rt's is positive: never print NaN signs or bits in a long double test.
 - **CC-SP is 16-byte aligned between any two instructions** (prologue allocas, dynamic allocas, byval copies and the
   varargs buffer all round to 16), so nothing re-aligns it at run time.
 

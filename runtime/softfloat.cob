@@ -21,6 +21,7 @@
 *>   S2F U2F              int A of width W2 -> float W   -> R bits
 *>   F2S F2U              float A of width W -> int W2   -> R (canonical)
 *>   CNV                  float A width W -> float width W2
+*>   FRX                  frexp(A): R = mantissa, W2 = exponent
 *>   FIX SCI GEN          printf %f %e %g of the double A, precision W2
 *>                        (-1: the default), PRED(1:1) "#" for the alt
 *>                        form, (2:1) "U" for upper case -> TXT without
@@ -104,12 +105,12 @@ WORKING-STORAGE SECTION.
 01 IS-Y                  PIC S9(38) COMP-3.
 *> %f %e %g formatting: an exact decimal bignum, limbs of 10^9, little-
 *> endian. Row 1 is the numerator (then the remainder), row 2 the
-*> quotient, rows 3 and 4 scratch. 72 limbs = 648 digits: enough for
-*> DBL_MAX * 10^150 and for the smallest denormal * 10^474.
+*> quotient, rows 3 and 4 scratch. 600 limbs = 5,400 digits: enough for
+*> long double's extremes too (2^16384 has 4,933 digits).
 01 BN-ROWS.
    05 BN-ROW OCCURS 4.
       10 BN-N               BINARY-LONG.
-      10 BN-L               PIC S9(18) COMP-3 OCCURS 72.
+      10 BN-L               PIC S9(18) COMP-3 OCCURS 600.
 01 BN-X                  BINARY-LONG.
 01 BN-Y                  BINARY-LONG.
 01 BN-I                  BINARY-LONG.
@@ -140,10 +141,11 @@ WORKING-STORAGE SECTION.
 01 FM-I                  BINARY-LONG.
 01 FM-PTR                BINARY-LONG.
 01 FM-ALT                PIC X.
-01 FM-DS                 PIC X(700).
+01 FM-DS                 PIC X(6000).
 01 FM-DL                 BINARY-LONG.
-01 FM-EXP                PIC 999.
-01 FM-FR                 PIC X(700).
+01 FM-EXP                PIC 9(5).
+01 FM-FR                 PIC X(6000).
+01 FM-BYTE               BINARY-LONG.
 
 LINKAGE SECTION.
 01 FOP-BLOCK.
@@ -167,6 +169,8 @@ MAIN-ENTRY.
             PERFORM BINARY-OP
         WHEN "SQR"
             PERFORM DO-SQRT
+        WHEN "FRX"
+            PERFORM DO-FREXP
         WHEN "CMP"
             PERFORM DO-CMP
         WHEN "S2F" WHEN "U2F"
@@ -185,6 +189,23 @@ MAIN-ENTRY.
             STOP RUN
     END-EVALUATE
     GOBACK.
+
+*> frexp: A = m * 2^e, |m| in [0.5, 1) -> R = m, W2 = e. Zero, inf and
+*> nan come back as they are, with e = 0. Exact: only the exponent moves.
+DO-FREXP.
+    MOVE FOP-W TO FB-W
+    PERFORM UNPACK-A
+    MOVE FOP-A TO FOP-R
+    MOVE 0 TO FOP-W2
+    IF A-CLS = "N"
+        MOVE A-S TO K-S
+        MOVE A-M TO K-M
+        COMPUTE K-E = 0 - FB-P
+        MOVE "N" TO K-STICKY
+        PERFORM PACK
+        MOVE K-BITS TO FOP-R
+        COMPUTE FOP-W2 = A-E + FB-P
+    END-IF.
 
 *> =====================================================================
 *> Formats
@@ -795,8 +816,12 @@ CONVERT.
 *> done in the bignum below: no FLOAT-LONG, no 38-digit ceiling.
 *> =====================================================================
 DO-FORMAT.
-    MOVE 64 TO FB-W
-    PERFORM UNPACK-A
+    IF FOP-W = 128
+        PERFORM UNPACK-Q
+    ELSE
+        MOVE 64 TO FB-W
+        PERFORM UNPACK-A
+    END-IF
     MOVE SPACES TO FOP-TXT
     MOVE 1 TO FM-PTR
     MOVE A-S TO FOP-R
@@ -834,10 +859,45 @@ DO-FORMAT.
         INSPECT FOP-TXT(1:FOP-TLEN) CONVERTING "einfa" TO "EINFA"
     END-IF.
 
+*> FOP-AQ, 16 bytes of IEEE binary128 (long double), little-endian ->
+*> A-CLS, A-S, A-M, A-E (|A| = M * 2^E; subnormals are left unnormalized)
+UNPACK-Q.
+    MOVE 0 TO A-S A-M A-E
+    COMPUTE FM-BYTE = FUNCTION ORD(FOP-AQ(16:1)) - 1
+    IF FM-BYTE >= 128
+        MOVE 1 TO A-S
+        SUBTRACT 128 FROM FM-BYTE
+    END-IF
+    COMPUTE FM-I = FM-BYTE * 256 + FUNCTION ORD(FOP-AQ(15:1)) - 1
+    PERFORM VARYING FM-Z FROM 14 BY -1 UNTIL FM-Z < 1
+        COMPUTE A-M = A-M * 256 + FUNCTION ORD(FOP-AQ(FM-Z:1)) - 1
+    END-PERFORM
+    EVALUATE TRUE
+        WHEN FM-I = 32767 AND A-M = 0
+            MOVE "I" TO A-CLS
+        WHEN FM-I = 32767
+            MOVE "Q" TO A-CLS
+        WHEN FM-I = 0 AND A-M = 0
+            MOVE "Z" TO A-CLS
+        WHEN FM-I = 0
+            MOVE "N" TO A-CLS
+            COMPUTE A-E = 1 - 16383 - 112
+        WHEN OTHER
+            MOVE "N" TO A-CLS
+            COMPUTE A-M = A-M + POW2(113)
+            COMPUTE A-E = FM-I - 16383 - 112
+    END-EVALUATE.
+
 *> %f: round(|A| * 10^P), then a point P digits from the right
 FMT-FIXED.
     MOVE FM-PREC TO FM-S10
     PERFORM SCALED-DIGITS
+    IF FM-DL + 2 > 500
+        *> 512 bytes of result (long double reaches 4,933 integer digits)
+        STRING "(cobolc: %f result over 500 characters)" DELIMITED BY SIZE
+               INTO FOP-TXT WITH POINTER FM-PTR
+        EXIT PARAGRAPH
+    END-IF
     IF FM-DL <= FM-PREC
         *> fewer digits than the precision: zeros in front, one before the point
         COMPUTE FM-Z = FM-PREC + 1 - FM-DL
@@ -876,11 +936,15 @@ PUT-EXPONENT.
         STRING "e+" DELIMITED BY SIZE INTO FOP-TXT WITH POINTER FM-PTR
         MOVE FM-X TO FM-EXP
     END-IF
-    IF FM-EXP >= 100
-        STRING FM-EXP DELIMITED BY SIZE INTO FOP-TXT WITH POINTER FM-PTR
-    ELSE
-        STRING FM-EXP(2:2) DELIMITED BY SIZE INTO FOP-TXT WITH POINTER FM-PTR
-    END-IF.
+    *> at least two digits (long double's go to 4,966)
+    EVALUATE TRUE
+        WHEN FM-EXP >= 1000
+            STRING FM-EXP(2:4) DELIMITED BY SIZE INTO FOP-TXT WITH POINTER FM-PTR
+        WHEN FM-EXP >= 100
+            STRING FM-EXP(3:3) DELIMITED BY SIZE INTO FOP-TXT WITH POINTER FM-PTR
+        WHEN OTHER
+            STRING FM-EXP(4:2) DELIMITED BY SIZE INTO FOP-TXT WITH POINTER FM-PTR
+    END-EVALUATE.
 
 *> %g: P significant digits (0 means 1). Style e if X < -4 or X >= P,
 *> else style f with P - 1 - X decimals; trailing zeros go, unless "#".
@@ -948,7 +1012,9 @@ SCI-DIGITS.
         MOVE ALL "0" TO FM-DS(1:FM-DL)
         EXIT PARAGRAPH
     END-IF
-    COMPUTE FM-E2 = A-E + 52
+    MOVE A-M TO BL-X
+    PERFORM BITLEN
+    COMPUTE FM-E2 = A-E + BL-N - 1
     COMPUTE FM-X = FUNCTION INTEGER(FM-E2 * 0.30102999566398)
     PERFORM VARYING FM-TRY FROM 1 BY 1 UNTIL FM-TRY > 4
         COMPUTE FM-S10 = FM-PREC - FM-X
@@ -968,8 +1034,8 @@ SCI-DIGITS.
 *> the bignum stays as small as the answer allows.
 SCALED-DIGITS.
     MOVE 1 TO BN-X
-    MOVE A-M TO BN-K
-    PERFORM BN-SET
+    MOVE A-M TO BN-C
+    PERFORM BN-SET-BIG
     MOVE 0 TO FM-P2D FM-P5D FM-P10D
     IF FM-S10 >= 0
         IF A-E >= 0
@@ -1097,6 +1163,14 @@ BN-SET.
     MOVE 2 TO BN-N(BN-X)
     PERFORM BN-TRIM.
 
+*> row BN-X := BN-C (up to 38 digits: a binary128 significand)
+BN-SET-BIG.
+    MOVE 0 TO BN-N(BN-X)
+    PERFORM UNTIL BN-C = 0 AND BN-N(BN-X) > 0
+        ADD 1 TO BN-N(BN-X)
+        DIVIDE BN-C BY BN-BASE GIVING BN-C REMAINDER BN-L(BN-X, BN-N(BN-X))
+    END-PERFORM.
+
 BN-TRIM.
     PERFORM UNTIL BN-N(BN-X) = 1
         IF BN-L(BN-X, BN-N(BN-X)) NOT = 0
@@ -1113,8 +1187,8 @@ BN-MULS.
         DIVIDE BN-T BY BN-BASE GIVING BN-C REMAINDER BN-L(BN-X, BN-I)
     END-PERFORM
     PERFORM UNTIL BN-C = 0
-        IF BN-N(BN-X) >= 72
-            DISPLAY "cobolc_fop: printf bignum overflow (72 limbs)" UPON SYSERR
+        IF BN-N(BN-X) >= 600
+            DISPLAY "cobolc_fop: printf bignum overflow (600 limbs)" UPON SYSERR
             MOVE 134 TO RETURN-CODE
             STOP RUN
         END-IF

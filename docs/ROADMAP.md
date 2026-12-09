@@ -415,12 +415,32 @@ Getting there fixed eight real bugs, most of them silent:
 
 ---
 
+## Paper cuts closed (December 2026)
+
+- **`alloca` in loops** was never a leak: C says `alloca` memory lives until the function returns, and that is what
+  happens; VLAs in loops are freed each round through `llvm.stacksave`/`stackrestore`. Now checked: 40 live allocas,
+  then 20,000 VLAs whose address must not move [`46_alloca_loops`].
+- **`__builtin_*_overflow` on `__int128`**: `cobolc_hop` does them in 256 bits and checks that the result fits
+  [`47_int128_overflow`, against clang and gcc].
+- **Whole aggregates as SSA values**: structs and arrays, nested, as one value per scalar leaf (DESIGN.md §6g):
+  `insertvalue`, `extractvalue`, load/store, `select`, `freeze`, and by-value arguments and results. clang's C never
+  makes these on wasm32, so the test's IR is hand-written, as another front end would write it (`c2cob` takes `.ll`
+  files now) [`48_aggregates`, against the same `.c` and `.ll` compiled natively]. `__builtin_frexp` was the one
+  C source of them, `{ double, i32 }`, and works too.
+- **`long double`**: IEEE binary128, through compiler-rt's soft-float compiled from C to COBOL by cobolc
+  (DESIGN.md §6h), `%Lf %Le %Lg` in the stand-in printf, and musl's own long double `printf` and `strtold` under
+  `--wasi` [`49_long_double`, `wasi/09_long_double`, against `__float128` and libquadmath].
+
 ## Known paper cuts (small, good first tasks)
 
-- `alloca` inside loops leaks stack until return (clang puts static allocas in the entry block, so this is rare).
-- `@llvm.*.with.overflow.i128` (`__builtin_mul_overflow` on `__int128`) → FATAL; plain `__int128` arithmetic works.
-- `long double` (`%Lf`): wasm32's `long double` is binary128, which softfloat doesn't do.
-- Whole-aggregate SSA values beyond `{T, i1}` (`load %struct.P`, general `insertvalue`) → FATAL.
+- Vectors (`<4 x i32>`, `__attribute__((vector_size))`) → FATAL. `c2cob` turns clang's vectorizers off, so only
+  explicit vector code meets this.
+- Aggregate *constants* used as values (`insertvalue {i32, i32} { i32 1, i32 2 }, ...`) → FATAL; `undef`,
+  `poison` and `zeroinitializer` work. So do integers of 65-120 bits inside an aggregate, except to or from memory.
+- `long double`: `fmal` (a fused multiply-add must not round twice) → FATAL, and the stand-in libc has no `sinl`,
+  `sqrtl` or other long double math (`--wasi` has musl's). A stand-in `%Lf` over 500 characters prints a marker.
+- On integers wider than 128 bits: the overflow intrinsics and funnel shifts by a variable amount → FATAL. clang 18
+  refuses `_BitInt` past 128 bits on wasm32, so widths up to 256 share code that is only tested at 128.
 
 ## Out of scope, forever (probably)
 

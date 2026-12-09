@@ -3,7 +3,7 @@
 #
 #   C --clang--> LLVM IR --opt--> LLVM IR --cobolc--> COBOL --cobc--> C --cc--> a.out
 #
-# usage: c2cob [-k] [--wasi] [--mem=SIZE] file.c [more.c ...] [x.bc | x.a ...] [extra.cob ...] [-o output]
+# usage: c2cob [-k] [--wasi] [--mem=SIZE] file.c [more.c ...] [x.ll | x.bc | x.a ...] [extra.cob ...] [-o output]
 #   extra.cob   hand-written COBOL to link in (C <-> COBOL interop)
 #   -k       keep intermediates (file.ll, file.cob) next to the output
 #   -S       stop after COBOL: write the generated COBOL to the output name
@@ -54,12 +54,14 @@ OUT="${SRC%.c}"
 EXTRA_COB=()
 EXTRA_C=()
 EXTRA_BC=()
+EXTRA_LL=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
         -o) OUT="$2"; shift 2 ;;
         *.cob|*.cbl) EXTRA_COB+=("$(realpath "$1")"); shift ;;
         *.c) EXTRA_C+=("$(realpath "$1")"); shift ;;   # more C: compiled and linked as one program
         *.bc|*.a) EXTRA_BC+=("$(realpath "$1")"); shift ;;   # prebuilt wasm32 bitcode, or an archive of it
+        *.ll) EXTRA_LL+=("$(realpath "$1")"); shift ;;   # LLVM IR text from any front end (or by hand)
         *) echo "c2cob: unexpected argument $1" >&2; exit 2 ;;
     esac
 done
@@ -68,6 +70,11 @@ CLANG="${CLANG:-clang}"
 OPT="${OPT:-opt}"
 COBC="${COBC:-cobc}"
 LLVM_LINK="${LLVM_LINK:-llvm-link}"
+LD_OVERRIDE=()
+# the soft-float routines src/cobolc.cob calls for fp128 (long double)
+TF_NAMES="__addtf3,__subtf3,__multf3,__divtf3,__letf2,__getf2,__unordtf2,__extenddftf2,__extendsftf2"
+TF_NAMES+=",__trunctfdf2,__trunctfsf2,__fixtfsi,__fixtfdi,__fixtfti,__fixunstfsi,__fixunstfdi,__fixunstfti"
+TF_NAMES+=",__floatsitf,__floatditf,__floattitf,__floatunsitf,__floatunditf,__floatuntitf,__cobolc_fmodl"
 WASI_DIR="${WASI_DIR:-$ROOT/build/wasi}"
 
 # GnuCOBOL's default C flags here (-ggdb3 -finline-functions, LTO at link)
@@ -110,6 +117,7 @@ if [[ $WASI == 1 ]]; then
             -c -emit-llvm "$c" -o "$WORK/c$n.bc"
         BCS+=("$WORK/c$n.bc")
     done
+    BCS+=("${EXTRA_LL[@]}")
     # prebuilt bitcode, and the bitcode members of archives
     for b in "${EXTRA_BC[@]}"; do
         case "$b" in
@@ -118,16 +126,24 @@ if [[ $WASI == 1 ]]; then
             *) BCS+=("$b") ;;
         esac
     done
+    # long double: compiler-rt's binary128 soft-float, and musl's long double printf
+    TF_KEEP=""
+    if for b in "${BCS[@]}"; do llvm-dis -o - "$b"; done | grep -q fp128; then
+        BCS+=("$ROOT/build/tf.bc")
+        TF_KEEP=",$TF_NAMES"
+        [[ -f "$WASI_DIR/printscan-ld.bc" ]] && LD_OVERRIDE=(--override "$WASI_DIR/printscan-ld.bc")
+    fi
     # 2. link the whole libc, then keep only what main() can reach
     #    (__main_void is libc's start: it fetches argv, then calls __main_argc_argv)
-    "$LLVM_LINK" "${BCS[@]}" "$WASI_DIR/libc.bc" -o "$WORK/$base.linked.bc"
-    "$OPT" -passes='internalize,globaldce' -internalize-public-api-list="main,__main_argc_argv,__main_void,exit${COBOLC_EXPORTS:+,$COBOLC_EXPORTS}" \
+    "$LLVM_LINK" "${BCS[@]}" "$WASI_DIR/libc.bc" "${LD_OVERRIDE[@]}" -o "$WORK/$base.linked.bc" \
+        2> >(grep -v "^warning: Linking two modules of different target triples" >&2)
+    "$OPT" -passes='internalize,globaldce' -internalize-public-api-list="main,__main_argc_argv,__main_void,exit${TF_KEEP}${COBOLC_EXPORTS:+,$COBOLC_EXPORTS}" \
         "$WORK/$base.linked.bc" -o "$WORK/$base.raw.bc"
     "$OPT" -passes=reg2mem -S "$WORK/$base.raw.bc" -o "$WORK/$base.ll"
     RUNTIME=("$RT/core.o" "$RT/softfloat.o" "$RT/wasi.o")
 else
     # 1. C -> LLVM IR (several files: bitcode each, then one linked module)
-    if [[ ${#EXTRA_C[@]} == 0 ]]; then
+    if [[ ${#EXTRA_C[@]} == 0 && ${#EXTRA_LL[@]} == 0 ]]; then
         "$CLANG" --target=wasm32 "${CFLAGS[@]}" -S -emit-llvm "$SRC" -o "$WORK/$base.raw.ll"
     else
         BCS=()
@@ -137,7 +153,14 @@ else
             "$CLANG" --target=wasm32 "${CFLAGS[@]}" -c -emit-llvm "$c" -o "$WORK/c$n.bc"
             BCS+=("$WORK/c$n.bc")
         done
-        "$LLVM_LINK" -S "${BCS[@]}" -o "$WORK/$base.raw.ll"
+        # (an .ll without a target triple gets a harmless "overriding the module target" warning)
+        "$LLVM_LINK" -S "${BCS[@]}" "${EXTRA_LL[@]}" -o "$WORK/$base.raw.ll" 2> >(grep -v "overriding the module target\|^warning: Linking two modules" >&2)
+    fi
+    # long double: link compiler-rt's binary128 soft-float (the translator
+    # turns fadd fp128 into CALL "c___addtf3", and so on)
+    if grep -q fp128 "$WORK/$base.raw.ll"; then
+        "$LLVM_LINK" -S "$WORK/$base.raw.ll" "$ROOT/build/tf.bc" -o "$WORK/$base.tf.ll"
+        mv "$WORK/$base.tf.ll" "$WORK/$base.raw.ll"
     fi
     # 2. demote phi nodes to memory so every block ends in a plain GO TO
     "$OPT" -passes=reg2mem -S "$WORK/$base.raw.ll" -o "$WORK/$base.ll"
@@ -145,7 +168,12 @@ else
 fi
 
 # 3. LLVM IR -> COBOL, by a program written in COBOL.
-[[ $KEEP == 1 ]] && cp "$WORK/$base.ll" "$(dirname "$OUT")/"
+if [[ $KEEP == 1 ]]; then
+    # never over a hand-written NAME.ll that was an input (tests/48_aggregates.ll)
+    keep_ll="$(dirname "$OUT")/$base.ll"
+    for l in "${EXTRA_LL[@]}"; do [[ -e "$keep_ll" && "$(realpath "$keep_ll")" == "$l" ]] && keep_ll="$(dirname "$OUT")/$base.linked.ll"; done
+    cp "$WORK/$base.ll" "$keep_ll"
+fi
 "$ROOT/build/cobolc" "$WORK/$base.ll" "$WORK/$base.cob"
 [[ $KEEP == 1 ]] && cp "$WORK/$base.cob" "$(dirname "$OUT")/"
 if [[ $STOP_COB == 1 ]]; then cp "$WORK/$base.cob" "$OUT"; exit 0; fi

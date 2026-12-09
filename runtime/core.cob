@@ -178,6 +178,11 @@ END PROGRAM RT-SIGLONGJMP.
 *>   u U  s S         udiv urem  sdiv srem (C truncation; /0 gives 0)
 *>   < r a            shl lshr ashr by B (>= N: poison, given as 0)
 *>   c C              compare unsigned / signed: "<", "=" or ">" in R(1:1)
+*>   A B  D E  M N    {s,u}add {s,u}sub {s,u}mul .with.overflow: R as for
+*>                    + - *, and F(1:1) "1" if the true result does not
+*>                    fit in N bits (signed or unsigned), else "0"
+*> Every call passes all five (F is scratch for the others): a wasm
+*> import called with the wrong number of arguments traps.
 *> The work is done in 32-bit limbs, BINARY-LONG UNSIGNED views of the
 *> bytes, with products and quotients in COMP-3 (38 digits, exact). Then
 *> R is cut to N bits and sign-extended again, like every other slot.
@@ -227,6 +232,7 @@ WORKING-STORAGE SECTION.
 01 NEG-B    PIC X.
 01 CMP      PIC X.
 01 NBIT     PIC 9.
+01 OPC      PIC X.
 LINKAGE SECTION.
 01 L-OP.
    05 L-OPC PIC X.
@@ -240,7 +246,8 @@ LINKAGE SECTION.
 01 L-R      PIC X(32).
 01 L-RL REDEFINES L-R.
    05 L-R-L USAGE BINARY-LONG UNSIGNED OCCURS 8.
-PROCEDURE DIVISION USING L-OP L-A L-B L-R.
+01 L-F      PIC X(32).
+PROCEDURE DIVISION USING L-OP L-A L-B L-R L-F.
     IF P2-READY = "N"
         MOVE 1 TO P2(1)
         PERFORM VARYING I FROM 2 BY 1 UNTIL I > 33
@@ -250,14 +257,28 @@ PROCEDURE DIVISION USING L-OP L-A L-B L-R.
     END-IF
     MOVE L-NB TO NB
     COMPUTE NL = (NB + 3) / 4
-    EVALUATE L-OPC
+    MOVE L-OPC TO OPC
+    IF L-OPC = "A" OR "B" OR "D" OR "E" OR "M" OR "N"
+        PERFORM HOP-OVERFLOW
+        GOBACK
+    END-IF
+    MOVE LOW-VALUES TO WA WB
+    MOVE L-A TO WA(1:32)
+    MOVE L-B TO WB(1:32)
+    PERFORM HOP-ARITH
+    PERFORM HOP-REFILL
+    GOBACK.
+
+*> + - * u U s S < r a c C on WA/WB (copies of A and B) -> L-R
+HOP-ARITH.
+    EVALUATE OPC
         WHEN "+" WHEN "-"
             MOVE 0 TO C
             PERFORM VARYING K FROM 1 BY 1 UNTIL K > NL
-                IF L-OPC = "+"
-                    COMPUTE S = L-A-L(K) + L-B-L(K) + C
+                IF OPC = "+"
+                    COMPUTE S = WA-L(K) + WB-L(K) + C
                 ELSE
-                    COMPUTE S = L-A-L(K) - L-B-L(K) - C
+                    COMPUTE S = WA-L(K) - WB-L(K) - C
                 END-IF
                 MOVE 0 TO C
                 IF S >= P32
@@ -277,7 +298,7 @@ PROCEDURE DIVISION USING L-OP L-A L-B L-R.
             PERFORM VARYING K FROM 1 BY 1 UNTIL K > NL
                 MOVE C TO S
                 PERFORM VARYING I FROM 1 BY 1 UNTIL I > K
-                    COMPUTE S = S + L-A-L(I) * L-B-L(K - I + 1)
+                    COMPUTE S = S + WA-L(I) * WB-L(K - I + 1)
                 END-PERFORM
                 DIVIDE S BY P32 GIVING C REMAINDER T
                 MOVE T TO L-R-L(K)
@@ -289,17 +310,58 @@ PROCEDURE DIVISION USING L-OP L-A L-B L-R.
         WHEN "c" WHEN "C"
             PERFORM HOP-COMPARE
             MOVE CMP TO L-R(1:1)
-            GOBACK
-    END-EVALUATE
-    *> cut to N bits and sign-extend again
-    IF NB < 32
+            MOVE 0 TO NB
+    END-EVALUATE.
+
+*> cut L-R to N bits and sign-extend again (NB = 0: a compare, leave it)
+HOP-REFILL.
+    IF NB > 0 AND NB < 32
         IF L-R(NB:1) >= X"80"
             MOVE ALL X"FF" TO L-R(NB + 1:32 - NB)
         ELSE
             MOVE LOW-VALUES TO L-R(NB + 1:32 - NB)
         END-IF
+    END-IF.
+
+*> with.overflow: extend both operands to 256 bits by their signedness,
+*> do + - * in all 8 limbs (exact for N <= 128: a product of two 128-bit
+*> numbers fits in 256), and see whether the result survives the trip
+*> to N bits and back
+HOP-OVERFLOW.
+    MOVE LOW-VALUES TO WA WB
+    IF L-OPC = "A" OR "D" OR "M"
+        MOVE L-A TO WA(1:32)
+        MOVE L-B TO WB(1:32)
+    ELSE
+        MOVE L-A(1:NB) TO WA(1:NB)
+        MOVE L-B(1:NB) TO WB(1:NB)
     END-IF
-    GOBACK.
+    EVALUATE L-OPC
+        WHEN "A" WHEN "B" MOVE "+" TO OPC
+        WHEN "D" WHEN "E" MOVE "-" TO OPC
+        WHEN OTHER        MOVE "*" TO OPC
+    END-EVALUATE
+    MOVE 8 TO NL
+    PERFORM HOP-ARITH
+    MOVE "0" TO L-F(1:1)
+    IF NB < 32
+        IF L-OPC = "A" OR "D" OR "M"
+            IF L-R(NB:1) >= X"80"
+                IF L-R(NB + 1:32 - NB) NOT = ALL X"FF"
+                    MOVE "1" TO L-F(1:1)
+                END-IF
+            ELSE
+                IF L-R(NB + 1:32 - NB) NOT = LOW-VALUES
+                    MOVE "1" TO L-F(1:1)
+                END-IF
+            END-IF
+        ELSE
+            IF L-R(NB + 1:32 - NB) NOT = LOW-VALUES
+                MOVE "1" TO L-F(1:1)
+            END-IF
+        END-IF
+    END-IF
+    PERFORM HOP-REFILL.
 
 *> WA, WB := the operands as unsigned N-bit numbers (zero-extended)
 HOP-UNSIGNED.

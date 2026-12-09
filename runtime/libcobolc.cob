@@ -16,7 +16,7 @@
 *>
 *> printf is a hand-rolled subset: %d %i %u %x %X %c %s %p %f %e %g %%
 *> (and %F %E %G), with the flags - 0 + space #, a width, a .precision
-*> (for the floats), and l/ll/h/z length modifiers. The floats are exact
+*> (for the floats), and l/ll/h/z length modifiers, and L: long double. The floats are exact
 *> for every double (softfloat.cob's FIX/SCI/GEN, a decimal bignum). The
 *> ROADMAP's "real" printf comes from compiling wasi-libc through cobolc.
 *> =====================================================================
@@ -99,6 +99,7 @@ COPY "cobolc-abi.cpy".
 01 F-ZERO    PIC X.
 01 F-WIDTH   USAGE BINARY-LONG SIGNED.
 01 F-LONGS   USAGE BINARY-LONG SIGNED.
+01 F-LD      PIC X.
 01 F-NEG     PIC X.
 01 F-PLUS    PIC X.
 01 F-SPACE   PIC X.
@@ -138,6 +139,7 @@ PROCEDURE DIVISION.
 DO-SPEC.
     MOVE "N" TO F-LEFT F-ZERO F-NEG IS-STR UPPER F-PLUS F-SPACE F-ALT F-SIGNED
     MOVE 0 TO F-WIDTH F-LONGS
+    MOVE "N" TO F-LD
     PERFORM UNTIL CC-MEM(FP + 1:1) NOT = "-" AND CC-MEM(FP + 1:1) NOT = "0"
               AND CC-MEM(FP + 1:1) NOT = "+" AND CC-MEM(FP + 1:1) NOT = " "
               AND CC-MEM(FP + 1:1) NOT = "#"
@@ -167,8 +169,9 @@ DO-SPEC.
     END-IF
     PERFORM UNTIL CC-MEM(FP + 1:1) NOT = "l" AND CC-MEM(FP + 1:1) NOT = "h"
               AND CC-MEM(FP + 1:1) NOT = "z" AND CC-MEM(FP + 1:1) NOT = "j"
-              AND CC-MEM(FP + 1:1) NOT = "t"
+              AND CC-MEM(FP + 1:1) NOT = "t" AND CC-MEM(FP + 1:1) NOT = "L"
         IF CC-MEM(FP + 1:1) = "l" ADD 1 TO F-LONGS END-IF
+        IF CC-MEM(FP + 1:1) = "L" MOVE "Y" TO F-LD END-IF
         ADD 1 TO FP
     END-PERFORM
     MOVE CC-MEM(FP + 1:1) TO FC
@@ -219,7 +222,14 @@ DO-SPEC.
             IF FC = "F" OR FC = "E" OR FC = "G"
                 MOVE "U" TO FOP-PRED(2:1)
             END-IF
-            MOVE CC-ARG(AI) TO FOP-A
+            IF F-LD = "Y"
+                *> long double: 16 bytes in the huge-argument register
+                MOVE CC-HARG(AI)(1:16) TO FOP-AQ
+                MOVE 128 TO FOP-W
+            ELSE
+                MOVE CC-ARG(AI) TO FOP-A
+                MOVE 64 TO FOP-W
+            END-IF
             ADD 1 TO AI
             MOVE F-PREC TO FOP-W2
             CALL "cobolc_fop" USING FOP-BLOCK

@@ -8,7 +8,15 @@ RT       := build/rt-$(MEM)
 CFLAGS_C := -free -fstatic-call -frelax-syntax-checks -I $(RT) -I runtime
 FILTER   := grep -v -e _FORTIFY_SOURCE -e 'previous definition' || true
 
-all: build/cobolc $(RT)/core.o $(RT)/softfloat.o $(RT)/libcobolc.o $(RT)/wasi.o
+all: build/cobolc $(RT)/core.o $(RT)/softfloat.o $(RT)/libcobolc.o $(RT)/wasi.o build/tf.bc
+
+# compiler-rt's binary128 soft-float (long double), as wasm32 bitcode for c2cob
+TF_SRC := $(wildcard third_party/compiler-rt-tf/*.c)
+build/tf.bc: $(TF_SRC) $(wildcard third_party/compiler-rt-tf/*.h third_party/compiler-rt-tf/*.inc)
+	@mkdir -p build/tf
+	for f in $(TF_SRC); do clang --target=wasm32 -O1 -fno-vectorize -fno-slp-vectorize -fno-unroll-loops \
+	    -w -c -emit-llvm $$f -o build/tf/$$(basename $$f .c).bc || exit 1; done
+	llvm-link build/tf/*.bc -o $@
 
 build/cobolc: src/cobolc.cob
 	@mkdir -p build

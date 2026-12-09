@@ -36,6 +36,13 @@ for f in "$WORK"/objs/*; do
     [[ "$(head -c 2 "$f")" == "BC" ]] && bc+=("$f")
 done
 llvm-link "${bc[@]}" -o "$OUT/libc.bc"
+
+# The long double printf/scanf (musl's own, with binary128 arithmetic): c2cob
+# links it over libc.bc's with llvm-link --override when a program uses fp128.
+make -s -C "$WORK/build" -j"$(nproc)" c-printscan-long-double >> "$WORK/make.log" 2>&1
+rm -rf "$WORK/ld-objs" && mkdir -p "$WORK/ld-objs"
+(cd "$WORK/ld-objs" && llvm-ar x "$WORK/build/libc-top-half/libc-printscan-long-double.a")
+llvm-link "$WORK"/ld-objs/* -o "$OUT/printscan-ld.bc"
 rm -rf "$OUT/include"
 cp -r "$WORK/build/sysroot/include/wasm32-wasip1" "$OUT/include"
 echo "wasi-libc bitcode: $OUT/libc.bc (${#bc[@]} objects), headers: $OUT/include"

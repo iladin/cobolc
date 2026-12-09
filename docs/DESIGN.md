@@ -226,6 +226,39 @@ and site (it restores `CC-SP`, stores the value as setjmp's result and `GO TO SJ
 after the inlined setjmp) or `GOBACK`s to its caller, which checks again. Frame IDs come from a counter
 (`CC-FRAMES`), so recursion is handled.
 
+## 6g. Aggregates as SSA values
+
+A struct or array value lives in one slot per scalar *leaf*: its fields, flattened through nested structs and arrays in
+layout order (`FLATTEN`, an explicit stack because paragraphs can't recurse). Leaf 0 is the value's own slot `%v`,
+leaf k is `%v#k`, so the `{T, i1}` of an overflow intrinsic or `cmpxchg` is just a two-leaf aggregate. `extractvalue`
+and `insertvalue` turn their index path into a range of leaves (`LEAF-RANGE`, counting the leaves of the siblings
+before each index) and move slots; a load or store moves each leaf to or from its offset with the usual byte puns;
+`select` and `freeze` go leaf by leaf. An i128 leaf has a VH slot like any huge value; one of 65-120 bits can be moved
+between slots but not to memory.
+
+By value across a call, an aggregate travels through memory, as `byval` does: the caller stores the leaves in a fresh
+stack slot and passes its address in `CC-ARG(n)`; the callee loads them at entry. A result goes just below the
+callee's frame (dead once it returns, and the caller reads it before anything else can run), with `CC-RET` pointing
+there. clang's C on wasm32 never makes aggregate SSA values (structs go by `sret`/`byval`), so `48_aggregates.ll` is
+hand-written IR, the way Rust or Swift would write it, linked with C.
+
+## 6h. long double: compiler-rt, compiled to COBOL
+
+wasm32's `long double` is IEEE binary128 (`fp128`). Its bits ride in VH slots like an i128, so loads, stores,
+arguments, `select` and `bitcast` need nothing new, and `0xL<low 64><high 64>` constants become 32 bytes. The
+arithmetic is not softfloat.cob's, whose 38-digit `COMP-3` can't hold a 226-bit product: it is LLVM's compiler-rt
+(`third_party/compiler-rt-tf`: `__addtf3`, `__letf2`, `__fixtfti`... C written with `__int128`), compiled to wasm32
+bitcode by `make` and linked by `c2cob` into any program that mentions `fp128`. The translator turns `fadd fp128` into
+`CALL "c___addtf3"` (fp128 arguments in `CC-HARG`, results in `CC-HRET`); each `fcmp` predicate is `__letf2`,
+`__getf2` or `__unordtf2` against zero; `fneg`, `fabs` and `copysign` flip the sign bit in place. `frem` is musl's
+`fmodl`, vendored beside them as `__cobolc_fmodl`. So long double arithmetic is C, translated by a C compiler written in
+COBOL into COBOL, running on cobolc's own 128-bit integers (`cobolc_hop`).
+
+Printing: the stand-in printf's `%Lf %Le %Lg` use the same decimal bignum as `%f` (§6d), widened to 600 limbs for
+binary128's ±16,383 exponent. Under `--wasi`, `c2cob` links wasi-libc's long double printf/scanf over the default one
+(`llvm-link --override`), and musl formats and parses long doubles itself, with all of its binary128 arithmetic
+lowered as above.
+
 ## 7. Output file shape
 
 ```
