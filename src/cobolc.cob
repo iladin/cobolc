@@ -118,6 +118,97 @@ WORKING-STORAGE SECTION.
 01 INIT-BUF.
    05 INIT-LINE          PIC X(256) OCCURS 200000.
 01 INIT-N                BINARY-LONG VALUE 0.
+
+*> ------------------------------------------------ phis (ROADMAP 26)
+*> A phi is a slot like any value. Each edge into its block moves the
+*> incoming values there, but the branch is often translated before the
+*> block whose phis it feeds, so phis are recorded as they come (PHI-*,
+*> PE-*: one per incoming entry, its text in PH-AR), every branch target
+*> is recorded with the body line that names it (ED-*), and END-FUNCTION
+*> fills in the moves (EXPAND-PHIS). Blocks are numbered by paragraph
+*> name (BK-*, hashed like locals).
+01 PH-TABLES.
+   05 PHI-N              BINARY-LONG VALUE 0.
+   05 PHI-E OCCURS 32768.
+      10 PHI-DST         PIC X(128).
+      10 PHI-TPOS        BINARY-LONG.
+      10 PHI-TLEN        BINARY-LONG.
+      10 PHI-E1          BINARY-LONG.
+      10 PHI-EN          BINARY-LONG.
+   05 PE-N               BINARY-LONG VALUE 0.
+   05 PE-E OCCURS 262144.
+      10 PE-PRED         BINARY-LONG.
+      10 PE-VPOS         BINARY-LONG.
+      10 PE-VLEN         BINARY-LONG.
+   05 PH-AR-N            BINARY-LONG VALUE 0.
+   05 PH-AR              PIC X(4194304).
+01 BK-TABLES.
+   05 BK-N               BINARY-LONG VALUE 0.
+   05 BK-E OCCURS 65536.
+      10 BK-NAME         PIC X(80).
+      10 BK-NEXT         BINARY-LONG.
+      10 BK-PHI1         BINARY-LONG.
+      10 BK-PHIN         BINARY-LONG.
+   05 BKH-E OCCURS 65536.
+      10 BKH-HEAD        BINARY-LONG.
+      10 BKH-GEN         BINARY-LONG.
+01 ED-TABLES.
+   05 ED-N               BINARY-LONG VALUE 0.
+   05 ED-E OCCURS 262144.
+      10 ED-FROM         BINARY-LONG.
+      10 ED-TO           BINARY-LONG.
+      10 ED-LINE         BINARY-LONG.
+      10 ED-KIND         PIC X.
+      10 ED-STUB         BINARY-LONG.
+      10 ED-XS           BINARY-LONG.
+      10 ED-XE           BINARY-LONG.
+   05 PS-N               BINARY-LONG VALUE 0.
+   05 PS-E OCCURS 65536.
+      10 PS-S            BINARY-LONG.
+      10 PS-END          BINARY-LONG.
+*> one block's phis, for the edge being expanded: entry, source name
+01 PX-GROUP.
+   05 PX-G OCCURS 8192.
+      10 PX-ENT          BINARY-LONG.
+      10 PX-SN           PIC X(128).
+      10 PX-T            PIC X.
+01 CUR-BLK               BINARY-LONG VALUE 0.
+01 BK-I                  BINARY-LONG.
+01 BK-PARA               PIC X(80).
+01 RE-PARA               PIC X(80).
+01 RE-KIND               PIC X.
+01 PX-ORIG               BINARY-LONG.
+01 PX-E                  BINARY-LONG.
+01 PX-F                  BINARY-LONG.
+01 PX-X                  BINARY-LONG.
+01 PX-P                  BINARY-LONG.
+01 PX-S                  BINARY-LONG.
+01 PX-I                  BINARY-LONG.
+01 PX-J                  BINARY-LONG.
+01 PX-K                  BINARY-LONG.
+01 PX-N                  BINARY-LONG.
+01 PX-HI                 BINARY-LONG.
+01 PX-CONFLICT           PIC X.
+01 PX-PASS               BINARY-LONG.
+01 PX-LINE               PIC X(256).
+01 PX-NEW                PIC X(80).
+01 PX-OL                 BINARY-LONG.
+01 PX-NL                 BINARY-LONG.
+01 PX-O                  BINARY-LONG.
+01 RP-K                  BINARY-LONG.
+01 PC-TY                 PIC X(8192).
+01 PC-SRC                PIC X(8192).
+01 PC-DST                PIC X(256).
+01 RP-I                  BINARY-LONG.
+01 RP-J                  BINARY-LONG.
+01 RP-D                  BINARY-LONG.
+01 RP-START              BINARY-LONG.
+01 RP-VS                 BINARY-LONG.
+01 RP-COMMA              BINARY-LONG.
+01 RP-L                  BINARY-LONG.
+01 RP-CH                 PIC X.
+01 RP-INQ                PIC X.
+01 WB-K                  BINARY-LONG.
 01 UC-A                  PIC X(120).
 01 UC-B                  PIC X(120).
 01 BS-K                  BINARY-LONG.
@@ -1469,6 +1560,7 @@ START-FUNCTION.
     MOVE 0 TO SJ-N
     MOVE SYM-GN TO SYM-N
     MOVE 0 TO V-COUNT BODY-N
+    MOVE 0 TO PHI-N PE-N PH-AR-N BK-N ED-N PS-N
     MOVE "Y" TO IN-FUNC
     MOVE "B" TO EMIT-TO
     PERFORM SPLIT-ARGS
@@ -1528,9 +1620,31 @@ START-FUNCTION.
                    INTO E-LINE
         END-IF
         PERFORM EMIT
-    END-PERFORM.
+    END-PERFORM
+    *> An unnamed entry block is numbered after the unnamed parameters
+    *> (f(i32 %0, i32 %1) starts in block %2), and phis name it so.
+    *> A named one ("entry:") gets its own label line (DEFINE-LABEL).
+    MOVE 0 TO K
+    PERFORM VARYING SJ FROM 1 BY 1 UNTIL SJ > SPLIT-N
+        IF SPLIT-VAL(SJ)(1:1) = "%" AND SPLIT-VAL(SJ)(2:1) IS NUMERIC
+            ADD 1 TO K
+        END-IF
+    END-PERFORM
+    MOVE K TO NUM-VAL
+    PERFORM ED-NUM
+    MOVE SPACES TO PR-IN
+    STRING "%" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE INTO PR-IN
+    PERFORM MAKE-PARA
+    MOVE PARA TO BK-PARA
+    PERFORM BK-FIND
+    MOVE BK-I TO CUR-BLK.
 
 END-FUNCTION.
+    MOVE BODY-N TO PX-ORIG
+    MOVE 0 TO PS-N
+    IF PHI-N > 0
+        PERFORM EXPAND-PHIS
+    END-IF
     MOVE FN-COUNT TO FN-COUNT-ED
     IF V-COUNT = 0
         MOVE 1 TO V-COUNT
@@ -1615,17 +1729,28 @@ END-FUNCTION.
     END-IF
     *> "!N..." lines need BINARY-DOUBLE slots, "!W..." lines are the
     *> general code for the same instructions (EMIT): keep one set
-    PERFORM VARYING K FROM 1 BY 1 UNTIL K > BODY-N
-        IF BODY-LINE(K)(1:1) = "!"
-            IF (BODY-LINE(K)(2:1) = "N" AND FN-WIDE = "N")
-               OR (BODY-LINE(K)(2:1) = "W" AND FN-WIDE = "Y")
-                MOVE BODY-LINE(K)(3:) TO E-LINE
-                PERFORM WRITE-OUT
+    *> (a lone GO TO's phi moves go just before it; stubs go last, after
+    *> the last block's ret, so nothing falls into them)
+    MOVE 1 TO PX-E
+    PERFORM VARYING K FROM 1 BY 1 UNTIL K > PX-ORIG
+        PERFORM UNTIL PX-E > ED-N
+            IF ED-LINE(PX-E) > K
+                EXIT PERFORM
             END-IF
-        ELSE
-            MOVE BODY-LINE(K) TO E-LINE
-            PERFORM WRITE-OUT
-        END-IF
+            IF ED-LINE(PX-E) = K AND ED-XS(PX-E) > 0
+                PERFORM VARYING WB-K FROM ED-XS(PX-E) BY 1 UNTIL WB-K > ED-XE(PX-E)
+                    PERFORM WRITE-BODY-LINE
+                END-PERFORM
+            END-IF
+            ADD 1 TO PX-E
+        END-PERFORM
+        MOVE K TO WB-K
+        PERFORM WRITE-BODY-LINE
+    END-PERFORM
+    PERFORM VARYING PX-S FROM 1 BY 1 UNTIL PX-S > PS-N
+        PERFORM VARYING WB-K FROM PS-S(PX-S) BY 1 UNTIL WB-K > PS-END(PX-S)
+            PERFORM WRITE-BODY-LINE
+        END-PERFORM
     END-PERFORM
     IF SJ-MODULE = "Y"
         PERFORM WRITE-LJ-CHECK
@@ -1647,6 +1772,9 @@ DEFINE-LABEL.
     MOVE SPACES TO PR-IN
     MOVE TOK(1)(1:L - 1) TO PR-IN
     PERFORM MAKE-PARA
+    MOVE PARA TO BK-PARA
+    PERFORM BK-FIND
+    MOVE BK-I TO CUR-BLK
     MOVE SPACES TO E-LINE
     STRING PARA DELIMITED BY SPACE "." DELIMITED BY SIZE INTO E-LINE
     PERFORM EMIT.
@@ -1680,6 +1808,404 @@ MAKE-PARA.
                "-" MP-H1 "-" MP-H2 DELIMITED BY SIZE INTO PARA
     END-IF.
 
+*> ---------------------------------------------- phis and edges (§6j)
+*> BK-PARA (a paragraph name) -> BK-I, this function's number for it
+BK-FIND.
+    MOVE BK-PARA TO LK-NAME
+    PERFORM HASH-NAME
+    IF BKH-GEN(HN-H) NOT = FN-COUNT
+        MOVE FN-COUNT TO BKH-GEN(HN-H)
+        MOVE 0 TO BKH-HEAD(HN-H)
+    END-IF
+    MOVE BKH-HEAD(HN-H) TO BK-I
+    PERFORM UNTIL BK-I = 0
+        IF BK-NAME(BK-I) = BK-PARA
+            EXIT PERFORM
+        END-IF
+        MOVE BK-NEXT(BK-I) TO BK-I
+    END-PERFORM
+    IF BK-I = 0
+        IF BK-N >= 65536
+            MOVE "function with more than 65536 blocks (ROADMAP 26)" TO FATAL-MSG
+            PERFORM FATAL
+        END-IF
+        ADD 1 TO BK-N
+        MOVE BK-N TO BK-I
+        MOVE BK-PARA TO BK-NAME(BK-I)
+        MOVE 0 TO BK-PHI1(BK-I) BK-PHIN(BK-I)
+        MOVE BKH-HEAD(HN-H) TO BK-NEXT(BK-I)
+        MOVE BK-I TO BKH-HEAD(HN-H)
+    END-IF.
+
+*> The body line just emitted (BODY-N) branches from the current block to
+*> paragraph RE-PARA; RE-KIND "U" is a lone GO TO, "C" one target of several.
+REC-EDGE.
+    MOVE RE-PARA TO BK-PARA
+    PERFORM BK-FIND
+    IF ED-N >= 262144
+        MOVE "function with more than 262144 branch targets (ROADMAP 26)" TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    ADD 1 TO ED-N
+    MOVE CUR-BLK TO ED-FROM(ED-N)
+    MOVE BK-I TO ED-TO(ED-N)
+    MOVE BODY-N TO ED-LINE(ED-N)
+    MOVE RE-KIND TO ED-KIND(ED-N)
+    MOVE 0 TO ED-STUB(ED-N) ED-XS(ED-N) ED-XE(ED-N).
+
+*> %d = phi [flags] T [ v1, %b1 ], [ v2, %b2 ], ...   Read from LN, not
+*> TOK: a phi in a dispatch loop has hundreds of entries. A value can hold
+*> commas and brackets of its own ({ i32 1, i32 2 }, getelementptr (...)),
+*> so an entry's block is what follows its last comma at depth 1.
+RECORD-PHI.
+    MOVE 0 TO RP-K
+    PERFORM VARYING K FROM P BY 1 UNTIL K > TOK-N OR RP-K > 0
+        IF TOK(K)(1:2) = "[ "
+            MOVE K TO RP-K
+        END-IF
+    END-PERFORM
+    IF RP-K < 2 OR RP-K = P
+        MOVE "a phi without incoming values" TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    IF PHI-N >= 32768
+        MOVE "function with more than 32768 phis (ROADMAP 26)" TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    ADD 1 TO PHI-N
+    MOVE DST TO PHI-DST(PHI-N)
+    *> the type is the token before the first entry
+    COMPUTE RP-L = TOK-LEN(RP-K - 1)
+    IF PH-AR-N + RP-L > 4194304
+        MOVE "phis of one function over 4 MB of text (ROADMAP 26)" TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    COMPUTE PHI-TPOS(PHI-N) = PH-AR-N + 1
+    MOVE RP-L TO PHI-TLEN(PHI-N)
+    MOVE TOK(RP-K - 1)(1:RP-L) TO PH-AR(PH-AR-N + 1:RP-L)
+    ADD RP-L TO PH-AR-N
+    COMPUTE PHI-E1(PHI-N) = PE-N + 1
+    MOVE 0 TO PHI-EN(PHI-N)
+    IF BK-PHIN(CUR-BLK) = 0
+        MOVE PHI-N TO BK-PHI1(CUR-BLK)
+    END-IF
+    ADD 1 TO BK-PHIN(CUR-BLK)
+    MOVE 0 TO RP-D
+    MOVE "N" TO RP-INQ
+    PERFORM VARYING RP-I FROM TOK-POS(RP-K) BY 1 UNTIL RP-I > LN-LEN
+        MOVE LN(RP-I:1) TO RP-CH
+        EVALUATE TRUE
+            WHEN RP-INQ = "Y"
+                IF RP-CH = '"'
+                    MOVE "N" TO RP-INQ
+                END-IF
+            WHEN RP-CH = '"'
+                MOVE "Y" TO RP-INQ
+            WHEN RP-CH = "[" AND RP-D = 0
+                MOVE 1 TO RP-D
+                COMPUTE RP-START = RP-I + 1
+                MOVE 0 TO RP-COMMA
+            WHEN RP-CH = "(" OR RP-CH = "[" OR RP-CH = "{" OR RP-CH = "<"
+                ADD 1 TO RP-D
+            WHEN RP-CH = "," AND RP-D = 1
+                MOVE RP-I TO RP-COMMA
+            WHEN RP-CH = "]" AND RP-D = 1
+                MOVE 0 TO RP-D
+                PERFORM RECORD-PHI-ENTRY
+            WHEN RP-CH = ")" OR RP-CH = "]" OR RP-CH = "}" OR RP-CH = ">"
+                SUBTRACT 1 FROM RP-D
+        END-EVALUATE
+    END-PERFORM.
+
+*> one entry, LN(RP-START .. RP-I - 1): "value, %block" (spaces around)
+RECORD-PHI-ENTRY.
+    IF RP-COMMA = 0
+        MOVE "a phi entry without a block" TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    IF PE-N >= 262144
+        MOVE "function with more than 262144 phi entries (ROADMAP 26)" TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    *> the block
+    COMPUTE RP-J = RP-COMMA + 1
+    PERFORM UNTIL RP-J >= RP-I OR LN(RP-J:1) NOT = SPACE
+        ADD 1 TO RP-J
+    END-PERFORM
+    COMPUTE RP-L = RP-I - RP-J
+    PERFORM UNTIL RP-L = 0 OR LN(RP-J + RP-L - 1:1) NOT = SPACE
+        SUBTRACT 1 FROM RP-L
+    END-PERFORM
+    IF RP-L = 0
+        MOVE "a phi entry without a block" TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    MOVE SPACES TO PR-IN
+    MOVE LN(RP-J:RP-L) TO PR-IN
+    PERFORM MAKE-PARA
+    MOVE PARA TO BK-PARA
+    PERFORM BK-FIND
+    ADD 1 TO PE-N
+    ADD 1 TO PHI-EN(PHI-N)
+    MOVE BK-I TO PE-PRED(PE-N)
+    *> the value
+    MOVE RP-START TO RP-VS
+    PERFORM UNTIL RP-VS >= RP-COMMA OR LN(RP-VS:1) NOT = SPACE
+        ADD 1 TO RP-VS
+    END-PERFORM
+    COMPUTE RP-L = RP-COMMA - RP-VS
+    PERFORM UNTIL RP-L = 0 OR LN(RP-VS + RP-L - 1:1) NOT = SPACE
+        SUBTRACT 1 FROM RP-L
+    END-PERFORM
+    IF RP-L = 0 OR RP-L > 8192
+        MOVE "a phi value that is empty or longer than 8 KB" TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    IF PH-AR-N + RP-L > 4194304
+        MOVE "phis of one function over 4 MB of text (ROADMAP 26)" TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    COMPUTE PE-VPOS(PE-N) = PH-AR-N + 1
+    MOVE RP-L TO PE-VLEN(PE-N)
+    MOVE LN(RP-VS:RP-L) TO PH-AR(PH-AR-N + 1:RP-L)
+    ADD RP-L TO PH-AR-N.
+
+*> At END-FUNCTION: every edge into a block with phis gets its moves. A
+*> lone GO TO gets them just before it (ED-XS..ED-XE, appended to the
+*> body and written in place); a branch with several targets (IF, a
+*> switch, a computed goto) is pointed at a stub paragraph PHE-n that
+*> moves, then goes on. One stub per (from, to): a switch's cases can
+*> share a target, and its phi then lists the block twice.
+EXPAND-PHIS.
+    MOVE 0 TO PS-N
+    PERFORM VARYING PX-E FROM 1 BY 1 UNTIL PX-E > ED-N
+        MOVE ED-TO(PX-E) TO PX-X
+        IF BK-PHIN(PX-X) > 0
+            IF ED-KIND(PX-E) = "U"
+                COMPUTE ED-XS(PX-E) = BODY-N + 1
+                PERFORM EDGE-COPIES
+                MOVE BODY-N TO ED-XE(PX-E)
+            ELSE
+                MOVE 0 TO PX-S
+                COMPUTE PX-F = PX-E - 1
+                PERFORM UNTIL PX-F < 1 OR PX-S > 0
+                    IF ED-FROM(PX-F) NOT = ED-FROM(PX-E)
+                        EXIT PERFORM
+                    END-IF
+                    IF ED-TO(PX-F) = PX-X AND ED-STUB(PX-F) > 0
+                        MOVE ED-STUB(PX-F) TO PX-S
+                    END-IF
+                    SUBTRACT 1 FROM PX-F
+                END-PERFORM
+                IF PX-S = 0
+                    IF PS-N >= 65536
+                        MOVE "function with more than 65536 phi stubs (ROADMAP 26)" TO FATAL-MSG
+                        PERFORM FATAL
+                    END-IF
+                    ADD 1 TO PS-N
+                    MOVE PS-N TO PX-S
+                    COMPUTE PS-S(PS-N) = BODY-N + 1
+                    MOVE PX-S TO NUM-VAL
+                    PERFORM ED-NUM
+                    MOVE SPACES TO E-LINE
+                    STRING "PHE-" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+                           "." DELIMITED BY SIZE INTO E-LINE
+                    PERFORM EMIT
+                    PERFORM EDGE-COPIES
+                    MOVE SPACES TO E-LINE
+                    STRING "    GO TO " DELIMITED BY SIZE BK-NAME(PX-X) DELIMITED BY SPACE
+                           "." DELIMITED BY SIZE INTO E-LINE
+                    PERFORM EMIT
+                    MOVE BODY-N TO PS-END(PX-S)
+                END-IF
+                MOVE PX-S TO ED-STUB(PX-E)
+                PERFORM RETARGET-LINE
+            END-IF
+        END-IF
+    END-PERFORM.
+
+*> The moves for edge PX-E (block ED-FROM -> block PX-X). A block's phis
+*> all take their values at once: a source that is another phi of this
+*> block (a, b = b, a) is copied to a temporary first ("%d~p": no LLVM
+*> name has a "~"); the others can't be disturbed by the moves, and go
+*> straight to their phi.
+EDGE-COPIES.
+    MOVE ED-FROM(PX-E) TO PX-P
+    MOVE BK-PHIN(PX-X) TO PX-N
+    IF PX-N > 8192
+        MOVE "a block with more than 8192 phis (ROADMAP 26)" TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    MOVE "N" TO PX-CONFLICT
+    PERFORM VARYING PX-K FROM 1 BY 1 UNTIL PX-K > PX-N
+        COMPUTE PX-I = BK-PHI1(PX-X) + PX-K - 1
+        MOVE 0 TO PX-ENT(PX-K)
+        COMPUTE PX-HI = PHI-E1(PX-I) + PHI-EN(PX-I) - 1
+        PERFORM VARYING PX-J FROM PHI-E1(PX-I) BY 1 UNTIL PX-J > PX-HI
+            IF PE-PRED(PX-J) = PX-P
+                MOVE PX-J TO PX-ENT(PX-K)
+                EXIT PERFORM
+            END-IF
+        END-PERFORM
+        IF PX-ENT(PX-K) = 0
+            MOVE SPACES TO FATAL-MSG
+            STRING "a phi in " DELIMITED BY SIZE BK-NAME(PX-X) DELIMITED BY SPACE
+                   " has no value for the edge from " DELIMITED BY SIZE
+                   BK-NAME(PX-P) DELIMITED BY SPACE INTO FATAL-MSG
+            PERFORM FATAL
+        END-IF
+        *> the source's name, as FIND-LOCAL would store it
+        MOVE SPACES TO PX-SN(PX-K)
+        MOVE "N" TO PX-T(PX-K)
+        MOVE PX-ENT(PX-K) TO PX-J
+        IF PH-AR(PE-VPOS(PX-J):1) = "%"
+            MOVE SPACES TO SN-BUF
+            MOVE PH-AR(PE-VPOS(PX-J):PE-VLEN(PX-J)) TO SN-BUF
+            IF PE-VLEN(PX-J) <= 121
+                MOVE SN-BUF(1:128) TO PX-SN(PX-K)
+            ELSE
+                PERFORM SHORTEN-SN
+                MOVE LK-NAME(1:128) TO PX-SN(PX-K)
+            END-IF
+            *> another phi of this block?
+            PERFORM VARYING PX-J FROM 1 BY 1 UNTIL PX-J > PX-N
+                IF PX-J NOT = PX-K
+                   AND PX-SN(PX-K) = PHI-DST(BK-PHI1(PX-X) + PX-J - 1)
+                    MOVE "Y" TO PX-T(PX-K) PX-CONFLICT
+                    EXIT PERFORM
+                END-IF
+            END-PERFORM
+        END-IF
+    END-PERFORM
+    IF PX-CONFLICT = "Y"
+        PERFORM VARYING PX-K FROM 1 BY 1 UNTIL PX-K > PX-N
+            IF PX-T(PX-K) = "Y"
+                COMPUTE PX-I = BK-PHI1(PX-X) + PX-K - 1
+                MOVE PX-ENT(PX-K) TO PX-J
+                MOVE SPACES TO PC-TY PC-SRC PC-DST
+                MOVE PH-AR(PHI-TPOS(PX-I):PHI-TLEN(PX-I)) TO PC-TY
+                MOVE PH-AR(PE-VPOS(PX-J):PE-VLEN(PX-J)) TO PC-SRC
+                STRING PHI-DST(PX-I) DELIMITED BY SPACE "~p" DELIMITED BY SIZE
+                       INTO PC-DST
+                PERFORM EMIT-PHI-COPY
+            END-IF
+        END-PERFORM
+    END-IF
+    PERFORM VARYING PX-K FROM 1 BY 1 UNTIL PX-K > PX-N
+        COMPUTE PX-I = BK-PHI1(PX-X) + PX-K - 1
+        MOVE PX-ENT(PX-K) TO PX-J
+        MOVE SPACES TO PC-TY PC-SRC PC-DST
+        MOVE PH-AR(PHI-TPOS(PX-I):PHI-TLEN(PX-I)) TO PC-TY
+        MOVE PHI-DST(PX-I) TO PC-DST
+        IF PX-T(PX-K) = "Y"
+            STRING PHI-DST(PX-I) DELIMITED BY SPACE "~p" DELIMITED BY SIZE
+                   INTO PC-SRC
+            PERFORM EMIT-PHI-COPY
+        ELSE
+            *> (%a = phi [ %a, %loop ] is already there)
+            IF PX-SN(PX-K) NOT = PHI-DST(PX-I)
+                MOVE PH-AR(PE-VPOS(PX-J):PE-VLEN(PX-J)) TO PC-SRC
+                PERFORM EMIT-PHI-COPY
+            END-IF
+        END-IF
+    END-PERFORM.
+
+*> PC-DST = freeze PC-TY PC-SRC, by the instruction emitters: scalars,
+*> floats, huge integers and aggregates (leaf by leaf) alike. An undef
+*> or poison source needs no move at all.
+EMIT-PHI-COPY.
+    IF PC-SRC = "undef" OR PC-SRC = "poison"
+        EXIT PARAGRAPH
+    END-IF
+    MOVE "freeze" TO OP
+    MOVE 2 TO AN
+    MOVE PC-TY TO A(1)
+    MOVE PC-SRC TO A(2)
+    MOVE PC-DST TO DST
+    IF DST(122:1) NOT = SPACE
+        MOVE DST TO SN-BUF
+        PERFORM SHORTEN-SN
+        MOVE LK-NAME TO DST
+    END-IF
+    MOVE DST TO OPND
+    PERFORM RESOLVE-OPERAND
+    MOVE OPX TO DX
+    MOVE PC-TY TO FCTX
+    PERFORM HUGE-DISPATCH
+    IF HG-DONE = "Y"
+        EXIT PARAGRAPH
+    END-IF
+    IF A(1)(1:1) = "{" OR A(1)(1:1) = "%" OR A(1)(1:1) = "[" OR A(1)(1:2) = "<{"
+        PERFORM DO-AGG-FREEZE
+    ELSE
+        MOVE PC-TY TO FCTX
+        MOVE A(2) TO OPND
+        PERFORM RESOLVE-OPERAND
+        MOVE OPX TO M1
+        PERFORM EMIT-MOVE-M1-DX
+    END-IF.
+
+*> Body line ED-LINE(PX-E) names BK-NAME(PX-X) as a target: name stub
+*> PHE-<PX-S> instead (whole words only: BB-1 is not BB-12).
+RETARGET-LINE.
+    MOVE BODY-LINE(ED-LINE(PX-E)) TO PX-LINE
+    MOVE PX-S TO NUM-VAL
+    PERFORM ED-NUM
+    MOVE SPACES TO PX-NEW
+    STRING "PHE-" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE INTO PX-NEW
+    MOVE 0 TO PX-OL PX-NL
+    INSPECT BK-NAME(PX-X) TALLYING PX-OL FOR CHARACTERS BEFORE INITIAL SPACE
+    INSPECT PX-NEW TALLYING PX-NL FOR CHARACTERS BEFORE INITIAL SPACE
+    MOVE SPACES TO E-LINE
+    MOVE 0 TO PX-O
+    MOVE 1 TO RP-I
+    PERFORM UNTIL RP-I > 256 OR PX-O >= 256
+        MOVE "N" TO RP-INQ
+        IF RP-I + PX-OL - 1 <= 256
+            IF PX-LINE(RP-I:PX-OL) = BK-NAME(PX-X)(1:PX-OL)
+                MOVE "Y" TO RP-INQ
+                IF RP-I > 1
+                    IF PX-LINE(RP-I - 1:1) NOT = SPACE
+                        MOVE "N" TO RP-INQ
+                    END-IF
+                END-IF
+                IF RP-I + PX-OL <= 256
+                    IF PX-LINE(RP-I + PX-OL:1) NOT = SPACE
+                       AND PX-LINE(RP-I + PX-OL:1) NOT = "."
+                        MOVE "N" TO RP-INQ
+                    END-IF
+                END-IF
+            END-IF
+        END-IF
+        IF RP-INQ = "Y"
+            IF PX-O + PX-NL > 256
+                MOVE "a branch line too long for its phi stub (ROADMAP 26)" TO FATAL-MSG
+                PERFORM FATAL
+            END-IF
+            MOVE PX-NEW(1:PX-NL) TO E-LINE(PX-O + 1:PX-NL)
+            ADD PX-NL TO PX-O
+            ADD PX-OL TO RP-I
+        ELSE
+            ADD 1 TO PX-O
+            MOVE PX-LINE(RP-I:1) TO E-LINE(PX-O:1)
+            ADD 1 TO RP-I
+        END-IF
+    END-PERFORM
+    MOVE E-LINE TO BODY-LINE(ED-LINE(PX-E)).
+
+*> body line WB-K, keeping one of each "!N"/"!W" pair (see END-FUNCTION)
+WRITE-BODY-LINE.
+    IF BODY-LINE(WB-K)(1:1) = "!"
+        IF (BODY-LINE(WB-K)(2:1) = "N" AND FN-WIDE = "N")
+           OR (BODY-LINE(WB-K)(2:1) = "W" AND FN-WIDE = "Y")
+            MOVE BODY-LINE(WB-K)(3:) TO E-LINE
+            PERFORM WRITE-OUT
+        END-IF
+    ELSE
+        MOVE BODY-LINE(WB-K) TO E-LINE
+        PERFORM WRITE-OUT
+    END-IF.
+
 *> =====================================================================
 *> Instructions
 *> =====================================================================
@@ -1707,6 +2233,12 @@ TRANSLATE-INSTR.
     END-IF
     IF AP-ACTIVE = "Y" AND OP NOT = "alloca"
         PERFORM END-ALLOCA-PROLOGUE
+    END-IF
+    *> a phi is recorded, and becomes moves on the edges into this block
+    *> at END-FUNCTION (EXPAND-PHIS)
+    IF OP = "phi"
+        PERFORM RECORD-PHI
+        EXIT PARAGRAPH
     END-IF
     MOVE 0 TO AN
     *> tokens past the 64th, or longer than TOK's 8 KB, would be lost
@@ -1813,10 +2345,6 @@ TRANSLATE-INSTR.
             PERFORM EMIT
             MOVE "    STOP RUN." TO E-LINE
             PERFORM EMIT
-        WHEN "phi"
-            MOVE "phi node: run opt -passes=reg2mem first (bin/c2cob does)"
-                TO FATAL-MSG
-            PERFORM FATAL
         WHEN "fadd" WHEN "fsub" WHEN "fmul" WHEN "fdiv" WHEN "frem"
             PERFORM DO-FBINOP
         WHEN "fneg"
@@ -7824,6 +8352,9 @@ DO-BR.
         STRING "    GO TO " DELIMITED BY SIZE PARA DELIMITED BY SPACE
                "." DELIMITED BY SIZE INTO E-LINE
         PERFORM EMIT
+        MOVE PARA TO RE-PARA
+        MOVE "U" TO RE-KIND
+        PERFORM REC-EDGE
     ELSE
         MOVE A(2) TO OPND
         PERFORM RESOLVE-OPERAND
@@ -7838,6 +8369,11 @@ DO-BR.
                " ELSE GO TO " DELIMITED BY SIZE PARA2 DELIMITED BY SPACE
                " END-IF." DELIMITED BY SIZE INTO E-LINE
         PERFORM EMIT
+        MOVE "C" TO RE-KIND
+        MOVE PARA TO RE-PARA
+        PERFORM REC-EDGE
+        MOVE PARA2 TO RE-PARA
+        PERFORM REC-EDGE
     END-IF.
 
 *> ---- computed goto (GCC's labels-as-values) --------------------------
@@ -8027,6 +8563,11 @@ EMIT-IB-GO-DEPENDING.
         STRING "            " DELIMITED BY SIZE PARA DELIMITED BY SPACE
                INTO E-LINE
         PERFORM EMIT
+        IF PARA NOT = IB-BAD
+            MOVE PARA TO RE-PARA
+            MOVE "C" TO RE-KIND
+            PERFORM REC-EDGE
+        END-IF
     END-PERFORM
     MOVE "            DEPENDING ON T32" TO E-LINE
     PERFORM EMIT
@@ -8046,6 +8587,9 @@ EMIT-IB-EVALUATE.
                " GO TO " DELIMITED BY SIZE IB-PARA(BA-K) DELIMITED BY SPACE
                INTO E-LINE
         PERFORM EMIT
+        MOVE IB-PARA(BA-K) TO RE-PARA
+        MOVE "C" TO RE-KIND
+        PERFORM REC-EDGE
     END-PERFORM
     MOVE SPACES TO E-LINE
     STRING "        WHEN OTHER GO TO " DELIMITED BY SIZE
@@ -8084,13 +8628,19 @@ SWITCH-CASE-LINE.
     MOVE SPACES TO E-LINE
     STRING "        WHEN " DELIMITED BY SIZE OPX DELIMITED BY SPACE
            " GO TO " DELIMITED BY SIZE PARA DELIMITED BY SPACE INTO E-LINE
-    PERFORM EMIT.
+    PERFORM EMIT
+    MOVE PARA TO RE-PARA
+    MOVE "C" TO RE-KIND
+    PERFORM REC-EDGE.
 
 CLOSE-SWITCH.
     MOVE SPACES TO E-LINE
     STRING "        WHEN OTHER GO TO " DELIMITED BY SIZE
            SW-DEFAULT DELIMITED BY SPACE INTO E-LINE
     PERFORM EMIT
+    MOVE SW-DEFAULT TO RE-PARA
+    MOVE "C" TO RE-KIND
+    PERFORM REC-EDGE
     MOVE "    END-EVALUATE." TO E-LINE
     PERFORM EMIT
     MOVE "N" TO IN-SWITCH.

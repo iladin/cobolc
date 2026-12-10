@@ -99,10 +99,10 @@ int main(void) {
 
     /* compares: equal, sign differs, high limb equal, unsigned vs signed */
     s128 cv[] = { 0, -1, 1, a, b, (s128)((u128)1 << 127), (s128)m, a + 1, a - ((s128)1 << 64) };
-    int cs = 0;
+    unsigned cs = 0;   /* unsigned: cs * 31 wraps, which is UB for an int */
     for (int i = 0; i < 9; i++)
         for (int j = 0; j < 9; j++) cs = cs * 31 + cmps(cv[i], cv[j]);
-    printf("cmp %d %d %d\n", cs, cmps(a, b), cmps(b, a));
+    printf("cmp %d %d %d\n", (int)cs, cmps(a, b), cmps(b, a));
 
     /* every shift amount */
     mix = 0;
