@@ -191,11 +191,32 @@ if [[ $STOP_COB == 1 ]]; then cp "$WORK/$base.cob" "$OUT"; exit 0; fi
 # 4. COBOL -> C -> machine code. The ouroboros closes.
 #    The generated code is compiled as an object (-c): with -x, GnuCOBOL caps
 #    program names at 31 characters, and C names deserve all 63.
-"$COBC" -c -free -fstatic-call -frelax-syntax-checks -I "$RT" -I "$ROOT/runtime" \
-    -o "$WORK/$base.o" "$WORK/$base.cob" 2> "$WORK/cobc.err" || {
-    grep -v -e '_FORTIFY_SOURCE' -e 'location of the previous definition' "$WORK/cobc.err" >&2
-    exit 1
+#    A big module (SQLite: 1.4 million lines of COBOL, 6.4 million of C) is
+#    cut into parts at END PROGRAM boundaries, or gcc runs out of memory; every
+#    program stands alone, so the parts compile separately ($COBOLC_JOBS at a time).
+compile_cob() {   # compile_cob SRC.cob OBJ.o
+    "$COBC" -c -free -fstatic-call -frelax-syntax-checks -I "$RT" -I "$ROOT/runtime" \
+        -o "$2" "$1" 2> "$1.err" || {
+        grep -v -e '_FORTIFY_SOURCE' -e 'location of the previous definition' "$1.err" >&2
+        return 1
+    }
 }
+COB_LINES=$(wc -l < "$WORK/$base.cob")
+PART_LINES="${COBOLC_PART_LINES:-200000}"
+OBJS=()
+if (( COB_LINES <= PART_LINES )); then
+    compile_cob "$WORK/$base.cob" "$WORK/$base.o" || exit 1
+    OBJS=("$WORK/$base.o")
+else
+    "$ROOT/tools/web/split-cob.sh" "$WORK/$base.cob" $(( (COB_LINES + PART_LINES - 1) / PART_LINES )) "$WORK/parts"
+    for part in "$WORK/parts/$base"-*.cob; do
+        while (( $(jobs -rp | wc -l) >= ${COBOLC_JOBS:-1} )); do wait -n || true; done
+        { compile_cob "$part" "${part%.cob}.o" || touch "$WORK/parts/FAILED"; } &
+        OBJS+=("${part%.cob}.o")
+    done
+    wait
+    [[ -e "$WORK/parts/FAILED" ]] && exit 1
+fi
 EXTRA_OBJ=()
 for cob in "${EXTRA_COB[@]}"; do
     obj="$WORK/extra-$(basename "${cob%.*}").o"
@@ -206,7 +227,7 @@ for cob in "${EXTRA_COB[@]}"; do
     }
     EXTRA_OBJ+=("$obj")
 done
-"$COBC" -x -free -fstatic-call -o "$OUT" "$ROOT/runtime/cobolc-main.cob" "$WORK/$base.o" "${EXTRA_OBJ[@]}" "${RUNTIME[@]}" \
+"$COBC" -x -free -fstatic-call -o "$OUT" "$ROOT/runtime/cobolc-main.cob" "${OBJS[@]}" "${EXTRA_OBJ[@]}" "${RUNTIME[@]}" \
     2> "$WORK/link.err" || {
     grep -v -e '_FORTIFY_SOURCE' -e 'location of the previous definition' "$WORK/link.err" >&2
     exit 1
