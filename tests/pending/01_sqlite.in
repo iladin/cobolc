@@ -1,0 +1,80 @@
+-- Milestone 25: a little of everything SQLite does, on COBOL.
+CREATE TABLE dept(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, budget REAL);
+CREATE TABLE emp(id INTEGER PRIMARY KEY, name TEXT, dept INTEGER REFERENCES dept(id),
+                 salary INTEGER, hired TEXT, boss INTEGER);
+INSERT INTO dept(name, budget) VALUES ('Mainframes', 1959.5), ('Compilers', 4242.25),
+    ('Punch Cards', 80.0), ('Empty', NULL);
+INSERT INTO emp(name, dept, salary, hired, boss) VALUES
+    ('Grace', 2, 9000, '1959-04-08', NULL),
+    ('Jean', 1, 7200, '1960-05-28', 1),
+    ('Mary', 1, 6100, '1961-01-15', 2),
+    ('Herman', 3, 3000, '1890-01-01', 1),
+    ('Ada', 2, 8800, '1843-07-01', 1),
+    ('Bob', 3, 2500, '1970-12-31', 4),
+    ('Daniel', 2, 4200, '2026-11-12', 5);
+SELECT * FROM dept ORDER BY id;
+SELECT name, salary FROM emp WHERE salary > 5000 ORDER BY salary DESC;
+-- joins
+SELECT e.name, d.name FROM emp e JOIN dept d ON e.dept = d.id ORDER BY d.name, e.name;
+SELECT d.name, count(e.id) FROM dept d LEFT JOIN emp e ON e.dept = d.id GROUP BY d.id ORDER BY d.id;
+SELECT e.name, b.name AS boss FROM emp e LEFT JOIN emp b ON e.boss = b.id ORDER BY e.id;
+-- aggregates
+SELECT dept, count(*), sum(salary), min(salary), max(salary), avg(salary) FROM emp GROUP BY dept ORDER BY dept;
+SELECT dept, group_concat(name, ',') FROM (SELECT * FROM emp ORDER BY name) GROUP BY dept HAVING count(*) > 1 ORDER BY dept;
+SELECT total(budget), sum(budget), avg(budget), count(budget), count(*) FROM dept;
+-- arithmetic and types
+SELECT 7 / 2, 7 % 3, -7 / 2, -7 % 3, 7.0 / 2, 1e300 * 1e10, 9223372036854775807 + 0, 0.1 + 0.2;
+SELECT typeof(1), typeof(1.5), typeof('x'), typeof(NULL), typeof(x'00ff'), hex(x'c0b01c');
+SELECT round(2.5), round(-2.5), round(3.14159, 3), abs(-42), 1 << 62, ~0, 255 & 15, 3 | 4;
+SELECT cast('42abc' AS INTEGER), cast(3.99 AS INTEGER), cast(-3.99 AS INTEGER), cast('1e3' AS REAL), cast(12 AS TEXT) || '!';
+SELECT printf('%5d|%-5s|%.3f|%e|%x|%q', 42, 'ab', 3.14159, 12345.678, 255, 'it''s');
+-- strings
+SELECT upper('cobol'), lower('COBOL'), length('héllo'), substr('IDENTIFICATION', 3, 5), replace('PERFORM VARYING', 'VARYING', 'UNTIL');
+SELECT instr('PROCEDURE DIVISION', 'DIV'), trim('  x  '), ltrim('xxy', 'x'), 'a' || 'b' || NULL, quote('O''Neil'), unicode('é'), char(67, 79, 66);
+SELECT name FROM emp WHERE name LIKE '%a%' ORDER BY name;
+SELECT name FROM emp WHERE name GLOB '[A-H]*' ORDER BY name;
+-- subqueries, CTEs, set operations
+SELECT name FROM emp WHERE salary > (SELECT avg(salary) FROM emp) ORDER BY name;
+SELECT name FROM dept WHERE NOT EXISTS (SELECT 1 FROM emp WHERE emp.dept = dept.id);
+WITH RECURSIVE fib(n, a, b) AS (SELECT 1, 0, 1 UNION ALL SELECT n + 1, b, a + b FROM fib WHERE n < 50)
+    SELECT n, a FROM fib WHERE n % 10 = 0;
+WITH RECURSIVE chain(id, name, depth) AS (SELECT id, name, 0 FROM emp WHERE boss IS NULL
+    UNION ALL SELECT e.id, e.name, depth + 1 FROM emp e JOIN chain c ON e.boss = c.id)
+    SELECT depth, name FROM chain ORDER BY depth, name;
+SELECT name FROM emp WHERE dept = 1 UNION SELECT name FROM dept ORDER BY 1;
+SELECT dept FROM emp INTERSECT SELECT id FROM dept EXCEPT SELECT 3;
+-- window functions
+SELECT name, dept, salary, rank() OVER (PARTITION BY dept ORDER BY salary DESC),
+    sum(salary) OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM emp ORDER BY id;
+SELECT name, lag(name) OVER w, lead(salary, 2, -1) OVER w, ntile(3) OVER w FROM emp WINDOW w AS (ORDER BY hired);
+-- indexes, updates, deletes, transactions
+CREATE INDEX emp_salary ON emp(salary);
+SELECT name FROM emp INDEXED BY emp_salary WHERE salary BETWEEN 3000 AND 7500 ORDER BY salary;
+BEGIN;
+UPDATE emp SET salary = salary * 11 / 10 WHERE dept = 3;
+DELETE FROM emp WHERE name = 'Bob';
+SELECT name, salary FROM emp WHERE dept = 3;
+ROLLBACK;
+SELECT count(*), sum(salary) FROM emp;
+SAVEPOINT a;
+INSERT INTO emp(name, dept, salary) VALUES ('Temp', 4, 1);
+RELEASE a;
+UPDATE emp SET salary = salary + 1 RETURNING name, salary;
+-- dates (the VFS clock reads 2026-12-09 12:00:00)
+SELECT date('now'), datetime('now', '+1 day', 'start of month'), julianday('2026-12-09'), strftime('%Y/%j/%w', '1959-04-08');
+SELECT name, (julianday('now') - julianday(hired)) / 365.25 > 50 FROM emp WHERE hired IS NOT NULL ORDER BY id LIMIT 3;
+-- JSON
+SELECT json_object('name', name, 'salary', salary) FROM emp WHERE id < 3 ORDER BY id;
+SELECT json_extract('{"a":[1,2,{"b":"COBOL"}]}', '$.a[2].b'), json_array_length('[1,2,3,4]'), json_group_array(id) FROM dept;
+SELECT key, value FROM json_each('{"x":1,"y":[2,3],"z":null}');
+-- a few thousand rows, sorted and aggregated
+CREATE TABLE big(k INTEGER, v TEXT);
+WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM c WHERE i < 3000)
+    INSERT INTO big SELECT (i * 7919) % 1009, printf('row%04d', i) FROM c;
+SELECT count(*), count(DISTINCT k), min(v), max(v), sum(k) FROM big;
+SELECT k, count(*) FROM big GROUP BY k ORDER BY count(*) DESC, k LIMIT 3;
+SELECT v FROM big ORDER BY k DESC, v LIMIT 2 OFFSET 100;
+-- randomness from the VFS's fixed dice
+SELECT random() = random(), length(randomblob(16)), typeof(random());
+-- and one deliberate error: the driver must report it and exit 42
+INSERT INTO dept(name) VALUES ('Compilers');
