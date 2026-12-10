@@ -133,13 +133,15 @@ if [[ $WASI == 1 ]]; then
     done
     # long double: compiler-rt's binary128 soft-float, and musl's long double printf
     TF_KEEP=""
-    if for b in "${BCS[@]}"; do llvm-dis -o - "$b"; done | grep -qE "$TF_USE"; then
+    # (grep reads to the end: with -q it stops at the first match, llvm-dis dies of
+    #  SIGPIPE, and under pipefail the test came out false, now and then)
+    if for b in "${BCS[@]}"; do llvm-dis -o - "$b"; done | grep -E "$TF_USE" > /dev/null; then
         BCS+=("$ROOT/build/tf.bc")
         TF_KEEP=",$TF_NAMES"
         [[ -f "$WASI_DIR/printscan-ld.bc" ]] && LD_OVERRIDE=(--override "$WASI_DIR/printscan-ld.bc")
     fi
     # libm functions the translator calls for llvm.sin & co. (DO-LIBM-INTRINSIC)
-    if for b in "${BCS[@]}"; do llvm-dis -o - "$b"; done | grep -qE '@llvm\.(sin|cos|exp2?|log2?|log10|pow)\.f'; then
+    if for b in "${BCS[@]}"; do llvm-dis -o - "$b"; done | grep -E '@llvm\.(sin|cos|exp2?|log2?|log10|pow)\.f' > /dev/null; then
         for m in sin cos exp exp2 log log2 log10 pow; do TF_KEEP+=",$m,${m}f,${m}l"; done
     fi
     # 2. link the whole libc, then keep only what main() can reach
