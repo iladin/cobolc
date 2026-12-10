@@ -503,8 +503,25 @@ slower than its `switch` because of it). Translate phis directly: each predecess
 into the phi's slot before its `GO TO`. **Done when** `make bench` improves on Lua and DOOM, and every test, the
 torture suite and Csmith 1-1000 still agree.
 
+**Done** (December 2026) [`53_phi_slots`, DESIGN.md §6j]: `reg2mem` is gone. A phi is a slot, and END-FUNCTION adds
+each edge's moves before a lone `GO TO`, or in a stub paragraph that a conditional branch, switch case or computed goto
+is pointed at; a block's phis are one parallel copy. Values used across blocks stay in their slots too, so SQLite's IR
+is half the size. Same machine, old against new: Lua 0.145 s → **0.076 s** (1.9×), DOOM's 60 demo frames 2.16 s →
+**1.46 s** (1.48×, same frame hash), arith 1.7×, fnv 1.5×; Lua builds in 46 s instead of 71. `53_phi_slots`' frame
+holds its 16-byte buffer and nothing else (48 bytes before). Every test, the torture suite and stage 2 agree. Found on
+the way: `43_int128` computed a checksum in an overflowing `int` (undefined, and `nsw` isn't wrapped), which reg2mem's
+stores had been truncating back.
+
 ## 27. Vectors
 
 `<N x T>` values as N leaves (the aggregate machinery of §6g), `extractelement`, `insertelement`, `shufflevector`,
 element-wise arithmetic and compares, vector constants. **Done when** the 26 vector tests of the torture suite pass;
 then `c2cob` can stop turning off clang's vectorizers if it doesn't cost speed.
+
+**Done** (December 2026) [`54_vectors`, DESIGN.md §6k]: all 26 pass; the torture suite is now **1,562 of the 1,576**
+both native compilers pass, **99.1%**. `c2cob` runs opt's `scalarizer`, which leaves only vector values, constant-index
+element access, constants and bitcasts; vectors are aggregates. Two of the 26 were not about vectors: a `static`
+function is `fastcc`, and "call fastcc <16 x i8>" read the return type as `fastcc` (pr94524-2, pr70903). The 14 left:
+return and frame addresses (5, and COBOL has none to give), clang refusing wasm32 (`__builtin_longjmp` twice, an x87
+`asm` constraint, a label's address), WASI's missing `mmap` (2), and four printf tests the stand-in libc can't link.
+The vectorizers stay off: the scalarizer would undo their work, a loop at a time.

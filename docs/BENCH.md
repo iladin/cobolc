@@ -162,3 +162,20 @@ frame, and `LOCAL-STORAGE` allocation for the functions that may recurse is ~8%.
 The translator gains too, where it runs as generated COBOL: stage 2 (`make stage2`, cobolc compiled by cobolc)
 translates `18_float_exact` in 8 s instead of 72, `20_varargs_mixed` in 6 s instead of 64, and the whole `make stage2`
 takes under two minutes.
+
+## 2026-12-10: ROADMAP 26, phis in slots (commit 69d7800)
+
+`reg2mem` turned every phi, and every value used outside its block, into a store and a load through `CC-MEM`; now they
+stay in their slots (DESIGN.md §6j). Same machine (2 CPU Xeon @ 2.30GHz, cobc 3.1.2), `COBOLC_PASSES=reg2mem` for the
+old translation, best of 3 (DOOM: best of 2, natively compiled, not WebAssembly):
+
+| | reg2mem | phis in slots | |
+|---|---|---|---|
+| fib | 0.035 s | 0.029 s | 1.2× |
+| arith | 0.020 s | 0.012 s | 1.7× |
+| fnv | 0.020 s | 0.013 s | 1.5× |
+| harmonic | 0.373 s | 0.373 s | unchanged (softfloat) |
+| lua (wasi/04_lua) | 0.145 s | **0.076 s** | 1.9× |
+| lua build (c2cob, all stages) | 71.3 s | 45.9 s | |
+| DOOM, 60 demo frames (tests/doom) | 2.16 s | **1.46 s** | 1.48×, frame 60 `9d926b6d9c032a99` both |
+| SQLite's IR (tests/sqlite) | 31 MB | 15 MB | |
