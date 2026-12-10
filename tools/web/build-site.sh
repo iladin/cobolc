@@ -110,7 +110,7 @@ n = lambda p: sum(1 for _ in open(p, errors="replace"))
 size = lambda p: os.path.getsize(p) if os.path.exists(p) else 0
 count = lambda pat: len([f for f in os.listdir(pat[0]) if f.endswith(pat[1]) and f[:2].isdigit()])
 pipe = []
-for name, tool, f, lang in [("fib.c", "you", "fib.c", "c"), ("fib.ll", "clang, then opt -passes=reg2mem", "fib.ll", "ll"),
+for name, tool, f, lang in [("fib.c", "you", "fib.c", "c"), ("fib.ll", "clang", "fib.ll", "ll"),
                             ("fib.cob", "cobolc, which is COBOL", "fib.cob", "cob"), ("fib.cob.c", "GnuCOBOL (cobc -C)", "fib.cob.c", "c")]:
     p = os.path.join(w, f)
     pipe.append({"name": name, "tool": tool, "file": f"data/pipeline/{f}", "lines": n(p), "bytes": size(p), "lang": lang})

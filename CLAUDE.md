@@ -4,7 +4,7 @@ A C compiler whose back end emits COBOL, **written in GnuCOBOL**. It exists beca
 and it is only funny because it actually works. Every feature must run, be tested, and exit 42.
 
 ```
-C --clang--> LLVM IR --opt reg2mem--> LLVM IR --cobolc (COBOL)--> COBOL --cobc--> C --cc--> a.out
+C --clang--> LLVM IR --cobolc (COBOL)--> COBOL --cobc--> C --cc--> a.out
 ```
 
 Yes, C comes back out the far end. That is the joke, and it is also how the build works.
@@ -100,7 +100,8 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
   `cobolc_dispatch` (an `EVALUATE`, `RECURSIVE`).
 - **Control flow:** basic blocks become paragraphs `BB-<label>`, and `br` becomes `GO TO`. `switch` becomes `EVALUATE`.
   Computed goto: `blockaddress` is `2130706432 + n`, and `indirectbr` is `GO TO ... DEPENDING ON` (COBOL's own computed goto).
-  Phi nodes are removed beforehand by `opt -passes=reg2mem`.
+  A phi is a slot: END-FUNCTION adds each edge's moves before a lone `GO TO`, or in a stub paragraph `PHE-n` that a
+  conditional branch, switch case or computed goto is pointed at (`EXPAND-PHIS`, DESIGN.md §6j).
 - **Floats:** raw IEEE bits in `V()`. All arithmetic is in `runtime/softfloat.cob` (exact integer softfloat,
   round-to-nearest-even), called as `CALL "cobolc_fop" USING FOP-BLOCK`. `FCTX` tells `RESOLVE-OPERAND`
   whether a float literal is `float` or `double`. Set it before resolving any operand that might be a float.
@@ -195,8 +196,14 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
 - **This repo is SHA-256:** `actions/checkout` needs `@v6` (6.0.3+) or `@v7`; older versions init a SHA-1 repo and fail
   with "mismatched algorithms". A test in `tests/` that
   uses `--wasi` needs wasi-libc, so CI's `make test` job builds it (cached).
-- **reg2mem makes phi values memory traffic, and memory is the expensive part here.** Lua's computed-goto
-  build is 20% slower than its `switch` because clang merges all dispatch sites into one block full of phis.
+- **Memory is the expensive part here.** `opt -passes=reg2mem` used to turn every phi and every value used outside its
+  block into a store and a load; now phis are slots (ROADMAP 26). `COBOLC_PASSES=reg2mem` still gives the old way.
+- **`nsw`/`nuw` arithmetic isn't wrapped** (overflow is undefined). A test whose `int` overflows reads garbage; reg2mem's
+  stores used to truncate it back, which hid that in `43_int128` until ROADMAP 26. Checksums in tests are `unsigned`.
+- **A block's phis are one parallel copy.** `a, b = b, a + b` makes phis that read each other; sources that are phis of
+  the same block go through a temporary (`%d~p`), the rest move directly (`EDGE-COPIES`).
+- **The entry block has no label line** but phis name it: it is numbered after the unnamed parameters (`f(i32 %0)`
+  starts in `%1`), which `START-FUNCTION` works out.
 - **The memory size is in the ABI copybook.** `runtime/cobolc-abi.cpy` says `PIC X(4194304)`; the Makefile seds it into
   `build/rt-<bytes>/` and builds the runtime there, per size. The translator reads the size from `$COBOLC_MEM`.
   GnuCOBOL's largest data item is 256 MB, and it `calloc`s EXTERNAL storage, so never zero `CC-MEM` by hand.

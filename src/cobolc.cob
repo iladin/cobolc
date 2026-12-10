@@ -2,13 +2,13 @@
 *> =====================================================================
 *> COBOLC -- a C compiler whose back end emits COBOL, written in COBOL.
 *>
-*>   C --clang--> LLVM IR --opt reg2mem--> LLVM IR --COBOLC--> COBOL
+*>   C --clang--> LLVM IR --COBOLC--> COBOL
 *>     --cobc--> C --gcc--> machine code
 *>
 *> Yes, the C comes back. That is the joke. It is also the build.
 *>
-*> Input : a textual .ll file (clang --target=wasm32 -O1, then
-*>         opt -passes=reg2mem so there are no phi nodes).
+*> Input : a textual .ll file (clang --target=wasm32 -O1). Phis become
+*>         moves on the edges into their block (EXPAND-PHIS).
 *> Output: one free-format COBOL source file containing
 *>           COBOLC-START   the entry point (sets up memory, calls main)
 *>           CFN-nnnn       one RECURSIVE program per C function

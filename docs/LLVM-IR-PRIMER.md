@@ -16,7 +16,7 @@ See it for yourself:
 
 ```sh
 clang --target=wasm32 -O1 -S -emit-llvm foo.c -o foo.ll   # C -> IR text
-opt -passes=reg2mem -S foo.ll -o foo2.ll                  # remove phi nodes
+opt -passes=reg2mem -S foo.ll -o foo2.ll                  # phis to memory (cobolc used to need this)
 bin/c2cob -k foo.c -o foo                                 # whole pipeline, keeps .ll and .cob
 ```
 
@@ -37,8 +37,8 @@ define hidden i32 @fib(i32 noundef %0) {     ; function: returns i32, one param 
 
 - **`%name`** is a local SSA value, assigned exactly once. **`@name`** is a global (function or variable).
 - **SSA** (static single assignment): every value is written once. A C variable modified in a loop becomes
-  several values merged by **phi** nodes (`%x = phi i32 [0, %entry], [%y, %loop]`). We run `reg2mem`
-  so phis turn into an `alloca` slot plus `store`/`load`, which is boring but simple.
+  several values merged by **phi** nodes (`%x = phi i32 [0, %entry], [%y, %loop]`). cobolc turns each
+  phi into moves on the edges into its block (DESIGN.md §6j).
 - **Types:** `i1` (bool), `i8` (char), `i16`, `i32` (int), `i64` (long long), `ptr` (any pointer,
   32-bit on wasm32), `float`, `double`, `[N x T]` arrays, `%struct.X` / `{ T, T }` structs.
 - **Integers have no sign.** `i32 -1` and `i32 4294967295` are the same bits. The *instruction* picks the
@@ -60,7 +60,7 @@ define hidden i32 @fib(i32 noundef %0) {     ; function: returns i32, one param 
 | `select i1 c, T a, T b` | `c ? a : b` without a branch. |
 | `call` | Call a function. `@llvm.*` are **intrinsics**, built-ins such as `llvm.memcpy`. |
 | `br`, `switch`, `ret`, `unreachable` | Terminators. |
-| `phi` | SSA merge. Removed by `reg2mem` before we see it. |
+| `phi` | SSA merge: a slot, written by moves on each incoming edge (DESIGN.md §6j). |
 
 Noise you can ignore: `noundef`, `nonnull`, `dereferenceable(N)`, `align N`, `!tbaa !7` (metadata),
 `#0` (attribute groups), `local_unnamed_addr`, `dso_local`, `hidden`, `tail`.

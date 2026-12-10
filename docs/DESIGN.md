@@ -13,8 +13,8 @@ because real backends assume registers and machine instructions.
 `--target=wasm32` gives 32-bit pointers, little-endian layout, a trivial ABI and natural alignment.
 It also sets up wasi-libc as the route to a real libc (ROADMAP milestone 6).
 
-`opt -passes=reg2mem` demotes every phi node to an `alloca` plus loads and stores, so every basic block ends in a
-plain jump. That costs speed and buys simplicity, and speed was never on the table.
+Phi nodes are translated as they are (§6j). Until ROADMAP 26, `opt -passes=reg2mem` demoted every phi, and every
+value used outside its block, to an `alloca` plus loads and stores: simple, and slow, since memory is the expensive part.
 
 ## 2. Memory model
 
@@ -270,6 +270,26 @@ lowered as above.
 - **compiler-rt beyond long double**: complex `*` and `/` (`__mulsc3`...) and float/double to and from `__int128`
   (`__fixsfti`...) are linked from the same `build/tf.bc`.
 - **Arguments**: `CC-ARG`, `CC-WARG` and `CC-HARG` have 64 slots (`multi-ix` calls with 41).
+
+## 6j. Phis, without reg2mem
+
+Every SSA value already has a slot in the function's `LOCAL-STORAGE`, found by name (so a use that comes before its
+definition in the text, which dominance allows, gets the same slot). A phi is one more slot, written on the edges into
+its block. The branch is usually translated before the block it feeds, so the translator records as it goes and
+finishes at `END-FUNCTION`:
+
+- **phis** (`RECORD-PHI`): read from the line, not the tokens, because a dispatch loop's phi can have hundreds of
+  entries; an entry's block is what follows its last comma at depth 1 (values like `{ i32 1, i32 2 }` have commas).
+- **edges** (`REC-EDGE`): every branch target, with the body line that names it. Blocks are numbered by paragraph name.
+- **moves** (`EXPAND-PHIS`): for a lone `GO TO`, written just before it. For an `IF`, a switch case or a computed
+  goto's `GO TO ... DEPENDING ON`, the target is renamed to a stub paragraph `PHE-n` (after the last block) that moves
+  and jumps on. One stub per (from, to), since a switch's cases can share a target and the phi then lists it twice.
+- **parallel copy** (`EDGE-COPIES`): a block's phis read their values at once. A source that is another phi of the
+  block is copied to a temporary `%d~p` first; the rest can't be disturbed and go straight in.
+- each move is `%d = freeze T %v` through the ordinary emitters, so integers, floats, huge integers and aggregates are
+  all covered; `undef` and `poison` sources move nothing.
+
+The entry block has no label line, but phis name it: it is numbered after the unnamed parameters.
 
 ## 7. Output file shape
 
