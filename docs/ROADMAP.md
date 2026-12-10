@@ -508,7 +508,9 @@ each edge's moves before a lone `GO TO`, or in a stub paragraph that a condition
 is pointed at; a block's phis are one parallel copy. Values used across blocks stay in their slots too, so SQLite's IR
 is half the size. Same machine, old against new: Lua 0.145 s → **0.076 s** (1.9×), DOOM's 60 demo frames 2.16 s →
 **1.46 s** (1.48×, same frame hash), arith 1.7×, fnv 1.5×; Lua builds in 46 s instead of 71. `53_phi_slots`' frame
-holds its 16-byte buffer and nothing else (48 bytes before). Every test, the torture suite and stage 2 agree. Found on
+holds its 16-byte buffer and nothing else (48 bytes before). Every test, the torture suite and stage 2 agree, and so
+does Csmith: seeds 1-1000 on the final translator (with ROADMAP 27) give **869 agree, 0 miscompile, 0 crash**, and the
+same 131 skipped as always (native run > 1 s). Found on
 the way: `43_int128` computed a checksum in an overflowing `int` (undefined, and `nsw` isn't wrapped), which reg2mem's
 stores had been truncating back.
 
