@@ -690,7 +690,7 @@ WORKING-STORAGE SECTION.
 01 AG-F                  BINARY-LONG.
 01 AG-NF                 BINARY-LONG.
 01 AG-ADDR               PIC X(64).
-01 AG-VAL                PIC X(128).
+01 AG-VAL                PIC X(1024).
 01 AG-SLOT               PIC X(64).
 01 AG-OFF-TXT            PIC X(32).
 *> aggregates as SSA values: the scalar leaves of a type, in order
@@ -724,8 +724,18 @@ WORKING-STORAGE SECTION.
 01 LR-K0                 BINARY-LONG.
 01 LR-J                  BINARY-LONG.
 01 LR-IDX                BINARY-LONG.
-01 AG-SRC                PIC X(128).
-01 AG-SRC2               PIC X(128).
+01 AG-SRC                PIC X(1024).
+01 AG-SRC2               PIC X(1024).
+*> VEC-CONST-LEAF
+01 VC-L                  BINARY-LONG.
+01 VC-I                  BINARY-LONG.
+01 VC-S                  BINARY-LONG.
+01 VC-K                  BINARY-LONG.
+01 VC-D                  BINARY-LONG.
+01 VC-C                  PIC X.
+01 VC-Q                  PIC X.
+01 VC-E                  PIC X(1024).
+01 VB-ADDR               PIC X(64).
 01 AG-DST                PIC X(128).
 01 AG-SK                 BINARY-LONG.
 01 AG-SK2                BINARY-LONG.
@@ -1573,6 +1583,7 @@ START-FUNCTION.
         END-IF
         IF SPLIT-TY(SJ)(1:1) = "{" OR SPLIT-TY(SJ)(1:1) = "%"
            OR SPLIT-TY(SJ)(1:1) = "[" OR SPLIT-TY(SJ)(1:2) = "<{"
+              OR (SPLIT-TY(SJ)(1:1) = "<" AND SPLIT-TY(SJ)(2:1) IS NUMERIC)
             *> an aggregate by value: CC-ARG(n) is the address of a copy
             MOVE SJ TO NUM-VAL
             PERFORM ED-NUM
@@ -2136,6 +2147,7 @@ EMIT-PHI-COPY.
         EXIT PARAGRAPH
     END-IF
     IF A(1)(1:1) = "{" OR A(1)(1:1) = "%" OR A(1)(1:1) = "[" OR A(1)(1:2) = "<{"
+       OR (A(1)(1:1) = "<" AND A(1)(2:1) IS NUMERIC)
         PERFORM DO-AGG-FREEZE
     ELSE
         MOVE PC-TY TO FCTX
@@ -2261,6 +2273,10 @@ TRANSLATE-INSTR.
             WHEN "fast" WHEN "nnan" WHEN "ninf" WHEN "nsz" WHEN "arcp"
             WHEN "contract" WHEN "afn" WHEN "reassoc" WHEN "noalias"
             WHEN "weak"
+            *> calling conventions: there is only one here. (A static function
+            *> is fastcc, and "call fastcc <16 x i8> @f" once read the return
+            *> type as "fastcc": torture pr94524-2.)
+            WHEN "fastcc" WHEN "coldcc" WHEN "ccc" WHEN "tailcc"
             *> atomics: one thread, so "atomic" is just a load or store
             WHEN "atomic" WHEN "unordered" WHEN "monotonic" WHEN "acquire"
             WHEN "release" WHEN "acq_rel" WHEN "seq_cst"
@@ -2278,6 +2294,15 @@ TRANSLATE-INSTR.
         PERFORM RESOLVE-OPERAND
         MOVE OPX TO DX
     END-IF
+    *> a vector reinterpreted: through memory (before HUGE-DISPATCH, which
+    *> would take <4 x i32> to i128 for a huge-integer bitcast)
+    IF OP = "bitcast" AND AN >= 4
+        IF (A(1)(1:1) = "<" AND A(1)(2:1) IS NUMERIC)
+           OR (A(4)(1:1) = "<" AND A(4)(2:1) IS NUMERIC)
+            PERFORM DO-VEC-BITCAST
+            EXIT PARAGRAPH
+        END-IF
+    END-IF
     *> integers wider than 120 bits go to their own handlers
     PERFORM HUGE-DISPATCH
     IF HG-DONE = "Y"
@@ -2294,6 +2319,7 @@ TRANSLATE-INSTR.
             PERFORM DO-ICMP
         WHEN "select"
           IF A(3)(1:1) = "{" OR A(3)(1:1) = "%" OR A(3)(1:1) = "[" OR A(3)(1:2) = "<{"
+             OR (A(3)(1:1) = "<" AND A(3)(2:1) IS NUMERIC)
             PERFORM DO-AGG-SELECT
           ELSE
             PERFORM DO-SELECT
@@ -2307,11 +2333,16 @@ TRANSLATE-INSTR.
             PERFORM DO-EXTRACTVALUE
         WHEN "insertvalue"
             PERFORM DO-INSERTVALUE
+        WHEN "extractelement"
+            PERFORM DO-EXTRACTELEMENT
+        WHEN "insertelement"
+            PERFORM DO-INSERTELEMENT
         WHEN "fence"
             *> one thread, one CPU, one COBOL runtime: nothing to order
             CONTINUE
         WHEN "freeze"
           IF A(1)(1:1) = "{" OR A(1)(1:1) = "%" OR A(1)(1:1) = "[" OR A(1)(1:2) = "<{"
+             OR (A(1)(1:1) = "<" AND A(1)(2:1) IS NUMERIC)
             PERFORM DO-AGG-FREEZE
           ELSE
             MOVE A(2) TO OPND
@@ -4838,6 +4869,7 @@ END-ALLOCA-PROLOGUE.
 DO-LOAD.
     MOVE A(1) TO TY
     IF TY(1:1) = "{" OR TY(1:1) = "%" OR TY(1:1) = "[" OR TY(1:2) = "<{"
+       OR (TY(1:1) = "<" AND TY(2:1) IS NUMERIC)
         PERFORM DO-AGG-LOAD
         EXIT PARAGRAPH
     END-IF
@@ -4922,6 +4954,7 @@ DO-LOAD.
 DO-STORE.
     MOVE A(1) TO TY
     IF TY(1:1) = "{" OR TY(1:1) = "%" OR TY(1:1) = "[" OR TY(1:2) = "<{"
+       OR (TY(1:1) = "<" AND TY(2:1) IS NUMERIC)
         PERFORM DO-AGG-STORE
         EXIT PARAGRAPH
     END-IF
@@ -5169,9 +5202,21 @@ FL-OPEN.
             PERFORM TYPE-SIZE
             MOVE TS-SIZE TO FL-ESZ(FL-D)
             MOVE 0 TO FL-I(FL-D)
-        WHEN FL-T(1:1) = "<"
-            MOVE "cobolc: a vector inside an aggregate value (ROADMAP: vectors)" TO FATAL-MSG
-            PERFORM FATAL
+        WHEN FL-T(1:1) = "<" AND FL-T(2:1) IS NUMERIC
+            *> a vector: an array of its elements, packed
+            MOVE FL-T TO TS-TY
+            PERFORM ARRAY-ELEM
+            MOVE "A" TO FL-KIND(FL-D)
+            MOVE TS-N TO FL-N(FL-D)
+            MOVE TS-ELEM TO FL-ETY(FL-D)
+            IF TS-ELEM = "i1"
+                MOVE 1 TO FL-ESZ(FL-D)
+            ELSE
+                MOVE TS-ELEM TO TS-TY
+                PERFORM TYPE-SIZE
+                MOVE TS-SIZE TO FL-ESZ(FL-D)
+            END-IF
+            MOVE 0 TO FL-I(FL-D)
         WHEN OTHER
             ADD 1 TO FL-COUNT
             IF FL-COUNT > 512
@@ -5204,7 +5249,7 @@ LEAF-RANGE.
     MOVE 0 TO LR-START
     PERFORM VARYING LR-K FROM LR-K0 BY 1 UNTIL LR-K > AN
         COMPUTE LR-IDX = FUNCTION NUMVAL(A(LR-K))
-        IF LR-CUR(1:1) = "["
+        IF LR-CUR(1:1) = "[" OR (LR-CUR(1:1) = "<" AND LR-CUR(2:1) IS NUMERIC)
             MOVE LR-CUR TO TS-TY
             PERFORM ARRAY-ELEM
             MOVE TS-ELEM TO LR-ELEM
@@ -5299,6 +5344,8 @@ AG-LEAF-TEXTS.
                 PERFORM RESOLVE-OPERAND
                 MOVE OPX TO AGM-S
             END-IF
+        WHEN AG-SRC(1:1) = "<" AND AG-SRC(2:1) NOT = "{"
+            PERFORM VEC-CONST-AGMS
         WHEN OTHER
             MOVE SPACES TO FATAL-MSG
             STRING "cobolc: an aggregate constant (" DELIMITED BY SIZE
@@ -5307,6 +5354,77 @@ AG-LEAF-TEXTS.
                    DELIMITED BY SIZE INTO FATAL-MSG
             PERFORM FATAL
     END-EVALUATE.
+
+*> element AG-SK of vector constant AG-SRC, as leaf AG-LF's source -> AGM-S
+VEC-CONST-AGMS.
+    PERFORM VEC-CONST-LEAF
+    IF LF-CLS(AG-LF) = "H"
+        MOVE "Y" TO FN-HUGE
+        PERFORM HUGE-RESOLVE
+        MOVE OPX TO MS-SRC
+        PERFORM HUGE-OPERAND
+        MOVE HG-VS TO AGM-S
+    ELSE
+        MOVE LF-TY(AG-LF) TO FCTX
+        PERFORM RESOLVE-OPERAND
+        MOVE OPX TO AGM-S
+    END-IF.
+
+*> AG-SRC "<i32 1, i32 -2, ...>", element AG-SK (from 0) -> OPND, its value
+VEC-CONST-LEAF.
+    COMPUTE VC-L = FUNCTION LENGTH(FUNCTION TRIM(AG-SRC TRAILING))
+    IF AG-SRC(VC-L:1) NOT = ">"
+        MOVE "a vector constant longer than 1 KB (ROADMAP 27)" TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    MOVE 0 TO VC-K VC-D
+    MOVE "N" TO VC-Q
+    MOVE 2 TO VC-S
+    MOVE SPACES TO VC-E
+    PERFORM VARYING VC-I FROM 2 BY 1 UNTIL VC-I > VC-L
+        MOVE AG-SRC(VC-I:1) TO VC-C
+        IF VC-I = VC-L OR (VC-C = "," AND VC-D = 0 AND VC-Q = "N")
+            IF VC-K = AG-SK
+                MOVE AG-SRC(VC-S:VC-I - VC-S) TO VC-E
+                EXIT PERFORM
+            END-IF
+            ADD 1 TO VC-K
+            COMPUTE VC-S = VC-I + 1
+        ELSE
+            EVALUATE TRUE
+                WHEN VC-Q = "Y"
+                    IF VC-C = '"'
+                        MOVE "N" TO VC-Q
+                    END-IF
+                WHEN VC-C = '"'
+                    MOVE "Y" TO VC-Q
+                WHEN VC-C = "(" OR VC-C = "[" OR VC-C = "{" OR VC-C = "<"
+                    ADD 1 TO VC-D
+                WHEN VC-C = ")" OR VC-C = "]" OR VC-C = "}" OR VC-C = ">"
+                    SUBTRACT 1 FROM VC-D
+            END-EVALUATE
+        END-IF
+    END-PERFORM
+    IF VC-E = SPACES
+        MOVE "a vector constant with fewer elements than its type (ROADMAP 27)" TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    *> "T value": the value follows the type's first space at depth 0
+    MOVE FUNCTION TRIM(VC-E) TO VC-E
+    MOVE 0 TO VC-D
+    MOVE SPACES TO OPND
+    PERFORM VARYING VC-I FROM 1 BY 1 UNTIL VC-I > 1024
+        MOVE VC-E(VC-I:1) TO VC-C
+        EVALUATE TRUE
+            WHEN VC-C = "(" OR VC-C = "[" OR VC-C = "{" OR VC-C = "<"
+                ADD 1 TO VC-D
+            WHEN VC-C = ")" OR VC-C = "]" OR VC-C = "}" OR VC-C = ">"
+                SUBTRACT 1 FROM VC-D
+            WHEN VC-C = SPACE AND VC-D = 0
+                MOVE FUNCTION TRIM(VC-E(VC-I:)) TO OPND
+                EXIT PERFORM
+        END-EVALUATE
+    END-PERFORM.
 
 AG-MOVE-LEAF.
     PERFORM AG-LEAF-TEXTS
@@ -5333,6 +5451,51 @@ DO-EXTRACTVALUE.
         COMPUTE AG-LF = AG-SK + 1
         PERFORM AG-MOVE-LEAF
     END-PERFORM.
+
+*> Vectors (ROADMAP 27) are leaves like arrays, and opt's scalarizer has
+*> turned element-wise operations, shuffles and variable indices into scalar
+*> code before we see them; what's left is constant-index element access.
+*> extractelement <N x T> %v, iK k  ==  extractvalue <N x T> %v, k
+DO-EXTRACTELEMENT.
+    IF AN < 4 OR FUNCTION TEST-NUMVAL(A(4)) NOT = 0
+        MOVE "extractelement with a variable index (opt's scalarizer removes those: ROADMAP 27)" TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    MOVE A(4) TO A(3)
+    MOVE 3 TO AN
+    PERFORM DO-EXTRACTVALUE.
+
+*> insertelement <N x T> %v, T %e, iK k  ==  insertvalue <N x T> %v, T %e, k
+DO-INSERTELEMENT.
+    IF AN < 6 OR FUNCTION TEST-NUMVAL(A(6)) NOT = 0
+        MOVE "insertelement with a variable index (opt's scalarizer removes those: ROADMAP 27)" TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    MOVE A(6) TO A(5)
+    MOVE 5 TO AN
+    PERFORM DO-INSERTVALUE.
+
+*> bitcast between a vector and an integer, or two vector shapes: store the
+*> leaves, load them back as the other type, in the free space just below
+*> CC-SP (nothing lives there between one instruction and the next call)
+DO-VEC-BITCAST.
+    MOVE A(1) TO TS-TY
+    PERFORM TYPE-SIZE
+    COMPUTE NUM-VAL = TS-SIZE + 15
+    COMPUTE NUM-VAL = NUM-VAL - FUNCTION MOD(NUM-VAL, 16)
+    PERFORM ED-NUM
+    MOVE SPACES TO VB-ADDR
+    STRING "CC-SP - " DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE INTO VB-ADDR
+    MOVE VB-ADDR TO AG-ADDR
+    MOVE A(2) TO AG-VAL
+    MOVE A(1) TO FL-IN
+    MOVE "S" TO AG-DIR
+    PERFORM AGG-MEM
+    MOVE VB-ADDR TO AG-ADDR
+    MOVE DST TO AG-VAL
+    MOVE A(4) TO FL-IN
+    MOVE "L" TO AG-DIR
+    PERFORM AGG-MEM.
 
 *> insertvalue AGG %base, T %elt, i, j...: every leaf of %base, except the
 *> range the indices pick, which comes from %elt
@@ -5414,6 +5577,7 @@ AGG-MEM.
     PERFORM FLATTEN
     IF AG-DIR = "S" AND AG-VAL(1:1) NOT = "%" AND AG-VAL NOT = "undef"
        AND AG-VAL NOT = "poison" AND AG-VAL NOT = "zeroinitializer"
+       AND NOT (AG-VAL(1:1) = "<" AND AG-VAL(2:1) NOT = "{")
         MOVE "cobolc: storing an aggregate constant literal (ROADMAP: aggregates)" TO FATAL-MSG
         PERFORM FATAL
     END-IF
@@ -5429,7 +5593,10 @@ AGG-MEM.
                    DELIMITED BY SIZE INTO FATAL-MSG
             PERFORM FATAL
         END-IF
-        IF AG-DIR = "S" AND AG-VAL(1:1) NOT = "%"
+        IF AG-DIR = "S" AND AG-VAL(1:1) = "<" AND AG-VAL(2:1) NOT = "{"
+            *> a vector constant (a call argument, say)
+            PERFORM VEC-CONST-AGMS
+        ELSE IF AG-DIR = "S" AND AG-VAL(1:1) NOT = "%"
             IF LF-CLS(AG-LF) = "H"
                 MOVE "LOW-VALUES" TO AGM-S
             ELSE
@@ -5440,7 +5607,7 @@ AGG-MEM.
             END-IF
         ELSE
             PERFORM AG-LEAF-TEXTS
-        END-IF
+        END-IF END-IF
         *> AGM-D is the leaf's slot (AG-DST = AG-VAL)
         MOVE LF-OFF(AG-LF) TO NUM-VAL
         PERFORM ED-NUM
@@ -5573,6 +5740,7 @@ DO-GEP.
     MOVE A(1) TO CUR-TY
     PERFORM VARYING K FROM 5 BY 2 UNTIL K > AN
         IF K > 5 AND CUR-TY(1:1) NOT = "["
+           AND NOT (CUR-TY(1:1) = "<" AND CUR-TY(2:1) IS NUMERIC)
             *> into a struct: the index must be a constant
             IF FUNCTION TEST-NUMVAL(A(K)) NOT = 0
                 MOVE "getelementptr: non-constant struct field index"
@@ -5960,6 +6128,7 @@ EMIT-ARG-MOVES.
         ELSE
             IF SPLIT-TY(SJ)(1:1) = "{" OR SPLIT-TY(SJ)(1:1) = "%"
                OR SPLIT-TY(SJ)(1:1) = "[" OR SPLIT-TY(SJ)(1:2) = "<{"
+                  OR (SPLIT-TY(SJ)(1:1) = "<" AND SPLIT-TY(SJ)(2:1) IS NUMERIC)
                 PERFORM EMIT-AGG-ARG
             END-IF
         END-IF
@@ -6336,7 +6505,8 @@ EMIT-BYVAL-RESTORE.
 
 EMIT-RET-MOVE.
     IF DST NOT = SPACES AND (CALL-RTY(1:1) = "{" OR CALL-RTY(1:1) = "%"
-                             OR CALL-RTY(1:1) = "[" OR CALL-RTY(1:2) = "<{")
+                             OR CALL-RTY(1:1) = "[" OR CALL-RTY(1:2) = "<{"
+                                OR (CALL-RTY(1:1) = "<" AND CALL-RTY(2:1) IS NUMERIC))
         *> an aggregate result: the callee left it in memory at CC-RET
         MOVE "CC-RET" TO AG-ADDR
         MOVE DST TO AG-VAL
@@ -8649,6 +8819,7 @@ DO-RET.
     MOVE A(1) TO HG-TY
     PERFORM HUGE-OF
     IF A(1)(1:1) = "{" OR A(1)(1:1) = "%" OR A(1)(1:1) = "[" OR A(1)(1:2) = "<{"
+       OR (A(1)(1:1) = "<" AND A(1)(2:1) IS NUMERIC)
         *> an aggregate result: its leaves go just below this frame's top
         *> (dead once we return, and the caller reads them right away), and
         *> CC-RET points there
@@ -8951,7 +9122,7 @@ INIT-VALUE.
             MOVE G-INIT(IV-POS:IV-LEN) TO CS-BUF(1:IV-LEN)
             MOVE IV-ADDR TO G-OFF
             PERFORM INIT-CSTRING
-        WHEN IV-TY(1:1) = "["
+        WHEN IV-TY(1:1) = "[" OR (IV-TY(1:1) = "<" AND IV-TY(2:1) IS NUMERIC)
             PERFORM OPEN-ARRAY-FRAME
         WHEN IV-TY(1:1) = "%" OR IV-TY(1:1) = "{" OR IV-TY(1:2) = "<{"
             PERFORM OPEN-STRUCT-FRAME
@@ -8980,7 +9151,8 @@ OPEN-ARRAY-FRAME.
     MOVE TS-ELEM TO TS-TY
     PERFORM TYPE-SIZE
     MOVE TS-SIZE TO FR-ESIZE(FR-N)
-    IF G-INIT(IV-POS:1) NOT = "["
+    *> (a vector's is "<T a, T b>")
+    IF G-INIT(IV-POS:1) NOT = "[" AND G-INIT(IV-POS:1) NOT = "<"
         MOVE "array initializer that is not [ ... ]" TO FATAL-MSG
         PERFORM FATAL
     END-IF
@@ -9970,6 +10142,32 @@ SIZE-ALIGN.
             ELSE
                 MOVE SA-SIZE TO SA-ALIGN
             END-IF END-IF
+        WHEN SA-TY(1:1) = "<" AND SA-TY(2:1) IS NUMERIC
+            *> <N x T>: N elements packed, aligned to the whole vector's
+            *> size rounded up to a power of two (LLVM's default, and
+            *> wasm32's layout names no vector alignments): <3 x i32> is
+            *> 12 bytes of data in 16.
+            MOVE SA-TY TO AE-IN
+            PERFORM ARRAY-SPLIT
+            EVALUATE AE-ELEM
+                WHEN "i8"     MOVE 1 TO SA-SIZE
+                WHEN "i16"    MOVE 2 TO SA-SIZE
+                WHEN "i32" WHEN "float" WHEN "ptr"
+                              MOVE 4 TO SA-SIZE
+                WHEN "i64" WHEN "double"
+                              MOVE 8 TO SA-SIZE
+                WHEN OTHER
+                    MOVE SPACES TO FATAL-MSG
+                    STRING "a vector of " DELIMITED BY SIZE AE-ELEM DELIMITED BY SPACE
+                           " in memory (ROADMAP 27)" DELIMITED BY SIZE INTO FATAL-MSG
+                    PERFORM FATAL
+            END-EVALUATE
+            MULTIPLY AE-N BY SA-SIZE
+            MOVE 1 TO SA-ALIGN
+            PERFORM UNTIL SA-ALIGN >= SA-SIZE
+                MULTIPLY 2 BY SA-ALIGN
+            END-PERFORM
+            MOVE SA-ALIGN TO SA-SIZE
         WHEN SA-TY(1:1) = "%" OR SA-TY(1:1) = "{" OR SA-TY(1:2) = "<{"
             MOVE SA-TY TO FS-NAME
             PERFORM FIND-STRUCT
@@ -10151,7 +10349,7 @@ CONST-GEP.
                 MOVE CG-CUR TO TS-TY
                 PERFORM TYPE-SIZE
                 COMPUTE CG-ADDR = CG-ADDR + CG-IDX * TS-SIZE
-            WHEN CG-CUR(1:1) = "["
+            WHEN CG-CUR(1:1) = "[" OR (CG-CUR(1:1) = "<" AND CG-CUR(2:1) IS NUMERIC)
                 MOVE CG-CUR TO TS-TY
                 PERFORM ARRAY-ELEM
                 MOVE TS-ELEM TO CG-CUR

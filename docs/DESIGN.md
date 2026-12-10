@@ -291,6 +291,21 @@ finishes at `END-FUNCTION`:
 
 The entry block has no label line, but phis name it: it is numbered after the unnamed parameters.
 
+## 6k. Vectors
+
+GCC's vector extensions (`typedef int v4si __attribute__((vector_size(16)))`) reach the translator as `<4 x i32>`.
+`c2cob` runs LLVM's `scalarizer` pass first, which turns every element-wise operation, compare, `select`,
+`shufflevector` and variable-index element access into scalar instructions on `extractelement`/`insertelement` with
+constant indices. What is left is vectors as values, and they are aggregates (§6g): one slot per element.
+
+- **Layout**: elements packed; the vector aligned to its size rounded up to a power of two (`<3 x i32>` is 12 bytes in
+  16), which is LLVM's default and what wasm32 gets. A vector of `i1` in memory is FATAL.
+- **`extractelement`/`insertelement`** with a constant index are `extractvalue`/`insertvalue`.
+- **Constants** (`<i32 1, i32 2>`) give their elements as leaves, as call arguments, stores and global initializers.
+- **`bitcast`** between a vector and an integer, or two vector shapes, stores the leaves just below `CC-SP` (free
+  between instructions) and loads them back as the other type.
+- Loads, stores, phis, `select` on an `i1`, arguments and returns go through the aggregate paths unchanged.
+
 ## 7. Output file shape
 
 ```

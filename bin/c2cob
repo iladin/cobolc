@@ -150,7 +150,7 @@ if [[ $WASI == 1 ]]; then
         2> >(grep -v "^warning: Linking two modules of different target triples" >&2)
     "$OPT" -passes='internalize,globaldce' -internalize-public-api-list="main,__main_argc_argv,__main_void,exit${TF_KEEP}${COBOLC_EXPORTS:+,$COBOLC_EXPORTS}" \
         "$WORK/$base.linked.bc" -o "$WORK/$base.raw.bc"
-    "$OPT" -passes="${COBOLC_PASSES:-verify}" -S "$WORK/$base.raw.bc" -o "$WORK/$base.ll"
+    "$OPT" -passes="${COBOLC_PASSES:-scalarizer}" -S "$WORK/$base.raw.bc" -o "$WORK/$base.ll"
     RUNTIME=("$RT/core.o" "$RT/softfloat.o" "$RT/wasi.o")
 else
     # 1. C -> LLVM IR (several files: bitcode each, then one linked module)
@@ -174,9 +174,11 @@ else
         "$LLVM_LINK" -S "$WORK/$base.raw.ll" "$ROOT/build/tf.bc" -o "$WORK/$base.tf.ll"
         mv "$WORK/$base.tf.ll" "$WORK/$base.raw.ll"
     fi
-    # 2. verify (phis are translated as they are; COBOLC_PASSES=reg2mem is the
-    #    old way, phis demoted to memory, kept for comparison)
-    "$OPT" -passes="${COBOLC_PASSES:-verify}" -S "$WORK/$base.raw.ll" -o "$WORK/$base.ll"
+    # 2. the scalarizer: vector arithmetic, shuffles and variable element
+    #    indices become scalar code, so the translator only sees vectors as
+    #    values and constant-index element access (ROADMAP 27). Phis are
+    #    translated as they are (COBOLC_PASSES=reg2mem is the old way).
+    "$OPT" -passes="${COBOLC_PASSES:-scalarizer}" -S "$WORK/$base.raw.ll" -o "$WORK/$base.ll"
     RUNTIME=("$RT/core.o" "$RT/softfloat.o" "$RT/libcobolc.o")
 fi
 

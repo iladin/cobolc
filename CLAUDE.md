@@ -202,6 +202,11 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
   stores used to truncate it back, which hid that in `43_int128` until ROADMAP 26. Checksums in tests are `unsigned`.
 - **A block's phis are one parallel copy.** `a, b = b, a + b` makes phis that read each other; sources that are phis of
   the same block go through a temporary (`%d~p`), the rest move directly (`EDGE-COPIES`).
+- **Vectors are aggregates** (DESIGN.md §6k): `c2cob` runs opt's `scalarizer`, so the translator sees only vector values,
+  constant-index `extractelement`/`insertelement`, vector constants and bitcasts. A check for "is this an aggregate"
+  must include `<N x T>` (`X(1:1) = "<" AND X(2:1) IS NUMERIC`; `<{` is a packed struct).
+- **Calling conventions are words to skip.** A `static` function is `fastcc`, and `call fastcc <16 x i8> @f` read the
+  return type as `fastcc`: a vector or struct result was taken for a scalar (torture pr94524-2, pr70903).
 - **The entry block has no label line** but phis name it: it is numbered after the unnamed parameters (`f(i32 %0)`
   starts in `%1`), which `START-FUNCTION` works out.
 - **The memory size is in the ABI copybook.** `runtime/cobolc-abi.cpy` says `PIC X(4194304)`; the Makefile seds it into
