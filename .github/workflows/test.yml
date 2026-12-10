@@ -3,10 +3,11 @@
 #   test        every push: make test, and 20 Csmith programs against gcc
 #   wasi        the real C library: Lua 5.4 and 18 files of its test suite
 #   doom        DOOM: 60 frames of Freedoom's demo, framebuffer hash vs native
+#   sqlite      SQLite: a SQL script against an in-memory database, output vs native
 #   ouroboros   COBOL -> C -> COBOL with GnuCOBOL's runtime, then cobolc compiling itself
 #
-# The last three take minutes of GCC each, so they run nightly, on demand, or
-# when a commit message asks: [wasi] runs all three, [doom] or [ouro] just one.
+# The last four take minutes of GCC each, so they run nightly, on demand, or
+# when a commit message asks: [wasi] runs them all, [doom], [sqlite] or [ouro] just one.
 name: test
 
 on:
@@ -69,6 +70,25 @@ jobs:
         with:
           name: doom-frame-60
           path: doom.log
+
+  sqlite:
+    name: SQLite on COBOL
+    if: >-
+      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
+      contains(github.event.head_commit.message, '[wasi]') || contains(github.event.head_commit.message, '[sqlite]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/toolchain
+      - name: Cache the SQLite amalgamation
+        uses: actions/cache@v4
+        with:
+          path: build/sqlite
+          key: sqlite-${{ hashFiles('tools/get-sqlite.sh') }}
+      - run: make sqlite
+      - name: SQLite 3.55.0 through COBOL; the script's output must match native gcc's byte for byte
+        run: make test-sqlite
 
   ouroboros:
     name: ouroboros and stage 2

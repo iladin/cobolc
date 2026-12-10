@@ -487,6 +487,15 @@ The amalgamation (one 250,000-line C file) under `--wasi`, running SQL from a sc
 build's output. The headline after DOOM and Lua, and the hardest test yet of the translator's buffers and the libc.
 **Done when** a script of CREATE/INSERT/SELECT/JOIN/aggregate queries gives the native output byte for byte, in CI.
 
+**Done** (December 2026), on the first run [`tests/sqlite/01_sqlite`, `make test-sqlite`, CI job `sqlite`]: SQLite
+3.55.0 (`tools/get-sqlite.sh`, pinned by SHA3-256) and a driver in one translation unit, `SQLITE_OS_OTHER` with a VFS
+that opens no files and has fixed dice and a stopped clock. A 70-statement script (joins, aggregates, window functions,
+recursive CTEs, JSON, dates, `printf`, transactions and savepoints, 3,000 rows sorted and grouped, one deliberate
+constraint error) prints 121 rows identical to native gcc's, and gcc `-m32` and clang agree with it. 1.4 million lines
+of COBOL (`sqlite3VdbeExec` alone is 72,000), 6.4 million of cobc's C; it runs in 1.7 s, native in 7 ms. The one thing
+it needed was in `c2cob`: gcc ran out of memory on the C in one piece, so a module past 200,000 lines of COBOL is
+compiled in parts (`COBOLC_PART_LINES`, `COBOLC_JOBS`).
+
 ## 26. Phi values in slots, not memory
 
 `reg2mem` turns every phi into a store and a load, and memory is the expensive part (Lua's computed-goto build is 20%

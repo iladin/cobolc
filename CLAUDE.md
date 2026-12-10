@@ -43,6 +43,7 @@ make libcob-bc test-ouroboros   # libcob+GMP as bitcode; COBOL -> cobc C -> cobo
 make stage2     # cobolc compiles cobolc: stage 1 and stage 2 must translate tests/03_fib.c identically (~4 min)
 tools/get-torture.sh && tools/torture.sh   # gcc's 1,656 C torture execute tests vs native (~15 min, JOBS=2)
 make freedoom test-doom   # DOOM on COBOL: 60 frames of Freedoom's demo, framebuffer hash vs native
+make sqlite test-sqlite    # SQLite 3.55 on COBOL: a SQL script, output byte for byte vs native gcc (~6 min)
 tools/web/get-wasi-sdk.sh             # wasi-sdk 25 (clang, wasm-ld) for the browser builds, once
 tools/web/build-site.sh               # the GitHub Pages site -> build/site (SKIP_DOOM=1: skip DOOM)
 tools/web/check-site.sh doom|translator|browser   # what CI checks before publishing the site
@@ -65,7 +66,7 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
 | `runtime/libcobolc.cob` | Stand-in libc in COBOL (non-`--wasi` builds): `printf`, `puts`, `putchar`, `getchar`, `malloc`, `mem*`, `str*`, `exit`. |
 | `bin/c2cob` | Driver script for the whole pipeline. Takes several `.c` files, and `.cob` files to link in. |
 | `third_party/` | Lua 5.4.7, doomgeneric (DOOM), compiler-rt's binary128 soft-float (`long double`). `tools/get-freedoom.sh` fetches the game data. |
-| `tests/`, `tests/pending/` | Passing tests, and future milestones. `tests/wasi` (real libc, nightly), `tests/doom`. |
+| `tests/`, `tests/pending/` | Passing tests, and future milestones. `tests/wasi` (real libc, nightly), `tests/doom`, `tests/sqlite`. |
 | `web/site/` | The GitHub Pages site (static; `tools/web/build-site.sh` adds `data/site.json` and the WebAssembly). |
 | `web/doom/` | DOOM's browser platform (`doom_web.c`, compiled to COBOL) and the JavaScript bridge, **in COBOL** (`bridge.cob`). |
 | `web/content/content.json` | The site's hand-written facts: benchmark table and incident reports. Each must be true and cite a test. |
@@ -213,6 +214,8 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
   build under `gcc -m32 -fsanitize=address,undefined`, or creduce "fixes" it with out-of-bounds reads.
 - **clang computes shifts speculatively**: a `shl` by >= the width can be poison that a `select` throws away. Never
   compute it (`x * 2^y` overflows, `2^huge` takes forever); `DO-BINOP` guards variable amounts.
+- **Past 200,000 lines of COBOL, `c2cob` compiles in parts** (cut at `END PROGRAM`, `COBOLC_PART_LINES`, `COBOLC_JOBS`):
+  SQLite's 6.4 million lines of cobc C in one file got gcc OOM-killed in 7 GB.
 - **Deep C recursion needs more than 8 MB** here (cobc's frames are big). `cobolc-main.cob` raises the stack limit.
 - **Tests with data files:** `tests/NAME.files/` is copied into the scratch dir (`wasi/07_lua_suite`), and
   `tests/NAME.cob` is linked in as hand-written COBOL (`35_interop`).

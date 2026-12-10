@@ -84,6 +84,11 @@ sqlite: build/sqlite/sqlite3.c
 build/sqlite/sqlite3.c:
 	tools/get-sqlite.sh
 
+# SQLite on COBOL: the amalgamation through cobolc (~5 min, 1.4 million lines of
+# COBOL, compiled in parts), then a SQL script, byte for byte against native gcc.
+test-sqlite: all build/wasi/libc.bc build/sqlite/sqlite3.c
+	@tests/run.sh tests/sqlite
+
 # DOOM on COBOL: ~80 s to build, ~25 s to play 60 frames of the demo.
 test-doom: all build/wasi/libc.bc build/freedoom/freedoom1.wad
 	@tests/run.sh tests/doom
