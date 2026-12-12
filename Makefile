@@ -57,6 +57,16 @@ build/wasi/libc.bc:
 test-wasi: all build/wasi/libc.bc
 	@tests/run.sh tests/wasi
 
+# The generated code under a shop's cobc settings (ROADMAP 28): it must mean the same
+# with the display sign, truncation and binary sizes of the audited vendor builds.
+DIALECTS = "-fsign=EBCDIC -fnotrunc -fbinary-size=2-4-8" "-fbinary-byteorder=native" "-std=mf" "-std=ibm"
+test-dialects: all
+	@for d in $(DIALECTS); do echo "== COBOLC_COBFLAGS=$$d"; COBOLC_COBFLAGS="$$d" tests/run.sh || exit 1; done
+
+# Which audited COBOL features cobolc emits (docs/AUDIT.md)
+emitted-features: all
+	@tools/emitted-features.sh
+
 # Tests for milestones not built yet. Turning these green IS the roadmap.
 pending: all
 	@tests/run.sh tests/pending

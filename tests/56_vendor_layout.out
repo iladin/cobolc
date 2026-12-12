@@ -1,0 +1,4 @@
+qty 0000G -> bal 00000170{ = 1700, count 99, scaled 15000
+qty 0001K -> bal 00000050{ = 500, count 100, scaled 15003
+qty 0000{ -> bal 00000050{ = 500, count 101, scaled 15006
+qty 9999R -> bal 00999940} = -9999400, count 102, scaled 15009

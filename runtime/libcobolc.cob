@@ -253,7 +253,9 @@ DO-SPEC.
             ADD 1 TO AI
             MOVE "Y" TO IS-STR
             MOVE 0 TO STR-LEN
-            PERFORM UNTIL CC-MEM(SP-PTR + STR-LEN + 1:1) = LOW-VALUE
+            *> "%.5s" reads at most 5 bytes: the string needn't end in a NUL
+            PERFORM UNTIL (F-PREC >= 0 AND STR-LEN >= F-PREC)
+                       OR CC-MEM(SP-PTR + STR-LEN + 1:1) = LOW-VALUE
                 ADD 1 TO STR-LEN
             END-PERFORM
         WHEN "%"

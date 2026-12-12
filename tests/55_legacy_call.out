@@ -1,0 +1,6 @@
+order 4217 rc 0 total 2273194 tax 173246 [ORDER 004217 REGION  7  ] last byte 4
+order 4218 rc 0 total -16234 tax -1237 [ORDER 004218 REGION  8  ] last byte t
+order 4219 rc 0 total 1001314 tax 76313 [ORDER 004219 REGION  9  ] last byte 4
+order 4220 rc 0 total 1514 tax 115 [ORDER 004220 REGION 10  ] last byte 4
+order 4221 rc 4 total 0 tax 0 [NO RATE FOR GOLD        ] last byte 0
+lines 5 check 129817154 sum 701089033

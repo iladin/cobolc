@@ -362,6 +362,35 @@ The test does what each language is for. C hands COBOL a ledger, and COBOL compo
 that). COBOL then calls back into a C sort that takes a C comparator, and `DISPLAY`s the report with
 `PIC $$$,$$$,$$$,$$9.99-`. The numbers match Python's `decimal` module.
 
+### Legacy programs: real USING parameters (ROADMAP 28)
+
+A COBOL program that was never written for cobolc has a `PROCEDURE DIVISION USING`, and fixed-format source. Link
+it as a `.cbl` and write a small adapter, `c_<name>`, that turns C's arguments into COBOL ones (`55_legacy_call.cob`):
+
+```cobol
+CALL "LEGACY-PRICE" USING
+    BY REFERENCE CC-MEM(CC-ARG(1) + 1:21)    *> a C pointer to a 21-byte record
+    BY VALUE     TAX-N                       *> a COMP-5 copy of CC-ARG(3)
+    RETURNING    RC-N                        *> the callee's RETURN-CODE
+```
+
+A legacy file can carry its own cobc flags on its first line, `      * c2cob-cobc: -fixed -fsign=EBCDIC -fnotrunc`
+(`-free` is the default). C then lays out COBOL's data itself, byte for byte:
+
+| COBOL | Bytes (GnuCOBOL default) | With a vendor's settings |
+|---|---|---|
+| `PIC 9(6)` | `"004217"` | the same |
+| `PIC S9(5)`, -12 / +7 | `"0001r"` / `"00007"`: a negative last digit is 0x70 + digit | `-fsign=EBCDIC`: `"0001K"` / `"0000G"` (`{ A-I`, `} J-R`) |
+| `PIC S9(7)V99 COMP-3`, 1999.95 | `00 01 99 99 5C`: sign nibble C or D | the same |
+| `PIC 99 COMP` | **1 byte** (binary-size 1-2-4-8), big-endian | `-fbinary-size=2-4-8`: 2 bytes |
+| `PIC 9(4) COMP`, 5000 * 3 | `13 88`: truncated to the PICTURE's digits, 5000 | `-fnotrunc`: 15000 (`3A 98`) |
+| `PIC S9(4) COMP-5` | native: little-endian here | the same |
+
+GnuCOBOL 3.1 warns that BY VALUE parameters are "unfinished", but binary items work. It does not implement
+`PROCEDURE DIVISION ... RETURNING`, so a legacy program answers in `RETURN-CODE`, which is what `CALL ... RETURNING`
+receives. cobolc's own generated code uses none of these layouts (only `BINARY-*`, `COMP-3` and bytes), so it is the
+same under all of these settings (`make test-dialects`).
+
 Rules: a hand-written program must not call `setjmp` or anything that `longjmp`s across it (there is no `LJ-CHECK`
 in it), and it shouldn't touch `CC-SP` unless it means to allocate C stack (`SUBTRACT n FROM CC-SP`, and restore it).
 
