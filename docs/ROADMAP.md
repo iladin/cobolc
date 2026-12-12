@@ -527,3 +527,20 @@ function is `fastcc`, and "call fastcc <16 x i8>" read the return type as `fastc
 return and frame addresses (5, and COBOL has none to give), clang refusing wasm32 (`__builtin_longjmp` twice, an x87
 `asm` constraint, a label's address), WASI's missing `mmap` (2), and four printf tests the stand-in libc can't link.
 The vectorizers stay off: the scalarizer would undo their work, a loop at a time.
+
+## 28. Legacy COBOL's call surface
+
+Milestone 21 let C call COBOL written for cobolc: a program named `c_<name>` that reads `CC-ARG`. The COBOL
+feature audit (issue #1, [AUDIT.md](AUDIT.md)) measured what stored COBOL actually looks like at its boundaries:
+fixed format, CALLs with 4 to 8+ arguments, LINKAGE groups and tables of records, BY VALUE, RETURNING, DISPLAY and
+packed numbers, built with vendor settings such as SIGN=EBCDIC and NOTRUNC. **Done when** C calls such a program,
+unchanged, through an adapter, and reads its data in both GnuCOBOL's default layout and a vendor's.
+
+**Done** (December 2026) [`55_legacy_call`, `56_vendor_layout`, DESIGN.md §10]: `run.sh` links a test's `NAME.cbl`
+next to its `NAME.cob`. `c2cob` reads a first line naming `c2cob-cobc: FLAGS` and compiles that file with those cobc
+flags (`-fixed`, `-fsign=EBCDIC`, `-fnotrunc`, `-fbinary-size=2-4-8`). The adapter passes C pointers as BY REFERENCE
+slices of `CC-MEM`. No translator change was needed. `make test-dialects` showed that the generated code doesn't
+depend on these settings either: every test passes with them, and with `-std=mf` and `-std=ibm`.
+`tools/emitted-features.sh` answers the audit's "does cobolc emit X?" questions. Found on the way: `PIC 99 COMP` is
+1 byte under GnuCOBOL's default (the first run read 0), GnuCOBOL 3.1 has no `PROCEDURE DIVISION ... RETURNING`, and
+the stand-in printf ignored `%.Ns` and read on to the next NUL (fixed, `06_printf`).

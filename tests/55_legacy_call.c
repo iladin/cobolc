@@ -11,7 +11,10 @@
  *                                       default: negative is 0x70 + digit)
  *   PIC S9(7)V99 COMP-3  00 01 99 99 5C   packed: two digits a byte, sign
  *                                       nibble C (+) or D (-)
- *   PIC 99 COMP       00 07             binary, big-endian (COMP)
+ *   PIC 9(4) COMP     00 07             binary, big-endian (COMP). The size follows
+ *                                       the digits: PIC 99 COMP is 1 byte under
+ *                                       GnuCOBOL's default binary-size (1-2-4-8),
+ *                                       2 under IBM's 2-4-8. This test once read 0.
  *   PIC S9(4) COMP-5  07 00             binary, native: little-endian here
  * Expected totals: Python's decimal, ROUND_HALF_UP (COBOL's ROUNDED). */
 int printf(const char *, ...);

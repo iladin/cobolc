@@ -3,7 +3,9 @@
       * A COBOL program the way the old ones are written: fixed format,
       * columns 8-72, no "c_" name, no idea that C exists. It takes its
       * order as a group, its rates as a table of records, one argument
-      * BY VALUE and a RETURNING code, ten parameters in all.
+      * BY VALUE, ten parameters in all, and answers in RETURN-CODE,
+      * which the caller's CALL ... RETURNING receives. (GnuCOBOL 3.1
+      * has no PROCEDURE DIVISION ... RETURNING for programs.)
       * 55_legacy_call.cob is the adapter that lets C call it; this file
       * must compile exactly as a mainframe shop would have left it.
       *----------------------------------------------------------------*
@@ -32,19 +34,17 @@
        01  TAX-BP                PIC S9(9)        COMP-5.
        01  DISC-FLAG             PIC X.
            88  DISCOUNTED                         VALUE "Y".
-       01  REGION                PIC 99           COMP.
+       01  REGION                PIC 9(4)         COMP.
        01  OUT-TOTAL             PIC S9(9)V99.
        01  OUT-TAX               PIC S9(7)V99     COMP-3.
        01  OUT-MSG               PIC X(24).
        01  OUT-LINES             PIC S9(4)        COMP-5.
        01  OUT-CHECK             PIC S9(18)       COMP-5.
-       01  RC                    PIC S9(9)        COMP-5.
        PROCEDURE DIVISION USING ORDER-REC RATE-TABLE
                                 BY VALUE TAX-BP
                                 BY REFERENCE DISC-FLAG REGION
                                 OUT-TOTAL OUT-TAX OUT-MSG OUT-LINES
-                                OUT-CHECK
-                          RETURNING RC.
+                                OUT-CHECK.
        MAIN-PARA.
            MOVE SPACES TO OUT-MSG
            MOVE ZERO TO OUT-TOTAL OUT-TAX
@@ -60,7 +60,7 @@
            IF NOT RATE-FOUND
                MOVE "NO RATE FOR " TO OUT-MSG
                MOVE ORD-CODE TO OUT-MSG (13:4)
-               MOVE 4 TO RC
+               MOVE 4 TO RETURN-CODE
                GOBACK
            END-IF
            COMPUTE WS-NET = ORD-QTY * ORD-PRICE
@@ -74,6 +74,6 @@
                   DELIMITED BY SIZE INTO OUT-MSG
            END-STRING
            COMPUTE OUT-CHECK = OUT-CHECK * 31 + ORD-ID
-           MOVE 0 TO RC
+           MOVE 0 TO RETURN-CODE
            GOBACK.
        END PROGRAM LEGACY-PRICE.

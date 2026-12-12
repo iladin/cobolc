@@ -4,7 +4,8 @@
 #   C --clang--> LLVM IR --opt--> LLVM IR --cobolc--> COBOL --cobc--> C --cc--> a.out
 #
 # usage: c2cob [-k] [--wasi] [--mem=SIZE] file.c [more.c ...] [x.ll | x.bc | x.a ...] [extra.cob ...] [-o output]
-#   extra.cob   hand-written COBOL to link in (C <-> COBOL interop)
+#   extra.cob   hand-written COBOL to link in (C <-> COBOL interop); a first line
+#               naming "c2cob-cobc: FLAGS" sets its cobc flags (-fixed, -fsign=EBCDIC...)
 #   -k       keep intermediates (file.ll, file.cob) next to the output
 #   -S       stop after COBOL: write the generated COBOL to the output name
 #            (tools/web/build-doom.sh compiles it for WebAssembly instead)
@@ -199,8 +200,10 @@ if [[ $STOP_COB == 1 ]]; then cp "$WORK/$base.cob" "$OUT"; exit 0; fi
 #    A big module (SQLite: 1.4 million lines of COBOL, 6.4 million of C) is
 #    cut into parts at END PROGRAM boundaries, or gcc runs out of memory; every
 #    program stands alone, so the parts compile separately ($COBOLC_JOBS at a time).
+# ${COBOLC_COBFLAGS:-} adds cobc flags for the generated code (not the runtime), to check
+# that it means the same under a shop's settings: -fsign=EBCDIC, -fnotrunc... (ROADMAP 28)
 compile_cob() {   # compile_cob SRC.cob OBJ.o
-    "$COBC" -c -free -fstatic-call -frelax-syntax-checks -I "$RT" -I "$ROOT/runtime" \
+    "$COBC" -c -free -fstatic-call -frelax-syntax-checks ${COBOLC_COBFLAGS:-} -I "$RT" -I "$ROOT/runtime" \
         -o "$2" "$1" 2> "$1.err" || {
         grep -v -e '_FORTIFY_SOURCE' -e 'location of the previous definition' "$1.err" >&2
         return 1
@@ -224,8 +227,18 @@ else
 fi
 EXTRA_OBJ=()
 for cob in "${EXTRA_COB[@]}"; do
-    obj="$WORK/extra-$(basename "${cob%.*}").o"
-    "$COBC" -c -free -fstatic-call -frelax-syntax-checks -I "$RT" -I "$ROOT/runtime" \
+    obj="$WORK/extra-$(basename "$cob").o"   # x.cob and x.cbl may sit side by side
+    # A first line naming "c2cob-cobc: FLAGS" adds cobc flags for this file alone,
+    # so legacy COBOL compiles as its shop left it: -fixed (columns 8-72, the
+    # default here is free format), -fsign=EBCDIC, -fnotrunc... (DESIGN.md §10)
+    cobflags=(-free)
+    first="$(head -1 "$cob")"
+    if [[ "$first" == *"c2cob-cobc:"* ]]; then
+        cobflags=()
+        for w in ${first#*c2cob-cobc:}; do cobflags+=("$w"); done
+        [[ " ${cobflags[*]} " == *" -fixed "* || " ${cobflags[*]} " == *" -free "* ]] || cobflags+=(-free)
+    fi
+    "$COBC" -c "${cobflags[@]}" -fstatic-call -frelax-syntax-checks -I "$RT" -I "$ROOT/runtime" \
         -o "$obj" "$cob" 2> "$WORK/cobc-extra.err" || {
         grep -v -e '_FORTIFY_SOURCE' -e 'location of the previous definition' "$WORK/cobc-extra.err" >&2
         exit 1

@@ -41,15 +41,6 @@ __attribute__((noinline)) static long long ebcdic_unzoned(const char *in, int n)
     return is_neg ? -v : v;
 }
 
-/* the stand-in printf has no "%.5s" yet: copy out a NUL-terminated field */
-static const char *field(const char *p, int n) {
-    static char buf[2][16]; static int k;
-    k ^= 1;
-    for (int i = 0; i < n; i++) buf[k][i] = p[i];
-    buf[k][n] = 0;
-    return buf[k];
-}
-
 static void be16(unsigned char *p, int v) { p[0] = (unsigned char)(v >> 8); p[1] = (unsigned char)v; }
 static int unbe16(const unsigned char *p) { return p[0] << 8 | p[1]; }
 
@@ -62,10 +53,10 @@ int main(void) {
     for (int i = 0; i < 4; i++) {
         ebcdic_zoned(r.qty, 5, qtys[i]);
         be16(r.scaled, 5000 + i);
-        printf("qty %s -> ", field(r.qty, 5));
+        printf("qty %.5s -> ", r.qty);
         vendor_post(&r);
         long long bal = ebcdic_unzoned(r.bal, 9);
-        printf("bal %s = %lld, count %d, scaled %d\n", field(r.bal, 9), bal, unbe16(r.count), unbe16(r.scaled));
+        printf("bal %.9s = %lld, count %d, scaled %d\n", r.bal, bal, unbe16(r.count), unbe16(r.scaled));
         ok &= unbe16(r.scaled) == 3 * (5000 + i);
     }
     /* bal is cents: 10.00 + 7 - 12 + 0 - 99999 = -99994.00; count 98 -> 102, past 99 (NOTRUNC) */

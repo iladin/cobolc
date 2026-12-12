@@ -40,6 +40,8 @@ bin/c2cob foo.c bar.cob -o foo   # link hand-written COBOL in (C <-> COBOL inter
 make ouroboros T=tests/03_fib.c   # show the C that cobc generates from our COBOL
 make bench      # timings vs native (bench/*.c); make bench-lua adds Lua. History: docs/BENCH.md
 make libcob-bc test-ouroboros   # libcob+GMP as bitcode; COBOL -> cobc C -> cobolc -> COBOL (tests/ouroboros)
+make test-dialects    # tests/ again, generated code built -fsign=EBCDIC -fnotrunc..., -std=mf, -std=ibm (~5 min)
+make emitted-features # which audited COBOL features cobolc emits (docs/AUDIT.md, issue #1)
 make stage2     # cobolc compiles cobolc: stage 1 and stage 2 must translate tests/03_fib.c identically (~4 min)
 tools/get-torture.sh && tools/torture.sh   # gcc's 1,656 C torture execute tests vs native (~15 min, JOBS=2)
 make freedoom test-doom   # DOOM on COBOL: 60 frames of Freedoom's demo, framebuffer hash vs native
@@ -66,11 +68,12 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
 | `runtime/libcobolc.cob` | Stand-in libc in COBOL (non-`--wasi` builds): `printf`, `puts`, `putchar`, `getchar`, `malloc`, `mem*`, `str*`, `exit`. |
 | `bin/c2cob` | Driver script for the whole pipeline. Takes several `.c` files, and `.cob` files to link in. |
 | `third_party/` | Lua 5.4.7, doomgeneric (DOOM), compiler-rt's binary128 soft-float (`long double`). `tools/get-freedoom.sh` fetches the game data. |
-| `tests/`, `tests/pending/` | Passing tests, and future milestones. `tests/wasi` (real libc, nightly), `tests/doom`, `tests/sqlite`. |
+| `tests/`, `tests/pending/` | Passing tests (`NAME.cob`/`NAME.cbl`: COBOL linked in), and future milestones. `tests/wasi` (real libc, nightly), `tests/doom`, `tests/sqlite`. |
 | `web/site/` | The GitHub Pages site (static; `tools/web/build-site.sh` adds `data/site.json` and the WebAssembly). |
 | `web/doom/` | DOOM's browser platform (`doom_web.c`, compiled to COBOL) and the JavaScript bridge, **in COBOL** (`bridge.cob`). |
 | `web/content/content.json` | The site's hand-written facts: benchmark table and incident reports. Each must be true and cite a test. |
 | `tools/web/` | Browser builds: cobc's C -> wasi-sdk clang -> WebAssembly (`build-wasm.sh`), DOOM, the translator, checks. |
+| `docs/AUDIT.md` | What cobolc emits, by the COBOL feature audit's IDs; interop and vendor-layout decisions (issue #1). |
 | `docs/DESIGN.md` | How C semantics are mapped onto COBOL. Read it before changing lowering. |
 | `docs/ROADMAP.md` | Phase 2 milestones (11–23) and Phase 3 (24–), in dependency order, each with a measurable "done when". |
 | `docs/BENCH.md` | Benchmark history, and how to profile (callgrind, not gprof). |
@@ -296,6 +299,14 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
   harness builds each natively with both, and only what both pass counts.
 - **CC-SP is 16-byte aligned between any two instructions** (prologue allocas, dynamic allocas, byval copies and the
   varargs buffer all round to 16), so nothing re-aligns it at run time.
+
+- **Legacy COBOL links as `tests/NAME.cbl`**, next to an adapter `NAME.cob` (`55_legacy_call`). A first line naming
+  `c2cob-cobc: FLAGS` compiles that file with those flags (`-fixed`, `-fsign=EBCDIC`...); `$COBOLC_COBFLAGS` does
+  the same for the generated code. GnuCOBOL 3.1 has **no `PROCEDURE DIVISION ... RETURNING`** ("not implemented"):
+  a callee answers in RETURN-CODE, and `CALL ... RETURNING` reads it. `PIC 99 COMP` is **1 byte** by default
+  (binary-size 1-2-4-8), and `COMP` truncates to the PICTURE unless `-fnotrunc`. A signed DISPLAY number's
+  negative last digit is 0x70 + digit (`p`-`y`), or `}`/`J`-`R` with `-fsign=EBCDIC`. DESIGN.md §10 has the table.
+- **The stand-in printf's `%.Ns`** read up to the next NUL, ignoring N, until `06_printf` checked it.
 
 ## Style
 
